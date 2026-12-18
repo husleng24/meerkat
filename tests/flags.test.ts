@@ -9,6 +9,16 @@ import type { Item, Source } from '../src/core/domain/types'
 const md = readFileSync(join(__dirname, 'fixtures', 'brief-real.md'), 'utf8')
 
 describe('resolveItemIds：简报条目 → 数据库 id', () => {
+  it('同一卡片中当期引用记录优先于旧稿反查得到的首个链接', () => {
+    const parsed = parseBrief('## 板块\n- **标题** [讨论](https://e.org/a) · [原文](https://e.org/b)')
+    const byUrl = { 'https://e.org/a': 'discussion', 'https://e.org/b': 'original' }
+    const ids = resolveItemIds(parsed, byUrl, {
+      version: 1, candidates: 1, droppedAsBriefed: 0, filterOverridden: false,
+      cited: [{ itemId: 'original', url: 'https://e.org/b', urls: ['https://e.org/b'], title: '原文', sourceName: '官方', tier: 1, score: 1, alsoIn: [] }]
+    })
+    expect(ids.get('s0-i0')).toBe('original')
+  })
+
   const brief = parseBrief(md)
 
   it('URL 能对上时建立映射', () => {

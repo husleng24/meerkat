@@ -1,11 +1,6 @@
-/**
- * 主题 → 实际使用的提示词。
- *
- * 内置模板仍放 resources/prompts；自定义 profile 存 DB 并带版本。
- * 这里只做解析与变量渲染，不读文件、不碰 Electron。
- */
+/** Profile resolution and template rendering are shared by preview and composition. */
 import type { Store } from '../core/ports/store'
-import type { Topic } from '../core/domain/types'
+import type { PromptEvaluation, PromptTrial, SelectionPolicy, Topic } from '../core/domain/types'
 
 export const BUILTIN_PROMPT_ID = 'builtin'
 
@@ -23,16 +18,27 @@ export function promptTextForTopic(store: Store, topic: Topic, fallback: string)
   return store.prompts.get(topic.promptProfileId)?.systemMd ?? fallback
 }
 
-/** 预览用：把变量替换成示例值 */
-export function renderPromptTemplate(md: string, vars: PromptVars): string {
-  return md
-    .replace(/\{topic\}/g, vars.topic)
-    .replace(/\{date\}/g, vars.date)
-    .replace(/\{weekday\}/g, vars.weekday)
-    .replace(/\{editorialFocus\}/g, vars.editorialFocus?.trim() || '（未设置，按通用编辑标准）')
+/** Preview leaves selection placeholders intact. Inserted values are always literal. */
+export function renderPromptTemplate(
+  md: string,
+  vars: PromptVars,
+  selection?: { targetMin: number; targetMax: number; bucketList: string }
+): string {
+  const values: Record<string, string> = {
+    '{topic}': vars.topic,
+    '{date}': vars.date,
+    '{weekday}': vars.weekday,
+    '{editorialFocus}': vars.editorialFocus?.trim() || '（未设置，按通用编辑标准）'
+  }
+  if (selection) {
+    values['{targetMin}'] = String(selection.targetMin)
+    values['{targetMax}'] = String(selection.targetMax)
+    values['{bucketList}'] = selection.bucketList
+  }
+  return md.replace(/\{[a-zA-Z]+\}/g, (placeholder) => values[placeholder] ?? placeholder)
 }
 
-/** 保存前的轻量检查；不阻止保存，只给提示 */
+/** Advisory checks only. */
 export function promptWarnings(md: string): string[] {
   const out: string[] = []
   if (!md.trim()) out.push('提示词不能为空')
@@ -41,4 +47,27 @@ export function promptWarnings(md: string): string[] {
   if (!/三句话速览/.test(md)) out.push('没有要求「三句话速览」，简报结构可能不完整')
   if (!/链接/.test(md)) out.push('没有链接约束，模型可能编造 URL（代码仍会校验）')
   return out
+}
+
+export interface PromptTrialInput {
+  topicId: string
+  systemMd?: string
+  profileId: string
+  profileVersion: number
+  selectionPolicy?: SelectionPolicy
+}
+
+export interface PromptTrialResult extends Pick<PromptEvaluation, 'topicId' | 'profileId' | 'profileName' | 'profileVersion' | 'metrics'> {
+  trialId: string
+  trial: PromptTrial
+  markdown: string
+  model: string
+  degraded: boolean
+  issues: string[]
+}
+
+export interface TrialRating {
+  trialId: string
+  rating: number
+  notes?: string
 }

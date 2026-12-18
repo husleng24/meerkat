@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChatMarkdown } from './ChatMarkdown'
 import type { VideoCreatorPayload, VideoEntryPayload, VideoReportPayload } from '../lib/ipc-types'
 
@@ -25,56 +25,69 @@ function SpinnerIcon({ className = 'h-3.5 w-3.5' }: { className?: string }): Rea
 export function VideoPage(): React.JSX.Element {
   const api = window.meerkat?.videos
   const [creators, setCreators] = useState<VideoCreatorPayload[]>([])
-  const [activeCreator, setActiveCreator] = useState<string>('')
+  const [selection, setSelection] = useState<{ id: string; initial?: VideoEntryPayload[] }>({ id: '' })
+  const activeCreator = selection.id || creators[0]?.id || ''
   const [videos, setVideos] = useState<VideoEntryPayload[]>([])
-  const [activeVideo, setActiveVideo] = useState<string>('')
+  const [activeVideo, setActiveVideo] = useState('')
   const [report, setReport] = useState<VideoReportPayload | null>(null)
   const [input, setInput] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [msg, setMsg] = useState('')
   const [showTranscript, setShowTranscript] = useState(false)
+  const busy = loading || saving || generating
 
-  const refreshCreators = useCallback(async (): Promise<void> => {
+  useEffect(() => {
     if (!api) return
-    const list = await api.creators()
-    setCreators(list)
-    if (!activeCreator && list[0]) setActiveCreator(list[0].id)
-  }, [api, activeCreator])
+    let cancelled = false
+    void api.creators().then((list) => {
+      if (cancelled) return
+      setCreators(list)
+      if (!list.length) setLoading(false)
+    }).catch(() => {
+      if (cancelled) return
+      setMsg('读取博主列表失败')
+      setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [api])
 
-  useEffect(() => {
-    void refreshCreators()
-  }, [refreshCreators])
-
-  const loadVideos = useCallback(
-    async (creatorId: string): Promise<void> => {
-      if (!api || !creatorId) return
-      setBusy(true)
-      setMsg('')
-      try {
-        const r = await api.list(creatorId)
-        if (!r.ok) {
-          setMsg(r.error ?? '读取视频列表失败')
-          setVideos([])
-          return
-        }
-        setVideos(r.videos ?? [])
-      } finally {
-        setBusy(false)
-      }
-    },
-    [api]
-  )
-
-  useEffect(() => {
-    if (!activeCreator) return
+  function selectCreator(id: string, initial?: VideoEntryPayload[]): void {
+    setSelection({ id, initial })
+    setVideos([])
     setReport(null)
     setActiveVideo('')
     setShowTranscript(false)
-    setGenerating(false)
-    void loadVideos(activeCreator)
-  }, [activeCreator, loadVideos])
+    setMsg('')
+  }
+
+  useEffect(() => {
+    if (!api || !activeCreator) return
+    // 每次选择都有独立的生命周期，包括从甲切到乙后又切回甲。
+    let cancelled = false
+    setLoading(true)
+    const load = async (): Promise<void> => {
+      try {
+        let entries = selection.initial
+        if (!entries) {
+          const result = await api.list(activeCreator)
+          if (cancelled) return
+          if (!result.ok) throw new Error(result.error ?? '读取视频列表失败')
+          entries = result.videos ?? []
+        }
+        if (entries.some((v) => v.creatorId !== activeCreator)) throw new Error('视频归属与当前博主不符')
+        setVideos(entries)
+      } catch (error) {
+        if (!cancelled) setMsg(error instanceof Error ? error.message : '读取视频列表失败')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    return () => { cancelled = true }
+  }, [api, activeCreator, selection])
 
   // 生成期间显示已等待时间；不是真实进度条，但不让界面像死了一样。
   useEffect(() => {
@@ -91,77 +104,69 @@ export function VideoPage(): React.JSX.Element {
   }, [generating])
 
   const add = async (): Promise<void> => {
-    if (!api || !input.trim()) return
-    setBusy(true)
+    if (!api || busy || !input.trim()) return
+    setSaving(true)
     setMsg('')
     try {
-      const r = await api.addCreator(input.trim())
-      if (!r.ok || !r.creator) {
-        setMsg(r.error ?? '添加博主失败')
+      const { creator, videos, error, ok } = await api.addCreator(input.trim())
+      if (!ok || !creator) {
+        setMsg(error ?? '添加博主失败')
         return
       }
       setInput('')
-      await refreshCreators()
-      setActiveCreator(r.creator.id)
-      setVideos(r.videos ?? [])
+      setCreators((prev) => [...prev.filter((c) => c.id !== creator.id), creator])
+      selectCreator(creator.id, videos)
+    } catch {
+      setMsg('添加博主失败，请重试')
     } finally {
-      setBusy(false)
+      setSaving(false)
     }
   }
 
   const removeCreator = async (): Promise<void> => {
-    if (!api || !activeCreator) return
+    if (!api || !activeCreator || busy) return
     if (!window.confirm('移除这个博主？已生成的视频解读也会一起删除。')) return
-    const r = await api.removeCreator(activeCreator)
-    if (!r.ok) {
-      setMsg(r.error ?? '移除失败')
-      return
+    setSaving(true)
+    try {
+      const result = await api.removeCreator(activeCreator)
+      if (!result.ok) {
+        setMsg(result.error ?? '移除失败')
+        return
+      }
+      setCreators((prev) => prev.filter((c) => c.id !== activeCreator))
+      selectCreator('')
+    } catch {
+      setMsg('移除失败，请重试')
+    } finally {
+      setSaving(false)
     }
-    setActiveCreator('')
-    setVideos([])
-    setReport(null)
-    await refreshCreators()
   }
 
-  const openReport = useCallback(
-    async (video: VideoEntryPayload): Promise<void> => {
-      if (!api || !activeCreator || generating) return
-      setActiveVideo(video.videoId)
-      setShowTranscript(false)
-      setReport(null)
-      setMsg('')
-      setGenerating(true)
-      setBusy(true)
-      try {
-        const cached = await api.getReport(video.videoId)
-        if (cached) {
-          setReport(cached)
-          return
-        }
-        const r = await api.generate({
-          creatorId: activeCreator,
-          videoId: video.videoId,
-          title: video.title,
-          url: video.url,
-          ...(video.publishedAt !== undefined ? { publishedAt: video.publishedAt } : {})
-        })
-        if (!r.ok || !r.report) {
-          setReport(null)
-          setMsg(r.error ?? '解读失败')
-          return
-        }
-        setReport(r.report)
-        setVideos((prev) => prev.map((v) => (v.videoId === video.videoId ? { ...v, hasReport: true } : v)))
-      } catch (e) {
-        setReport(null)
-        setMsg(e instanceof Error ? e.message : '解读失败，请重试')
-      } finally {
-        setBusy(false)
-        setGenerating(false)
+  const openReport = async ({ creatorId, videoId }: VideoEntryPayload): Promise<void> => {
+    if (!api || busy || creatorId !== activeCreator) return
+    setActiveVideo(videoId)
+    setShowTranscript(false)
+    setReport(null)
+    setMsg('')
+    setGenerating(true)
+    try {
+      const { ok, report, error } = await api.generate({ creatorId, videoId })
+      if (!ok || !report) {
+        setMsg(error ?? '解读失败')
+        return
       }
-    },
-    [api, activeCreator, generating]
-  )
+      if (report.creatorId !== creatorId || report.videoId !== videoId) {
+        setMsg('解读归属与当前视频不符')
+        return
+      }
+      setReport(report)
+      setVideos((prev) => prev.map((v) => v.videoId === videoId ? { ...v, hasReport: true } : v))
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : '解读失败，请重试')
+    } finally {
+      setGenerating(false)
+    }
+  }
 
   const copy = async (): Promise<void> => {
     if (!report) return
@@ -186,12 +191,9 @@ export function VideoPage(): React.JSX.Element {
 
   return (
     <div className="mx-auto max-w-[1060px] px-8 pb-24 pt-7">
-      <header className="mb-5">
-        <h1 className="text-[22px] font-bold tracking-[-0.03em] text-ink">视频解读</h1>
-        <p className="mt-1 text-[12px] text-ink-3">
-          指定一位 YouTube 博主，选最近 12 条中的一期；只解读有字幕的视频，字幕转成完整对话记录，再总结核心。
-        </p>
-      </header>
+      <p className="mb-5 text-[12px] text-ink-3">
+        从博主最近 12 条 YouTube 视频中选择一期。只有带字幕的视频可以生成完整对话记录和摘要。
+      </p>
 
       <div className="card mb-4 flex flex-wrap items-center gap-2 px-4 py-3">
         <input
@@ -215,8 +217,8 @@ export function VideoPage(): React.JSX.Element {
             {creators.map((c) => (
               <button
                 key={c.id}
-                onClick={() => setActiveCreator(c.id)}
-                disabled={generating}
+                onClick={() => selectCreator(c.id)}
+                disabled={generating || saving}
                 className={[
                   'rounded-full border px-2.5 py-1 text-[11px] transition-colors disabled:opacity-40',
                   c.id === activeCreator
@@ -232,7 +234,7 @@ export function VideoPage(): React.JSX.Element {
         {creators.length > 0 && (
           <button
             onClick={() => void removeCreator()}
-            disabled={generating}
+            disabled={busy}
             className="text-[11px] text-ink-3 hover:text-alert disabled:opacity-40"
           >
             移除当前博主
@@ -246,7 +248,7 @@ export function VideoPage(): React.JSX.Element {
         <section className="card overflow-hidden">
           <div className="border-b border-cream px-4 py-2.5 text-[12px] font-semibold text-ink">
             最近 12 条{' '}
-            {(generating || busy) && (
+            {busy && (
               <span className="ml-2 font-normal text-ink-3">{generating ? '正在生成解读…' : '读取中…'}</span>
             )}
           </div>
@@ -260,7 +262,7 @@ export function VideoPage(): React.JSX.Element {
               <button
                 key={v.videoId}
                 onClick={() => void openReport(v)}
-                disabled={generating}
+                disabled={busy}
                 aria-busy={generating && v.videoId === activeVideo}
                 className={[
                   'block w-full border-b border-cream/70 px-4 py-3 text-left last:border-b-0 transition-colors disabled:cursor-wait',

@@ -16,13 +16,12 @@ describe('无变化简报', () => {
       windowHours: 48,
       sourceCount: 8,
       failedSources: 0,
-      candidates: 2,
       droppedAsBriefed: 5
     })
     expect(md).toContain('AI 创业公司')
     expect(md).toContain('今天没有值得改变判断的变化')
     expect(md).toContain('8 个信息源')
-    expect(md).toContain('2 条新候选')
+    expect(md).toContain('0 条新候选')
     expect(md).toContain('另有 5 条此前已经推送过')
     expect(md).not.toContain('## 模型与产品')
   })
@@ -41,7 +40,6 @@ describe('无变化简报', () => {
       windowHours: 48,
       sourceCount: 8,
       failedSources: 2,
-      candidates: 1,
       droppedAsBriefed: 0
     })
     expect(md).toContain('2 个信息源抓取失败')
@@ -56,7 +54,6 @@ describe('无变化简报', () => {
       windowHours: 48,
       sourceCount: 8,
       failedSources: 2,
-      candidates: 1,
       droppedAsBriefed: 5
     })
     expect(md).toContain('2 个信息源抓取失败')
@@ -71,7 +68,6 @@ describe('无变化简报', () => {
       windowHours: 48,
       sourceCount: 3,
       failedSources: 0,
-      candidates: 0,
       droppedAsBriefed: 0
     })
     expect(md).toContain('这不是抓取失败')

@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseBrief } from '../src/renderer/src/lib/parseBrief'
+import { resolveItemIds } from '../src/renderer/src/lib/itemIds'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { countBriefItems, topicStats } from '../src/app/topic-stats'
+import { briefCards } from '../src/app/brief-cards'
+import { buildBriefTrace } from '../src/app/brief-trace'
 import type { Brief, Item } from '../src/core/domain/types'
 
 const NOW = 1_793_520_000_000
@@ -65,6 +71,67 @@ describe('简报条目计数', () => {
 })
 
 describe('领域侧栏统计', () => {
+  it('删除来源后只用仍存在的证据标读，历史证据不转给同链接的新报道', () => {
+    const s = createMemoryStore()
+    const sources = ['s1', 's2', 'new'].map((id) => ({
+      id, name: id, kind: 'rss' as const, tier: 1 as const, bucketHint: 'product' as const, enabled: true, failStreak: 0
+    }))
+    s.sources.upsertMany(sources)
+    const a = { ...item('a', 'https://example.com/a'), sourceName: 's1' }
+    const b = { ...item('b', 'https://example.com/b'), sourceId: 's2', sourceName: 's2' }
+    s.items.upsertMany([a, b])
+    const trace = buildBriefTrace([a, b], ['a', 'b'], sources, {
+      candidates: 2, droppedAsBriefed: 0, filterOverridden: false
+    })
+    const edition = {
+      ...brief('## 产品\n- **甲** [A](' + a.url + ') [B](' + b.url + ')'),
+      irJson: JSON.stringify(trace)
+    }
+    s.briefs.save(edition)
+    s.flags.set('b', { isRead: true })
+    s.sources.remove('s1')
+    s.items.upsertMany([{ ...a, id: 'replacement', sourceId: 'new' }])
+    const cards = briefCards(s, edition)
+    expect(cards.urlToId).toEqual({ [b.url]: 'b' })
+    expect([...resolveItemIds(cards.parsed, cards.urlToId, cards.trace).values()]).toEqual(['b'])
+    expect(topicStats(s, 'ai')).toMatchObject({ todayCount: 1, unreadCount: 0 })
+
+    s.sources.remove('s2')
+    const history = briefCards(s, edition)
+    expect(history.trace).toEqual(trace)
+    expect(history.urlToId).toEqual({})
+    expect(topicStats(s, 'ai')).toMatchObject({ todayCount: 1, unreadCount: 0 })
+    s.close()
+  })
+
+  it('真实样稿 24 张卡片引用 32 个链接，每张卡只标读一次，未读数从 24 降为 0', () => {
+    const s = createMemoryStore()
+    s.sources.upsert({ id: 's1', name: '源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
+    const md = readFileSync(join(__dirname, 'fixtures', 'brief-real.md'), 'utf8')
+    const parsed = parseBrief(md)
+    const urls = new Set(parsed.sections.flatMap(section => section.items.flatMap(i => i.links.map(l => l.url))))
+    const entries = [...urls].map((url, i) => item('i' + i, url))
+    const ids = resolveItemIds(parsed, Object.fromEntries(entries.map(entry => [entry.url, entry.id])))
+    expect(entries).toHaveLength(32)
+    expect(ids.size).toBe(24)
+    s.items.upsertMany(entries)
+    s.briefs.save(brief(md))
+    expect(topicStats(s, 'ai')).toMatchObject({ todayCount: 24, unreadCount: 24 })
+    for (const id of ids.values()) s.flags.set(id, { isRead: true })
+    expect(topicStats(s, 'ai').unreadCount).toBe(0)
+    s.close()
+  })
+
+  it('速览和编辑说明里的额外链接不占用未读名额', () => {
+    const s = createMemoryStore()
+    s.sources.upsert({ id: 's1', name: '源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
+    s.items.upsertMany([item('a', 'https://example.com/a'), item('b', 'https://example.com/b')])
+    const extra = '[B](https://example.com/b)'
+    s.briefs.save(brief('## 三句话速览\n1. ' + extra + '\n## 产品\n- **甲** [A](https://example.com/a)\n<details>' + extra))
+    expect(topicStats(s, 'ai')).toMatchObject({ todayCount: 1, unreadCount: 1 })
+    s.close()
+  })
+
   it('没有简报时全为 0，且不带日期（界面显示「—」）', () => {
     const s = createMemoryStore()
     expect(topicStats(s, 'ai')).toEqual({ todayCount: 0, unreadCount: 0 })

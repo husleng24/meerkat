@@ -8,6 +8,7 @@ const T = 1_761_000_000_000
 function thread(id: string, over: Partial<ChatThread> = {}): ChatThread {
   return {
     id,
+    scope: 'brief',
     title: '新对话',
     topicId: 'ai',
     briefDate: '2026-11-01',

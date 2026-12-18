@@ -37,6 +37,22 @@ const input: ComposeInput = {
 const systemPrompt = '你是主编。主题 {topic}，日期 {date}，星期 {weekday}。'
 
 describe('用对话供应商成稿', () => {
+  it('只替换原始占位符，主题、重点和板块中的特殊字符原样发送', async () => {
+    const calls: ChatRequest[] = []
+    const composer = createChatComposer({
+      model: 'm',
+      provider: stubProvider({ ok: true, text: 'ok', model: 'm', usage: { input: 0, output: 0 } }, (r) => calls.push(r)),
+      systemPrompt: '{topic} {topic} {date} {editorialFocus} {targetMin} {targetMax} {bucketList} {future}'
+    })
+    await composer.compose({
+      ...input, topicName: 'R$&D {date}', editorialFocus: '  $$ {targetMin}  ', targetMin: 0,
+      bucketList: '$& {editorialFocus}'
+    })
+    expect(calls[0]!.messages[0]!.content).toBe(
+      'R$&D {date} R$&D {date} 2026-11-01 $$ {targetMin} 0 24 $& {editorialFocus} {future}'
+    )
+  })
+
   it('把素材拼成用户提示词，并替换系统模板里的主题/日期占位', async () => {
     let seen: ChatRequest | null = null
     const composer = createChatComposer({
@@ -98,9 +114,9 @@ describe('用对话供应商成稿', () => {
     expect(await composer.compose(input)).toEqual({ ok: false, reason: 'rate-limit', detail: 'HTTP 429' })
   })
 
-  it('被 max_tokens 截断时算上下文超限，而不是"模型没话说"', async () => {
+  it.each(['length', 'max_tokens'])('被 %s 截断时算上下文超限，而不是"模型没话说"', async (finishReason) => {
     const composer = createChatComposer({
-      provider: stubProvider({ ok: false, reason: 'empty-output', detail: '空', finishReason: 'length' }),
+      provider: stubProvider({ ok: false, reason: 'empty-output', detail: '空', finishReason }),
       model: 'm',
       systemPrompt
     })

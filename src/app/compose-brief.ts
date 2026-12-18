@@ -1,17 +1,18 @@
 /**
  * 用例：生成一份简报。
  *
- * 两道防线（照搬 Python 版实测有效的做法）：
- *  1. **链接校验**：模型输出的每个 URL 必须逐字出现在素材里，命中率 <85% 判失败
- *  2. **统计不交给模型**：源数量、耗时、健康度、精选条数全部由程序追加
+ * 模型稿先核验全文链接，再按阅读页的卡片语法确认正文和实际引用。
+ * 来源健康度、耗时和精选条数由程序追加。
  *
  * 还有一条降级路径：没有 key 或模型失败时，仍产出"仅聚合"简报——
  * 没有模型也要能用，这是产品的一等形态（ADR-5），不是容错补丁。
  */
-import type { Bucket, Item, SelectionPolicy } from '../core/domain/types'
+import type { BriefKind, Bucket, Item, SelectionPolicy } from '../core/domain/types'
 import { BUCKETS, BUCKET_LABEL } from '../core/domain/types'
-import type { ComposeInput, Composer, TokenUsage } from '../core/ports/composer'
-import { briefTitle } from './brief-identity'
+import { isOutputTruncated, type ComposeInput, type Composer, type TokenUsage } from '../core/ports/composer'
+import { briefDay, briefTitle } from './brief-identity'
+import { citedItemIds, scanLinks } from './brief-selection'
+import { parseBrief } from './parse-brief'
 
 /** 给模型看的板块名（比内部 label 短，减少 token 且更接近简报里的实际写法） */
 export const PROMPT_BUCKET_LABEL: Record<Bucket, string> = {
@@ -27,6 +28,7 @@ export const PROMPT_BUCKET_LABEL: Record<Bucket, string> = {
 }
 
 export interface BriefSourceStats {
+  sourceId?: string
   name: string
   ok: boolean
   n: number
@@ -62,7 +64,13 @@ export interface LinkCheck {
 }
 
 export interface BriefOutcome {
+  kind: BriefKind
   markdown: string
+  citedIds: string[]
+  /** 被拒时保存的是本地聚合版，试跑仍需记录供应商返回的实际模型。 */
+  rejectedModel?: string
+  /** 存在时只准本地回退，禁止替换旧稿、回填已推送或对外发送。 */
+  rejection?: string
   degraded: boolean
   degradedReason?: string
   linkCheck: LinkCheck
@@ -75,33 +83,37 @@ export interface BriefOutcome {
   issues: string[]
 }
 
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-
-export function weekdayOf(ms: number): string {
-  return WEEKDAYS[new Date(ms).getDay()]!
-}
-
 /** 从 markdown 里抽取所有链接目标，去掉尾部的标点 */
 export function extractLinks(md: string): string[] {
-  const out: string[] = []
-  const re = /\]\((https?:\/\/[^)\s]+)\)/g
-  for (const m of md.matchAll(re)) out.push(m[1]!.replace(/[.,;:]+$/, ''))
-  return out
+  return scanLinks(md).urls
 }
 
-/** 校验链接是否都来自素材；这是防止模型编造 URL 的唯一硬约束 */
+/** 全文链接的命中率独立于正文是否可读。 */
 export function validateLinks(md: string, allowedUrls: Iterable<string>): LinkCheck {
-  const allowed = new Set<string>()
-  for (const u of allowedUrls) allowed.add(u)
-  const found = extractLinks(md)
-  const bad = found.filter((u) => !allowed.has(u))
-  const good = found.length - bad.length
-  const rate = found.length === 0 ? 0 : good / found.length
-  return { good, total: found.length, rate, bad, passed: found.length > 0 && rate >= 0.85 }
+  return checkLinks(md, allowedUrls).linkCheck
+}
+
+function checkLinks(md: string, allowedUrls: Iterable<string>) {
+  const { body, urls, bad } = scanLinks(md, new Set(allowedUrls))
+  const good = urls.length
+  const total = good + bad.length
+  const rate = total ? good / total : 0
+  return { body, linkCheck: { good, total, rate, bad, passed: rate >= 0.85 } }
+}
+
+function rejectionReason(truncated: boolean, links: LinkCheck, citedIds: string[]): string | undefined {
+  if (truncated) return '模型输出被截断'
+  if (!links.passed) return `模型正文链接未通过校验（${links.good}/${links.total}）`
+  if (!citedIds.length) return '模型正文缺少带有效来源的可读条目'
 }
 
 /** 仅聚合简报：无模型时的降级产物，按板块列条目 */
-export function renderAggregationBrief(items: BriefItem[], ctx: ComposeBriefContext): string {
+export function renderAggregationBrief(items: BriefItem[], ctx: ComposeBriefContext, label?: string): string {
+  return aggregate(items, ctx, label).markdown
+}
+
+function aggregate(items: BriefItem[], ctx: ComposeBriefContext, label = '仅聚合模式（未调用模型）') {
+  const citedIds: string[] = []
   const grouped = new Map<Bucket, BriefItem[]>()
   for (const it of items) {
     const list = grouped.get(it.bucket) ?? []
@@ -110,7 +122,7 @@ export function renderAggregationBrief(items: BriefItem[], ctx: ComposeBriefCont
   }
 
   const lines: string[] = [`# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`, '']
-  lines.push(`> 覆盖最近 ${ctx.windowHours} 小时 · 仅聚合模式（未调用模型）`, '')
+  lines.push(`> 覆盖最近 ${ctx.windowHours} 小时 · ${label}`, '')
   lines.push('---', '')
 
   for (const bucket of BUCKETS) {
@@ -118,6 +130,7 @@ export function renderAggregationBrief(items: BriefItem[], ctx: ComposeBriefCont
     if (!rows || rows.length === 0) continue
     lines.push(`## ${BUCKET_LABEL[bucket]}`, '')
     for (const it of rows.slice(0, 10)) {
+      citedIds.push(it.id)
       const also = it.alsoIn.length > 0 ? `（另见 ${it.alsoIn.join('、')}）` : ''
       const summary = it.summary ? `——${it.summary.slice(0, 110)}` : ''
       lines.push(`- **${it.title}**${summary}${also}`)
@@ -125,11 +138,11 @@ export function renderAggregationBrief(items: BriefItem[], ctx: ComposeBriefCont
     }
     lines.push('')
   }
-  return lines.join('\n')
+  return { markdown: lines.join('\n') + editorialBlock(ctx, true), citedIds }
 }
 
 /** 程序生成的编辑说明：数字一律不由模型写 */
-export function editorialBlock(ctx: ComposeBriefContext): string {
+export function editorialBlock(ctx: ComposeBriefContext, local = false): string {
   const okCount = ctx.sourceStats.filter((s) => s.ok).length
   const bad = ctx.sourceStats.filter((s) => !s.ok)
   const rows = ctx.sourceStats
@@ -152,7 +165,7 @@ export function editorialBlock(ctx: ComposeBriefContext): string {
     rows,
     '',
     '**筛选口径**：抓取 → 归一化 → 去重（URL 规范化 + 标题相似度 >0.86）→ 分板块 →',
-    '按"来源权重 + 时效 + 互动量 + 强信号词"打分 → 由模型按信息增量取舍。',
+    local ? '按板块列出本地素材。' : '按"来源权重 + 时效 + 互动量 + 强信号词"打分 → 由模型按信息增量取舍。',
     '',
     '</details>'
   ]
@@ -189,14 +202,15 @@ export async function composeBrief(
   ctx: ComposeBriefContext,
   signal?: AbortSignal
 ): Promise<BriefOutcome> {
-  const input = toComposeInput(items, ctx)
-  const allowed = items.map((i) => i.url)
-
-  const res = await composer.compose(input, signal)
+  const res = await composer.compose(toComposeInput(items, ctx), signal)
 
   if (!res.ok) {
+    const rejection = res.reason === 'no-key' ? undefined
+      : res.reason === 'empty-output' ? '模型未返回正文' : '模型成稿失败'
     return {
-      markdown: renderAggregationBrief(items, ctx) + editorialBlock(ctx),
+      kind: rejection ? 'preview' : 'aggregate',
+      ...aggregate(items, ctx, rejection && rejection + '，仅聚合原始素材'),
+      ...(rejection ? { rejection } : {}),
       degraded: true,
       degradedReason: `${res.reason}: ${res.detail}`,
       linkCheck: { good: 0, total: 0, rate: 0, bad: [], passed: false },
@@ -208,9 +222,11 @@ export async function composeBrief(
     }
   }
 
-  const linkCheck = validateLinks(res.markdown, allowed)
-  const body = normalizeMarkdown(res.markdown, ctx)
-  const truncated = res.finishReason === 'length'
+  const { body, linkCheck } = checkLinks(normalizedBody(res.markdown), items.map((i) => i.url))
+  const { markdown, cited } = formatModelDraft(body, ctx)
+  const citedIds = citedItemIds(cited, items)
+  const truncated = isOutputTruncated(res.finishReason)
+  const rejection = rejectionReason(truncated, linkCheck, citedIds)
 
   // 结构性校验：模型偶尔会漏掉结尾段（实测被 max_tokens 截断时最容易发生）
   const issues: string[] = []
@@ -219,11 +235,14 @@ export async function composeBrief(
   if (!/三句话速览/.test(body)) issues.push('缺少「三句话速览」段')
 
   return {
-    markdown: body + editorialBlock(ctx),
-    degraded: false,
+    kind: rejection ? 'preview' : 'model',
+    ...(rejection
+      ? { ...aggregate(items, ctx, rejection + '，仅聚合原始素材'), rejection, rejectedModel: res.model, degradedReason: rejection }
+      : { markdown: markdown + editorialBlock(ctx), citedIds }),
+    degraded: !!rejection,
     linkCheck,
     usage: res.usage,
-    model: res.model,
+    model: rejection ? 'none' : res.model,
     nItems: items.length,
     truncated,
     issues
@@ -232,25 +251,33 @@ export async function composeBrief(
 
 /** 统一版式：标题由程序生成、补元信息行、修正「今日一句」的标题层级 */
 export function normalizeMarkdown(md: string, ctx: ComposeBriefContext): string {
-  const lines = md.split('\n')
-  const title = `# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`
-  const picked = (md.split('<details>')[0]!.match(/^- \*\*/gm) ?? []).length
+  return formatModelDraft(normalizedBody(md), ctx).markdown
+}
 
-  // 模型偶尔会在正文前寒暄一句；有 H1 时把 H1 之前的内容整段丢掉，没有 H1 时补一个。
-  // 两种情况下都必须满足同一个不变量：第一行是规范标题。
+/** 只核验模型实际保留的正文，标题、时间和来源健康度都由程序补充。 */
+function normalizedBody(md: string): string {
+  const lines = md.split(/<details\b/i, 1)[0]!.split('\n')
   const h1 = lines.findIndex((line) => line.startsWith('# '))
-  const body = h1 >= 0 ? lines.slice(h1 + 1) : lines
+  return lines.slice(h1 + 1).join('\n').replace(/^\s*\*\*今日一句[：:]\*\*\s*/gm, '## 今日一句\n\n').trim()
+}
 
-  const d = new Date(ctx.now)
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
+/** 只在补标题和编辑说明前解析一次。速览、结语和裸网址不会形成卡片来源。 */
+function formatModelDraft(body: string, ctx: ComposeBriefContext) {
+  const cards = parseBrief(body).sections.flatMap((section) => section.items)
+  const cited = new Set<string>()
+  for (const card of cards) {
+    if (!card.title.trim()) continue
+    for (const link of card.links) {
+      if (link.label.trim()) cited.add(link.url)
+    }
+  }
+
+  const title = `# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`
   const meta =
     `> 覆盖最近 ${ctx.windowHours} 小时 · ` +
     `${ctx.sourceStats.filter((s) => s.ok).length} 个信息源 · ` +
-    `精选 ${picked} 条 · ${ctx.dateLabel} ${hh}:${mm}`
+    `精选 ${cards.length} 条 · ${ctx.dateLabel} ${briefDay(ctx.now).time}`
 
-  let text = [title, '', meta, ...body].join('\n')
-  text = text.replace(/^\s*\*\*今日一句[：:]\*\*\s*/gm, '## 今日一句\n\n')
-  text = text.replace(/\n{3,}/g, '\n\n')
-  return text.trim()
+  const markdown = [title, '', meta, '', body].join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return { markdown, cited }
 }

@@ -9,7 +9,7 @@ and tells you what is different from yesterday.
 
 ![Sidebar: topics grouped by domain](docs/assets/ui-two-level-sidebar.png)
 
-> v0.1.3 · 555 tests · typecheck / build green · built and run on macOS; Windows artifacts built by CI
+> v0.1.3 · typecheck / build green · built and run on macOS · Windows artifacts built by CI
 
 ## Download
 
@@ -101,11 +101,8 @@ a quick answer, a one-off timeline, or ongoing tracking.
 
 - **Ask**: answers from the item and its related coverage, no story created
 - **Timeline**: turns the reports it already has into one timeline
-- **Track**: `@agent 帮我盯着这件事` keeps watching; aliases are expanded on the first run (Chinese/English
-  and alternate wording), so English coverage is matched too. New coverage is appended to the same comment
-  thread, and after three quiet collections it asks whether to keep tracking — in-app and via a system notification
-- **Tracking overview**: a dedicated "跟踪" page lists every tracked event with material count, last check,
-  quiet runs, and pause / resume / abandon controls
+- **[有实质进展再告诉我](docs/WATCH.md)**：从条目、事件或评论开始跟踪。可以等待明确变化、指定条件、核对反证，或将进展留到周回顾。
+- **跟踪页**：对照此前状态和原文，查看提醒原因与来源覆盖情况，调整条件、暂停或结束跟踪。旧版关键词提醒可手动切换。
 
 The timeline itself: a current-state line, node/report counts and phase chips, newest first by default, then events with sources, time gaps and open questions. A full-screen view shows the whole timeline with a source summary. Without a model — or when the
 model output fails citation checks — it falls back to a plain date-grouped version.
@@ -309,14 +306,27 @@ handlers return a Result shape instead of throwing into the renderer. Repository
 
 | Item | Status |
 |---|---|
-| Tests | `pnpm test`: **555 passing** (unit + jsdom + local HTTP stubs) |
-| Types | `pnpm typecheck`: both node and web tsconfigs |
+| Tests | `pnpm test` 覆盖单元测试、界面交互、本地 HTTP 和脚本验收 |
+| Types | `pnpm typecheck` 检查主进程、渲染进程和测试代码 |
 | Build | `pnpm build` passes; `pnpm dist` produces the Windows installer |
 | Real-device verification | Every feature was checked with screenshots; record in [docs/VERIFICATION-RESULT.md](docs/VERIFICATION-RESULT.md) (Chinese) |
 
 Common commands: `pnpm dev` / `pnpm test` / `pnpm typecheck` / `pnpm build` / `pnpm dist` /
 `pnpm brief` (read/export briefs from the terminal) / `pnpm run-once` (collect once) /
 `pnpm compose-once` (compose once) / `pnpm prep-schedule` (seed schedule data).
+
+**自检与数据隔离**　`pnpm verify:app` 只读检查已有用户库，首次运行前不会创建用户库。桌面自检在用户数据目录内新建独立的临时库，`pnpm verify:node` 则使用系统临时目录。迁移、种子源、中文检索和标志位写入均在临时库验证，结束后清理。自检不会替用户完成首启引导或迁移旧库。
+
+**成稿验收**　`pnpm run-once` 采集到 `data/meerkat.db`。`pnpm compose-once --topic ai` 使用该库的主题素材，按桌面重写流程保存简报与引用。命令行沿用 DeepSeek 配置，没有密钥时可本地聚合。拒稿或保留已有正文时不导出，退出码为 1。
+
+主题可填 ID 或唯一名称，省略时取第一个主题。可用 `--out-dir` 指定 Markdown 目录（默认 `out`），用 `--db` 指定已有数据库。成稿命令会写入指定的库，请使用验收库。`brief` 默认读取桌面库，核对验收结果时请指定同一个库。
+
+```sh
+pnpm brief list --db data/meerkat.db --topic ai
+pnpm brief show --db data/meerkat.db --topic ai
+```
+
+**运行与打包自检**　`pnpm verify:electron` 检查主进程与图标解码。`pnpm verify:packaged [目录]` 默认检查 `release/win-unpacked`，也可传入包含 `resources` 的解包目录。必要文件缺失或为空、包内 SQLite 无法加载、FTS5 中文子串查询失败时，命令均以非零状态退出。
 
 ## Known limitations
 

@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { startShare, stopShare } from '../src/main/share'
+import { shareUrl, startShare, stopShare } from '../src/main/share'
 
 afterEach(() => stopShare())
 
 describe('手机分享服务', () => {
+  it('简报切换时即使分享还在启动，也不会重新开放旧稿', async () => {
+    const pending = startShare({ title: '旧简报', html: '<h1>旧稿</h1>' })
+    stopShare()
+    expect((await pending).ok).toBe(false)
+    expect(shareUrl()).toBeUndefined()
+  })
+
   it('只在 token 路径返回简报，其他路径 404', async () => {
     const r = await startShare({ title: '测试简报', html: '<!doctype html><h1>手机阅读</h1>' })
     expect(r.ok).toBe(true)

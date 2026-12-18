@@ -8,10 +8,10 @@ export interface OnboardingApi {
   shouldShow: boolean
   /** 主进程返回的完整状态，便于诊断与测试 */
   status: OnboardingStatusPayload | null
-  /** 首启 CTA：创建主题由组件先做，这里只负责开始运行并写完成标记 */
+  /** 主进程准备方向对应的主题、绑定事实源，生成成功后记录完成 */
   start: (topicId: string) => Promise<RunNowPayload>
   /** 跳过：写完成标记；即使 IPC 失败也按 fail-open 放行 */
-  complete: (input?: { skipped?: boolean }) => Promise<boolean>
+  complete: (input: { skipped: true }) => Promise<boolean>
   /** 本地收起引导（成功生成后由「去读简报」调用） */
   hide: () => void
 }
@@ -66,7 +66,7 @@ export function useOnboarding(): OnboardingApi {
     }
   }, [])
 
-  const complete = useCallback(async (input: { skipped?: boolean } = {}): Promise<boolean> => {
+  const complete = useCallback(async (input: { skipped: true }): Promise<boolean> => {
     // 不在这里收起：组件在 await 之后统一走 onDone，避免它在卸载后才更新 busy 状态。
     // 跳过是用户的明确意图，IPC 失败也由 onDone 的 fail-open 放行。
     const api = window.meerkat?.onboarding

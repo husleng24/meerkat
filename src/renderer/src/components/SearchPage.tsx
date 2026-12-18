@@ -46,9 +46,10 @@ export function SearchPage(): React.JSX.Element {
   const [sourceId, setSourceId] = useState('')
   const [days, setDays] = useState<number | undefined>(undefined)
   const [sort, setSort] = useState<SortKey>('score')
-  const [hits, setHits] = useState<SearchHit[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [sources, setSources] = useState<Array<{ id: string; name: string }>>([])
+  const [result, setResult] = useState<SearchHit[] | 'idle' | 'loading' | 'failed'>('idle')
+  const [attempt, setAttempt] = useState(0)
+  const hits = Array.isArray(result) ? result : null
+  const [sources, setSources] = useState<Array<{ value: string; label: string }> | null>([])
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -70,44 +71,42 @@ export function SearchPage(): React.JSX.Element {
     const api = window.meerkat?.sources
     if (!api) return
     void api.list().then((list) => {
-      setSources(list.map((s) => ({ id: s.id, name: s.name })).sort((a, b) => a.name.localeCompare(b.name)))
-    })
+      setSources(list.map((s) => ({ value: s.id, label: s.name })).sort((a, b) => a.label.localeCompare(b.label)))
+    }).catch(() => setSources(null))
   }, [])
 
-  // 防抖 250ms：中文输入法组字期间不该每敲一下就查一次
   useEffect(() => {
     const term = q.trim()
-    if (term.length === 0) {
-      setHits(null)
-      return
-    }
     const api = window.meerkat?.items
-    if (!api) {
-      setHits([])
+    if (!term || !api) {
+      setResult('idle')
       return
     }
-    setBusy(true)
-    const timer = setTimeout(() => {
-      void api
-        .search({
+
+    // An IPC request can outlive its debounce timer and its filter selection.
+    let active = true
+    setResult('loading')
+    const timer = setTimeout(async () => {
+      try {
+        const matches = await api.search({
           q: term,
           ...(bucket ? { bucket } : {}),
           ...(sourceId ? { sourceId } : {}),
           ...(days !== undefined ? { days } : {}),
           sort
         })
-        .then((r) => setHits(r))
-        .catch(() => setHits([]))
-        .finally(() => {
-          setBusy(false)
-          rememberQuery(term)
-        })
+        if (!active) return
+        setResult(matches)
+        rememberQuery(term)
+      } catch {
+        if (active) setResult('failed')
+      }
     }, 250)
     return () => {
+      active = false
       clearTimeout(timer)
-      setBusy(false)
     }
-  }, [q, bucket, sourceId, days, sort])
+  }, [q, bucket, sourceId, days, sort, attempt])
 
   const hint = useMemo(() => ['Gemini', '推理成本', 'agent', '开源权重'], [])
   const filtered = bucket !== '' || sourceId !== '' || days !== undefined
@@ -127,7 +126,7 @@ export function SearchPage(): React.JSX.Element {
           placeholder="搜索抓到的所有条目（支持中文子串）"
           className="w-full card px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3/60 focus:border-accent"
         />
-        {busy && <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[11px] text-ink-3">搜索中…</span>}
+        {result === 'loading' && <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[11px] text-ink-3">搜索中…</span>}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -136,11 +135,15 @@ export function SearchPage(): React.JSX.Element {
           onChange={(v) => setBucket(v as '' | Bucket)}
           options={[{ value: '', label: '全部板块' }, ...BUCKETS.map((b) => ({ value: b, label: BUCKET_LABEL[b] }))]}
         />
-        <Select
-          value={sourceId}
-          onChange={setSourceId}
-          options={[{ value: '', label: '全部来源' }, ...sources.map((s) => ({ value: s.id, label: s.name }))]}
-        />
+        {sources ? (
+          <Select
+            value={sourceId}
+            onChange={setSourceId}
+            options={[{ value: '', label: '全部来源' }, ...sources]}
+          />
+        ) : (
+          <span role="status" className="text-ink-3">来源筛选暂不可用</span>
+        )}
         {DAY_OPTIONS.map((o) => (
           <button
             key={o.label}
@@ -174,7 +177,16 @@ export function SearchPage(): React.JSX.Element {
         )}
       </div>
 
-      {(hits === null || hits.length === 0) && (
+      {result === 'failed' && (
+        <div role="alert" className="mt-4 flex items-center gap-2 text-[12px] text-ink-2">
+          搜索失败，未能读取条目。
+          <button onClick={() => setAttempt((n) => n + 1)} className="text-accent hover:underline">
+            重试
+          </button>
+        </div>
+      )}
+
+      {(result === 'idle' || hits?.length === 0) && (
         <div className="mt-4 flex flex-wrap items-center gap-2 text-[11.5px] text-ink-3">
           <span>{hits === null ? '试试：' : '没有匹配，换个词试试：'}</span>
           {hint.map((h) => (

@@ -8,7 +8,7 @@
 
 ![侧栏：领域分组与主题列表](docs/assets/ui-two-level-sidebar.png)
 
-> v0.1.3 · 555 个测试 · typecheck / build 通过 · macOS 本机构建与运行，Windows 由 CI 出包
+> v0.1.3 · typecheck / build 通过 · macOS 本机构建与运行，Windows 由 CI 出包
 
 ## 下载
 
@@ -285,14 +285,16 @@ renderer (React)  ──IPC──▶  main（Electron 组装）
 
 | 项 | 现状 |
 |---|---|
-| 测试 | `pnpm test`：**555 通过**（单元 + jsdom + 本地 HTTP stub） |
-| 类型 | `pnpm typecheck`：node 与 web 两套 tsconfig 都过 |
+| 测试 | `pnpm test` 覆盖单元测试、界面交互、本地 HTTP 和脚本验收 |
+| 类型 | `pnpm typecheck` 检查主进程、渲染进程和测试代码 |
 | 构建 | `pnpm build` 通过；`pnpm dist` 产出 Windows 安装包 |
 | 真机验收 | 每条功能都截图核对过，记录见 [docs/VERIFICATION-RESULT.md](docs/VERIFICATION-RESULT.md) |
 
 常用命令：`pnpm dev` / `pnpm test` / `pnpm typecheck` / `pnpm build` / `pnpm dist` /
 `pnpm brief`（终端读取/导出简报）/ `pnpm run-once`（采集一次）/ `pnpm compose-once`（成稿一次）/
 `pnpm prep-schedule`（造排程数据）。
+
+成稿命令会写入验收库，默认使用 `data/meerkat.db`。与桌面库分开使用。详见 [成稿验收与运行自检](README.md#quality)。
 
 ## 已知限制
 

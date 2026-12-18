@@ -474,6 +474,246 @@ export const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX idx_prompt_evaluations_topic ON prompt_evaluations(topic_id, created_at DESC);
     `
+  },
+  {
+    version: 20,
+    name: 'tracking_and_event_identity',
+    up: `
+      -- 老素材以最后一次抓取时间为初始值，后续仅在内容变化时推进。
+      ALTER TABLE items ADD COLUMN content_updated_at INTEGER;
+      ALTER TABLE manual_events ADD COLUMN event_key TEXT;
+      CREATE UNIQUE INDEX idx_manual_events_event_key ON manual_events(event_key) WHERE event_key IS NOT NULL;
+      ALTER TABLE stories ADD COLUMN event_key TEXT;
+      CREATE INDEX idx_items_url ON items(url);
+    `
+  },
+  {
+    version: 21,
+    name: 'prompt_trial_metadata',
+    up: 'ALTER TABLE prompt_evaluations ADD COLUMN trial_json TEXT;'
+  },
+  {
+    version: 22,
+    name: 'event_timeline_range',
+    up: 'CREATE INDEX idx_items_timeline ON items(COALESCE(published_at, fetched_at));'
+  },
+  {
+    version: 23,
+    name: 'story_evidence_and_updates',
+    up: `
+      ALTER TABLE stories ADD COLUMN watch_json TEXT;
+      ALTER TABLE stories ADD COLUMN coverage_warning TEXT;
+
+      -- 旧跟踪以升级时仍可见的内容作为对比基线。
+      ALTER TABLE story_items ADD COLUMN title TEXT NOT NULL DEFAULT '';
+      ALTER TABLE story_items ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+      ALTER TABLE story_items ADD COLUMN url TEXT NOT NULL DEFAULT '';
+      ALTER TABLE story_items ADD COLUMN source_name TEXT NOT NULL DEFAULT '';
+      UPDATE story_items SET title = i.title, summary = i.summary, url = i.url, source_name = s.name
+        FROM items i JOIN sources s ON s.id = i.source_id
+        WHERE story_items.item_id = i.id;
+      CREATE INDEX idx_story_items_time ON story_items(story_id, added_at);
+
+      -- 每次进展单独保留当时的解释和证据，同一批同一条目只记录一次。
+      CREATE TABLE story_updates (
+        story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        item_id TEXT NOT NULL,
+        detail_json TEXT NOT NULL,
+        PRIMARY KEY (story_id, at, item_id)
+      );
+      CREATE INDEX idx_story_updates_time ON story_updates(at);
+    `
+  },
+  {
+    version: 24,
+    name: 'observation_times_and_variants',
+    up: `
+      ALTER TABLE items ADD COLUMN variants_json TEXT;
+      ALTER TABLE story_items ADD COLUMN published_at INTEGER;
+      ALTER TABLE story_items ADD COLUMN observed_at INTEGER;
+      UPDATE story_items SET observed_at = added_at;
+      -- Only recover dates for snapshots that still match the article.
+      UPDATE story_items SET published_at = i.published_at
+        FROM items i WHERE i.id = story_items.item_id AND i.title = story_items.title
+        AND i.summary = story_items.summary AND i.url = story_items.url;
+
+      -- Preserve the existing primary key and move display time to its own column.
+      DROP INDEX idx_story_updates_time;
+      ALTER TABLE story_updates RENAME COLUMN at TO batch_id;
+      ALTER TABLE story_updates ADD COLUMN at INTEGER NOT NULL DEFAULT 0;
+      UPDATE story_updates SET at = batch_id;
+      CREATE INDEX idx_story_updates_time ON story_updates(at);
+    `
+  },
+  {
+    version: 25,
+    name: 'report_sources',
+    up: `
+      -- Store a full second snapshot only when another source reports the same item.
+      ALTER TABLE items ADD COLUMN batch_id INTEGER;
+      CREATE TABLE item_source_copies (
+        item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+        batch_id INTEGER,
+        reports_json TEXT NOT NULL,
+        PRIMARY KEY(item_id, source_id)
+      );
+      CREATE INDEX idx_copies_source ON item_source_copies(source_id);
+      INSERT INTO item_source_copies (item_id, source_id, reports_json)
+        SELECT i.id, s.id, json_group_array(json(v.value))
+        FROM items i, json_each(i.variants_json) v JOIN sources s ON s.id = v.value->>'sourceId'
+        WHERE s.id <> i.source_id GROUP BY i.id, s.id;
+      UPDATE items SET variants_json = (
+        SELECT json_group_array(json(value)) FROM json_each(items.variants_json)
+        WHERE value->>'sourceId' = items.source_id
+      ) WHERE variants_json IS NOT NULL;
+      CREATE VIEW item_sources AS
+        SELECT id AS item_id, source_id, batch_id, NULL AS reports_json FROM items
+        UNION ALL
+        SELECT item_id, source_id, batch_id, reports_json FROM item_source_copies;
+      ALTER TABLE story_items ADD COLUMN source_id TEXT;
+      -- An older watch may point to a variant instead of the brief's representative.
+      UPDATE story_items SET source_id = COALESCE((
+        SELECT c.source_id FROM item_source_copies c, json_each(c.reports_json) v
+        WHERE c.item_id = story_items.item_id AND v.value->>'title' = story_items.title
+          AND v.value->>'summary' = story_items.summary AND v.value->>'url' = story_items.url
+      ), i.source_id)
+        FROM items i WHERE i.id = story_items.item_id;
+    `
+  },
+  {
+    version: 26,
+    name: 'watch_basis_and_timeline_lookup',
+    up: `
+      ALTER TABLE stories ADD COLUMN watch_revision INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE decision_notes ADD COLUMN revision TEXT;
+      ALTER TABLE event_notes ADD COLUMN revision TEXT;
+      UPDATE decision_notes SET revision = hex(randomblob(16));
+      UPDATE event_notes SET revision = hex(randomblob(16));
+
+      -- A deleted and recreated judgment is a new revision even at identical timestamps.
+      CREATE VIEW story_context AS
+        SELECT s.id AS story_id, s.title AS story_title, s.watch_revision,
+          COALESCE(e.note, d.note) AS judgment,
+          CASE WHEN json_extract(s.watch_json, '$.mode') = 'counter'
+            THEN COALESCE(e.revision, d.revision) END AS judgment_revision
+        FROM stories s
+        LEFT JOIN event_notes e ON e.event_key = s.event_key
+        LEFT JOIN decision_notes d ON s.event_key IS NULL AND d.item_id = s.item_id;
+
+      -- Skip ordinary messages and malformed legacy contexts on timeline reads.
+      ALTER TABLE chat_messages ADD COLUMN has_timeline INTEGER GENERATED ALWAYS AS (
+        CASE WHEN json_valid(context_json) THEN json_type(context_json, '$.timeline.phases') = 'array' END
+      ) VIRTUAL;
+      CREATE INDEX idx_chat_timeline ON chat_messages(thread_id, created_at) WHERE has_timeline;
+      CREATE INDEX idx_story_updates_batch ON story_updates(story_id, batch_id);
+    `
+  },
+  {
+    version: 27,
+    name: 'watch_comparison_keys',
+    up: `
+      ALTER TABLE story_items ADD COLUMN origin_source_id TEXT;
+      ALTER TABLE story_items ADD COLUMN version_key TEXT;
+      UPDATE story_items SET origin_source_id = source_id, version_key = report_version(title, summary);
+      CREATE INDEX idx_story_items_version ON story_items(story_id, version_key);
+
+      ALTER TABLE story_updates ADD COLUMN version_key TEXT;
+      UPDATE story_updates SET version_key = report_version(
+        COALESCE(detail_json->>'$.evidence.title', ''), COALESCE(detail_json->>'$.evidence.summary', '')
+      );
+      CREATE INDEX idx_story_updates_version ON story_updates(story_id, version_key);
+      CREATE INDEX idx_story_updates_target ON story_updates(story_id, COALESCE(detail_json->>'targetId', ''), batch_id);
+    `
+  },
+  {
+    version: 28,
+    name: 'watch_event_members',
+    up: `
+      ALTER TABLE stories ADD COLUMN event_item_ids_json TEXT;
+      -- A live cluster can already contain later reports. Preserve the previously bound members.
+      UPDATE stories SET event_item_ids_json = e.item_ids_json FROM manual_events e
+        WHERE stories.event_key = COALESCE(e.event_key, 'manual:' || e.id)
+          AND stories.watch_json IS NOT NULL;
+    `
+  },
+  {
+    version: 29,
+    name: 'independent_story_changes',
+    up: `
+      -- Preserve row order within a batch and the legacy one-change-per-item identity.
+      CREATE TABLE story_changes (
+        story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+        batch_id INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        item_id TEXT NOT NULL,
+        change_key TEXT NOT NULL,
+        version_key TEXT,
+        detail_json TEXT NOT NULL,
+        PRIMARY KEY (story_id, batch_id, change_key)
+      );
+      INSERT INTO story_changes (story_id, batch_id, at, item_id, change_key, version_key, detail_json)
+        SELECT story_id, batch_id, at, item_id, item_id, version_key, detail_json FROM story_updates ORDER BY rowid;
+      DROP TABLE story_updates;
+      ALTER TABLE story_changes RENAME TO story_updates;
+      CREATE INDEX idx_story_updates_time ON story_updates(at);
+      CREATE INDEX idx_story_updates_batch ON story_updates(story_id, batch_id);
+      CREATE INDEX idx_story_updates_version ON story_updates(story_id, version_key);
+      CREATE INDEX idx_story_updates_report ON story_updates(story_id, item_id);
+      CREATE INDEX idx_story_updates_target ON story_updates(story_id, COALESCE(detail_json->>'targetId', ''), batch_id);
+    `
+  },
+  {
+    version: 30,
+    name: 'watch_member_sources',
+    up: `
+      ALTER TABLE stories RENAME COLUMN event_item_ids_json TO members_json;
+      -- Only explicit manual events can supersede an archived watch's original members.
+      UPDATE stories SET members_json = e.item_ids_json FROM manual_events e
+        WHERE stories.status = 'archived' AND stories.watch_json IS NOT NULL
+          AND stories.event_key = COALESCE(e.event_key, 'manual:' || e.id) AND e.id IS NOT e.event_key;
+      -- Include copies known at subscription or at a manual edit made after the watch
+      -- ended. For members with evidence, preserve even a removed original source.
+      UPDATE stories SET members_json = (
+        SELECT json_group_array(json_object('itemId', m.value, 'sourceIds', (
+          SELECT json_group_array(source_id) FROM (
+            SELECT COALESCE(si.origin_source_id, si.source_id) AS source_id
+            UNION
+            SELECT source_id FROM items WHERE id = m.value
+              AND COALESCE(content_updated_at, fetched_at) <= COALESCE(edit.updated_at, stories.created_at)
+            UNION
+            SELECT c.source_id FROM item_source_copies c, json_each(c.reports_json) r
+              WHERE c.item_id = m.value AND COALESCE(r.value->>'changedAt', r.value->>'fetchedAt')
+                <= COALESCE(edit.updated_at, stories.created_at)
+          ) WHERE source_id IS NOT NULL
+        )))
+        FROM json_each(CASE WHEN stories.event_key IS NULL THEN json_array(stories.item_id) ELSE members_json END) m
+        LEFT JOIN story_items si ON si.story_id = stories.id AND si.item_id = m.value
+        LEFT JOIN manual_events edit ON edit.event_key = stories.event_key AND edit.id <> edit.event_key
+          AND stories.status = 'archived' AND si.item_id IS NULL
+        WHERE m.value IS NOT NULL
+      ) WHERE watch_json IS NOT NULL;
+    `
+  },
+  {
+    version: 31,
+    name: 'story_comparison_states',
+    up: `
+      DROP INDEX idx_story_items_version;
+      DROP INDEX idx_story_updates_version;
+      ALTER TABLE story_items RENAME COLUMN version_key TO comparison_key;
+      ALTER TABLE story_updates RENAME COLUMN version_key TO comparison_key;
+      ALTER TABLE story_items ADD COLUMN state_key TEXT;
+      -- Parse each old observation once, leaving non-factual material out of the index.
+      UPDATE story_items SET comparison_key = story_fact_index(item_id, title, summary);
+      UPDATE story_items SET state_key = comparison_key->>'stateKey',
+                             comparison_key = comparison_key->>'comparisonKey';
+      UPDATE story_updates SET comparison_key = story_update_index(detail_json);
+      CREATE INDEX idx_story_items_state ON story_items(story_id, comparison_key, state_key, observed_at)
+        WHERE comparison_key IS NOT NULL;
+      CREATE INDEX idx_story_updates_scope ON story_updates(story_id, comparison_key);
+    `
   }
 ]
 

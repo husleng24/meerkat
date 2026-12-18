@@ -1,28 +1,42 @@
-﻿const path = require("node:path")
-const fs = require("node:fs")
-const base = process.argv[2]
+const path = require('node:path')
+const fs = require('node:fs')
 
-console.log("=== 运行时 ===")
-console.log("  electron:", process.versions.electron, " node:", process.versions.node, " modules(ABI):", process.versions.modules)
+const required = [
+  'app.asar/out/main/index.js',
+  'app.asar/out/preload/index.js',
+  'app.asar/out/renderer/index.html',
+  'resources/sources.json',
+  'resources/prompts/compose.zh.md',
+  'brand/icon-meerkat-head-32.png'
+]
 
-const asar = path.join(base, "resources", "app.asar")
-console.log("\n=== asar 可读 ===")
-console.log("  app.asar 存在:", fs.existsSync(asar))
-console.log("  out/main/index.js:", fs.existsSync(path.join(asar, "out", "main", "index.js")))
-console.log("  out/preload/index.js:", fs.existsSync(path.join(asar, "out", "preload", "index.js")))
-console.log("  out/renderer/index.html:", fs.existsSync(path.join(asar, "out", "renderer", "index.html")))
+function verifyPackaged(base) {
+  const resources = path.join(base, 'resources')
+  for (const file of required) {
+    const stat = fs.statSync(path.join(resources, file), { throwIfNoEntry: false })
+    if (!stat?.isFile() || stat.size === 0) throw new Error(`缺少必要文件或文件为空：${file}`)
+  }
 
-console.log("\n=== extraResources ===")
-for (const rel of ["resources/sources.json", "resources/prompts/compose.zh.md", "brand/icon-meerkat-head-32.png"]) {
-  console.log(`  ${rel}:`, fs.existsSync(path.join(base, "resources", rel)))
+  // Load the packaged native binding so a working development install cannot mask a broken package.
+  const Database = require(path.join(resources, 'app.asar', 'node_modules', 'better-sqlite3'))
+  const db = new Database(':memory:')
+  try {
+    db.exec("CREATE VIRTUAL TABLE articles USING fts5(title, tokenize='trigram')")
+    db.prepare('INSERT INTO articles VALUES (?)').run('支持中文检索')
+    const hit = db.prepare('SELECT title FROM articles WHERE articles MATCH ?').get('中文检')
+    if (hit?.title !== '支持中文检索') throw new Error('SQLite FTS5 中文子串检索失败')
+  } finally {
+    db.close()
+  }
 }
 
-console.log("\n=== better-sqlite3 在打包布局下加载 ===")
-const Database = require(path.join(asar, "node_modules", "better-sqlite3"))
-const db = new Database(":memory:")
-console.log("  sqlite:", db.prepare("select sqlite_version() v").get().v)
-db.exec("create table t(a); insert into t values ('中文检索 ok')")
-console.log("  写入读出:", db.prepare("select a from t").get().a)
-console.log("  FTS5:", (() => { try { db.exec("create virtual table f using fts5(x, tokenize='trigram')"); return "可用" } catch (e) { return "不可用: " + e.message } })())
-db.close()
-console.log("\n打包产物自检通过")
+const directory = process.argv.slice(2).find((arg) => !arg.startsWith('--'))
+const base = path.resolve(directory ?? 'release/win-unpacked')
+try {
+  verifyPackaged(base)
+  console.log(`打包产物自检通过（必要文件、SQLite、FTS5 中文子串检索）：${base}`)
+  process.exit(0)
+} catch (error) {
+  console.error(`打包产物自检失败（${base}）：${error.message}`)
+  process.exit(1)
+}

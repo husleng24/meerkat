@@ -9,21 +9,22 @@ import { log } from './log'
 import { existsSync } from 'node:fs'
 import { decideDue, describeNext, describeSchedule, type ScheduleConfig } from '../app/schedule'
 import { shouldDeferSchedule } from '../app/onboarding'
+import { RunCancelledError } from '../app/run-cancel'
 import { brandPath } from './paths'
 import { exportBrief } from './export'
 import type { Store } from '../core/ports/store'
 import type { Topic } from '../core/domain/types'
+import { lastRunKey, skippedSlotKey } from '../core/domain/schedule'
 import { beginRun, cancelRun, endRun, isRunning } from './run-control'
 import type { DailyOutcome } from './daily'
 import { deliverBriefPush } from './push'
 import { deliverBriefEmail } from './email'
 
 const CHECK_INTERVAL_MS = 60_000
-const LAST_RUN_KEY = 'schedule.lastRunAt'
 
 export interface SchedulerDeps {
   store: Store
-  /** 跑一个主题的采集 + 简报；返回 false 表示跳过（例如主题还没有简报） */
+  /** Resolve with the completed collection, reject on failure or cancellation. */
   runOnce: (topicId: string, signal?: AbortSignal) => Promise<DailyOutcome>
   getWindow: () => BrowserWindow | null
   showWindow: () => void
@@ -40,11 +41,6 @@ export function writeSchedule(store: Store, topicId: string, cfg: ScheduleConfig
   const topic = store.topics.get(topicId)
   if (!topic) return
   store.topics.upsert({ ...topic, ...cfg, updatedAt: Date.now() })
-}
-
-/** 上次运行时间也按主题记：两个主题各自 08:30 互不影响 */
-export function lastRunKey(topicId: string): string {
-  return `${LAST_RUN_KEY}.${topicId}`
 }
 
 /**
@@ -99,14 +95,16 @@ export class Scheduler {
   }
 
   /** 当前到点、该跑的主题。多个主题可能同时到点，按顺序跑 */
-  private dueTopics(now: number): Array<{ topic: Topic; reason: string }> {
-    const out: Array<{ topic: Topic; reason: string }> = []
+  private dueTopics(now: number) {
+    const out: Array<{ topic: Topic; reason: string; slot: number }> = []
     for (const topic of this.deps.store.topics.list()) {
       if (!topic.enabled) continue
       const cfg = readSchedule(this.deps.store, topic.id)
       const lastRunAt = this.deps.store.settings.get<number>(lastRunKey(topic.id))
       const decision = decideDue(lastRunAt, now, cfg)
-      if (decision.due) out.push({ topic, reason: decision.reason })
+      if (decision.due && decision.slot !== this.deps.store.settings.get<number>(skippedSlotKey(topic.id))) {
+        out.push({ topic, reason: decision.reason, slot: decision.slot })
+      }
     }
     return out
   }
@@ -124,10 +122,20 @@ export class Scheduler {
     const handle = beginRun({ kind: 'scheduled' })
     if (!handle) return
     try {
-      for (const { topic, reason } of due) {
+      for (const { topic, reason, slot } of due) {
         if (handle.controller.signal.aborted) break
         log('info', `定时触发（${topic.name} · ${reason}）`)
-        await this.runTopic(topic, handle.controller.signal)
+        const result = await this.runTopic(topic, handle.controller.signal)
+        if (result === 'cancelled') {
+          this.deps.store.settings.set(skippedSlotKey(topic.id), slot)
+          break
+        }
+        if (result === 'failed') {
+          // Consume a failed slot so the next tick won't retry it every minute.
+          this.deps.store.settings.set(lastRunKey(topic.id), Date.now())
+          continue
+        }
+        this.deliverScheduled(topic, result)
       }
     } finally {
       endRun(handle)
@@ -135,62 +143,85 @@ export class Scheduler {
     }
   }
 
-  private async runTopic(topic: Topic, signal?: AbortSignal): Promise<void> {
+  private async runTopic(topic: Topic, signal: AbortSignal): Promise<DailyOutcome | 'failed' | 'cancelled'> {
     try {
+      if (signal.aborted) throw new RunCancelledError()
+      this.refreshTray(`正在采集 · ${topic.name}`)
       const out = await this.deps.runOnce(topic.id, signal)
-      this.deps.store.settings.set(lastRunKey(topic.id), Date.now())
-      this.deps.store.settings.set(LAST_RUN_KEY, Date.now())
-      this.lastSummary = out.noChange
-        ? `${topic.name} · 今天没有变化`
-        : `${topic.name} · ${out.degraded ? '已降级' : '已完成'} · ${out.collect.nKept} 条`
-      log(
-        'info',
-        `定时任务完成（${topic.name}）：${out.collect.nOk}/${out.collect.nSources} 源 · 入库 ${out.collect.nKept} 条 · ` +
-          `去重丢弃 ${out.droppedAsBriefed} · 标记已推送 ${out.markedBriefed} · 落库 ${out.save.reason} · ` +
-          `链接 ${out.linkCheck.good}/${out.linkCheck.total}`
-      )
-      this.notify(out.title, out.degraded, out.noChange ? '今天没有值得改变判断的变化' : undefined)
-      const latest = out.save.write ? this.deps.store.briefs.latest(topic.id) : undefined
-      if (latest) {
-        void deliverBriefPush(this.deps.store, topic.name, latest.date, latest.markdown, out.noChange)
-          .then((r) => {
-            if (!r.ok && !r.skipped) log('warn', `推送失败（${topic.name}）：${r.error ?? '未知错误'}`)
-            else if (r.ok) log('info', `推送已发送（${topic.name}）`)
-          })
-          .catch((e) => log('warn', `推送异常（${topic.name}）：${e instanceof Error ? e.message : String(e)}`))
-        void deliverBriefEmail(this.deps.store, topic.name, latest.date, latest.markdown, out.noChange)
-          .then((r) => {
-            if (!r.ok && !r.skipped) log('warn', `邮件失败（${topic.name}）：${r.error ?? '未知错误'}`)
-            else if (r.ok) log('info', `邮件已发送（${topic.name}）`)
-          })
-          .catch((e) => log('warn', `邮件异常（${topic.name}）：${e instanceof Error ? e.message : String(e)}`))
-      }
-      this.deps.getWindow()?.webContents.send('brief:updated')
+      if (signal.aborted) throw new RunCancelledError()
+      const completedAt = Date.now()
+      const { store } = this.deps
+      store.transaction(() => {
+        store.settings.set(lastRunKey(topic.id), completedAt)
+        store.settings.set(lastRunKey(), completedAt)
+      })
+      this.announce(topic.name, out)
+      return out
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      if (e instanceof Error && e.name === 'RunCancelledError') {
+      if (signal.aborted || e instanceof RunCancelledError) {
         this.lastSummary = `${topic.name} · 已取消`
         log('info', `已取消（${topic.name}）`)
-        return
+        return 'cancelled'
       }
-      // 失败也要记下这个时间点：否则 tick 每 60 秒会重跑同一个主题，
-      // 一小时的断网会变成几百条通知和上万次重试。用户仍可手动重试。
-      this.deps.store.settings.set(lastRunKey(topic.id), Date.now())
-      this.lastSummary = `${topic.name} 失败：${msg}`
-      log('error', `定时任务失败（${topic.name}）: ${msg}`)
-      this.notify('采集失败', false, `${msg}。可在「来源」页查看详情。`)
+      this.lastSummary = `${topic.name} 采集失败：${e instanceof Error ? e.message : String(e)}`
+      log('error', this.lastSummary)
+      this.notify('采集失败', false)
+      return 'failed'
     }
   }
 
+  private deliverScheduled(topic: Topic, out: DailyOutcome): void {
+    log(
+      'info',
+      `定时任务完成（${topic.name}）：${out.collect.nOk}/${out.collect.nSources} 源 · 入库 ${out.collect.nKept} 条 · ` +
+        `去重丢弃 ${out.droppedAsBriefed} · 标记已推送 ${out.markedBriefed} · 落库 ${out.save.reason} · ` +
+        `链接 ${out.linkCheck.good}/${out.linkCheck.total}`
+    )
+    if (out.delivery) {
+      const { date, markdown } = out.delivery
+      void deliverBriefPush(this.deps.store, topic.name, date, markdown, out)
+        .then((r) => {
+          if (!r.ok && !r.skipped) log('warn', `推送失败（${topic.name}）：${r.error ?? '未知错误'}`)
+          else if (r.ok) log('info', `推送已发送（${topic.name}）`)
+        })
+        .catch((e) => log('warn', `推送异常（${topic.name}）：${e instanceof Error ? e.message : String(e)}`))
+      void deliverBriefEmail(this.deps.store, topic.name, date, markdown, out)
+        .then((r) => {
+          if (!r.ok && !r.skipped) log('warn', `邮件失败（${topic.name}）：${r.error ?? '未知错误'}`)
+          else if (r.ok) log('info', `邮件已发送（${topic.name}）`)
+        })
+        .catch((e) => log('warn', `邮件异常（${topic.name}）：${e instanceof Error ? e.message : String(e)}`))
+    }
+    this.refreshWindow()
+  }
+
+  private refreshWindow(): void {
+    try {
+      this.deps.getWindow()?.webContents.send('brief:updated')
+    } catch (e) {
+      log('warn', `简报窗口刷新失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  private announce(topicName: string, out: DailyOutcome): void {
+    const message = out.notice ?? (out.noChange ? '今天没有值得改变判断的变化' : `已更新 · 入库 ${out.collect.nKept} 条`)
+    this.lastSummary = `${topicName} · ${message}`
+    this.notify(out.title, out.degraded && !!out.delivery, message)
+  }
+
   private notify(title: string, degraded: boolean, body?: string): void {
-    if (!Notification.isSupported()) return
-    const n = new Notification({
-      title: degraded ? `${title}（未接模型）` : title,
-      body: body ?? this.lastSummary,
-      silent: false
-    })
-    n.on('click', () => this.deps.showWindow())
-    n.show()
+    try {
+      if (!Notification.isSupported()) return
+      const n = new Notification({
+        title: degraded ? `${title}（仅聚合）` : title,
+        body: body ?? this.lastSummary,
+        silent: false
+      })
+      n.on('click', () => this.deps.showWindow())
+      n.show()
+    } catch (e) {
+      log('warn', `桌面通知失败：${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   private createTray(): void {
@@ -293,21 +324,29 @@ export class Scheduler {
       const topics = topicId
         ? [this.deps.store.topics.get(topicId)].filter((t): t is Topic => t !== undefined)
         : this.deps.store.topics.list().filter((t) => t.enabled)
+      const failed: string[] = []
+      let completed = 0
+      let cancelled = false
       for (const topic of topics) {
-        if (handle.controller.signal.aborted) break
-        const out = await this.deps.runOnce(topic.id, handle.controller.signal)
-        this.deps.store.settings.set(lastRunKey(topic.id), Date.now())
-        this.deps.store.settings.set(LAST_RUN_KEY, Date.now())
-        this.lastSummary = out.noChange
-          ? `${topic.name} · 手动 · 今天没有变化`
-          : `${topic.name} · 手动 · ${out.collect.nKept} 条`
-        this.notify(out.title, out.degraded, out.noChange ? '今天没有值得改变判断的变化' : undefined)
+        const result = await this.runTopic(topic, handle.controller.signal)
+        if (result === 'cancelled') {
+          cancelled = true
+          break
+        }
+        if (result === 'failed') failed.push(topic.name)
+        else completed++
       }
-      this.deps.getWindow()?.webContents.send('brief:updated')
+      if (failed.length || cancelled) {
+        this.lastSummary = [
+          `完成 ${completed} 个主题`,
+          failed.length ? `失败：${failed.join('、')}` : '',
+          cancelled ? '已取消' : ''
+        ].filter(Boolean).join(' · ')
+      }
+      if (completed) this.refreshWindow()
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      this.lastSummary = e instanceof Error && e.name === 'RunCancelledError' ? '手动 · 已取消' : `手动失败：${msg}`
-      if (e instanceof Error && e.name !== 'RunCancelledError') log('error', `手动运行失败: ${msg}`)
+      this.lastSummary = `手动运行失败：${e instanceof Error ? e.message : String(e)}`
+      log('error', this.lastSummary)
     } finally {
       endRun(handle)
       this.refreshTray(this.lastSummary)

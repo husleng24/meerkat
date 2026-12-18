@@ -32,7 +32,7 @@ describe('推送', () => {
       '---',
       '## 正文'
     ].join('\n')
-    const text = buildPushText('AI 综合', '2026-11-19', md, false)
+    const text = buildPushText('AI 综合', '2026-11-19', md, { noChange: false })
     expect(text).toContain('Meerkat · AI 综合 · 2026-11-19')
     expect(text).toContain('· 第一件事')
     expect(text).toContain('· 第三件事')
@@ -41,7 +41,7 @@ describe('推送', () => {
   })
 
   it('no-change 推送只发一句结论', () => {
-    const text = buildPushText('机器人', '2026-11-19', '# x', true)
+    const text = buildPushText('机器人', '2026-11-19', '# x', { noChange: true })
     expect(text).toContain('今天没有值得改变判断的变化')
     expect(text).not.toContain('三句话')
   })
@@ -64,7 +64,7 @@ describe('推送', () => {
 
   it('未启用时定时推送直接跳过', async () => {
     const store = createMemoryStore()
-    expect(await deliverBriefPush(store, 'AI', '2026-11-19', '# x', false)).toEqual({ ok: false, skipped: true })
+    expect(await deliverBriefPush(store, 'AI', '2026-11-19', '# x', { noChange: false })).toEqual({ ok: false, skipped: true })
     store.close()
   })
 })

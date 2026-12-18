@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.web.json",
+  "compilerOptions": {
+    "types": ["node", "electron", "vite/client"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+  },
+  "include": ["tests/**/*.ts", "tests/**/*.tsx", "src/renderer/src/**/*.d.ts", "src/preload/**/*.d.ts"]
+}

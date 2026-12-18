@@ -5,7 +5,16 @@
  * 实际开发中几乎必然漂移（P1-4 与 P1-5 就撞过一次）。
  */
 import type { EventTimeline } from '../../../app/event-timeline'
-import type { BriefTrace, SelectionPolicy, Source } from '../../../core/domain/types'
+import type { StoryNotice } from '../../../app/story-reminder'
+import type { WeeklyReview } from '../../../app/weekly-review'
+import type { SourceReplacement } from '../../../app/topics'
+import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
+import type { StorySummary } from '../../../core/ports/store'
+import type { StoryUpdateInfo } from '../../../core/domain/story'
+import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
+export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
+import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
+import type { BriefTrace, PromptEvaluation, SelectionPolicy, Source } from '../../../core/domain/types'
 
 export interface ProbeProgress {
   id: string
@@ -47,6 +56,8 @@ export interface SourcePackApplyResult {
   error?: string
 }
 
+export type SourceRemovalResult = { ok: true; action: SourceRemovalImpact['action'] } | { ok: false; error: string }
+
 export interface SourcesBridge {
   list: () => Promise<Source[]>
   recommend: (input: { topicId: string; limit?: number }) => Promise<SourceRecommendationPayload[]>
@@ -60,7 +71,9 @@ export interface SourcesBridge {
     tier: number
     bucketHint: string
   }) => Promise<{ ok: boolean; id?: string; error?: string }>
-  remove: (id: string) => Promise<{ ok: boolean; error?: string }>
+  recentTitles: (id: string) => Promise<string[]>
+  removalImpact: (id: string) => Promise<SourceRemovalImpact | null>
+  remove: (id: string) => Promise<SourceRemovalResult>
   update: (input: {
     id: string
     name: string
@@ -88,6 +101,7 @@ export interface SearchHit {
 export interface BriefPayload {
   date: string
   topicId?: string
+  createdAt?: number
   markdown: string
   model: string
   linkCheck?: string
@@ -141,25 +155,44 @@ export interface AutoLaunchState {
   reason?: string
 }
 
-export interface StoryPayload {
-  id: string
-  title: string
-  query: string
-  aliases: string[]
-  topicId: string
-  itemId?: string
-  threadId?: string
-  status: 'active' | 'paused' | 'archived'
-  missCount: number
-  lastMatchAt?: number
-  lastPromptAt?: number
-  createdAt: number
-  updatedAt: number
-  itemCount: number
-  nodeCount: number
-  latest?: { title: string; at: number }
-  latestEvent?: { title: string; date: string }
+export interface WatchResult {
+  ok: boolean
+  storyId?: string
+  title?: string
+  error?: string
+  existing?: boolean
 }
+
+/** One committed change per story and collection, with no private notes. */
+export type StoryNoticePayload = StoryNotice
+
+export interface WatchCoverage {
+  topicId: string
+  topics: Array<{ id: string; name: string; sourceCount: number; covered: number; total: number }>
+}
+
+export type WatchTarget = { topicId: string; itemId: string } | { topicId: string; key: string; entityId?: string }
+
+export interface StoriesBridge {
+  coverage: (input: WatchTarget) => Promise<WatchCoverage | null>
+  start: (input: { itemId: string; topicId: string; watch: StoryWatch; allowUncovered?: boolean }) => Promise<WatchResult>
+  configure: (input: { id: string; watch: StoryWatch }) => Promise<WatchResult>
+  needsReview: () => Promise<StoryReviewPayload[]>
+  setStatus: (input: { id: string; status: 'active' | 'paused' | 'archived' }) => Promise<StoryReviewPayload | null>
+  list: () => Promise<StoryPayload[]>
+  history: (input: { id: string }) => Promise<StoryUpdateInfo[]>
+  timeline: (input: { id: string }) => Promise<{
+    timeline: EventTimeline
+    storyId: string
+  } | null>
+  onReview?: (cb: () => void) => () => void
+  onUpdated?: (cb: () => void) => () => void
+  /** Only subscribed windows selected for in-app delivery receive notices. */
+  onNotice?: (cb: (items: StoryNotice[]) => void) => () => void
+  onOpen?: (cb: (id: string) => void) => () => void
+}
+
+export type StoryPayload = StorySummary
 
 export interface StoryReviewPayload {
   id: string
@@ -218,53 +251,14 @@ export interface ChatProviderPayload {
   hasKey: boolean
 }
 
-export interface VideoCreatorPayload {
-  id: string
-  channelId: string
-  name: string
-  handle?: string
-  createdAt: number
-  updatedAt: number
-}
-
-export interface VideoEntryPayload {
-  videoId: string
-  title: string
-  url: string
-  publishedAt?: number
+export type VideoCreatorPayload = VideoCreator
+export type VideoReportPayload = VideoReport
+export type VideoEntryPayload = Pick<VideoReport, 'creatorId' | 'videoId' | 'title' | 'url' | 'publishedAt'> & {
   hasReport: boolean
 }
 
-export interface VideoReportPayload {
-  id: string
-  creatorId: string
-  videoId: string
-  title: string
-  url: string
-  publishedAt?: number
-  durationSec?: number
-  language?: string
-  transcriptMd: string
-  summaryMd: string
-  model: string
-  createdAt: number
-  updatedAt: number
-}
-
-export interface DecisionNotePayload {
-  itemId: string
-  note: string
-  verifyAt?: number
-  createdAt: number
-  updatedAt: number
-}
-
-export interface DecisionRecentPayload extends DecisionNotePayload {
-  title?: string
-  url?: string
-  sourceName?: string
-  publishedAt?: number
-}
+export type DecisionNotePayload = DecisionNote
+export type DecisionRecentPayload = ReviewedDecision
 
 export interface DecisionsBridge {
   get: (itemId: string) => Promise<DecisionNotePayload | null>
@@ -472,19 +466,14 @@ export interface EventsBridge {
   get: (input: { entityId: string; key: string }) => Promise<EventDetailPayload | null>
   merge: (input: { entityId: string; keys: string[] }) => Promise<{ ok: boolean; key?: string; error?: string }>
   mergeHistory: () => Promise<MergeHistoryPayload[]>
-  undoMerge: () => Promise<{ ok: boolean; error?: string }>
+  undoMerge: (input: { entityId: string; historyId: string }) => Promise<{ ok: boolean; error?: string }>
   split: (input: { entityId: string; key: string; itemIds: string[]; title?: string }) => Promise<{
     ok: boolean
     key?: string
     error?: string
   }>
   deleteManual: (eventKey: string) => Promise<{ ok: boolean; error?: string }>
-  toStory: (input: { entityId: string; key: string; topicId?: string }) => Promise<{
-    ok: boolean
-    storyId?: string
-    title?: string
-    error?: string
-  }>
+  toStory: (input: { entityId: string; key: string; topicId: string; watch?: StoryWatch; allowUncovered?: boolean }) => Promise<WatchResult>
   noteSave: (input: {
     eventKey: string
     note: string
@@ -511,34 +500,29 @@ export interface EntitiesBridge {
   rebuild: () => Promise<{ ok: boolean; linked: number }>
 }
 
+interface VideoListResult {
+  ok: boolean
+  creator?: VideoCreatorPayload
+  videos?: VideoEntryPayload[]
+  error?: string
+}
+
 export interface VideosBridge {
   creators: () => Promise<VideoCreatorPayload[]>
-  addCreator: (input: string) => Promise<{
-    ok: boolean
-    creator?: VideoCreatorPayload
-    videos?: VideoEntryPayload[]
-    error?: string
-  }>
+  addCreator: (input: string) => Promise<VideoListResult>
   removeCreator: (id: string) => Promise<{ ok: boolean; error?: string }>
-  list: (creatorId: string) => Promise<{
+  list: (creatorId: string) => Promise<VideoListResult>
+  export: (videoId: string) => Promise<{ ok: boolean; path?: string; error?: string }>
+  generate: (input: Pick<VideoEntryPayload, 'creatorId' | 'videoId'>) => Promise<{
     ok: boolean
-    creator?: VideoCreatorPayload
-    videos?: VideoEntryPayload[]
+    report?: VideoReportPayload
     error?: string
   }>
-  getReport: (videoId: string) => Promise<VideoReportPayload | null>
-  export: (videoId: string) => Promise<{ ok: boolean; path?: string; error?: string }>
-  generate: (input: {
-    creatorId: string
-    videoId: string
-    title: string
-    url: string
-    publishedAt?: number
-  }) => Promise<{ ok: boolean; report?: VideoReportPayload; error?: string }>
   removeReport: (videoId: string) => Promise<{ ok: boolean; error?: string }>
 }
 
 export interface ChatBridge {
+  onUpdated: (cb: (threadId: string) => void) => () => void
   models: () => Promise<ChatModelPayload[]>
   ensure: (input: { topicId: string; briefDate?: string; model?: string }) => Promise<ChatThreadPayload | null>
   ensureItem: (input: { topicId: string; itemId: string; model?: string }) => Promise<ChatThreadPayload | null>
@@ -587,29 +571,8 @@ export interface PromptProfilePayload {
   updatedAt: number
 }
 
-export interface PromptDryRunPayload {
-  markdown: string
-  model: string
-  degraded: boolean
-  issues: string[]
-  metrics: Record<string, number>
-  profileId: string
-  profileName: string
-  profileVersion: number
-  usedItems: number
-}
-
-export interface PromptEvaluationPayload {
-  id: string
-  topicId: string
-  profileId: string
-  profileName: string
-  profileVersion: number
-  rating: number
-  notes?: string
-  metrics: Record<string, number>
-  createdAt: number
-}
+export type PromptDryRunPayload = PromptTrialResult
+export type PromptEvaluationPayload = PromptEvaluation
 
 export interface PromptVersionPayload {
   profileId: string
@@ -639,6 +602,8 @@ export interface TopicPayload {
 
 export interface OnboardingStatusPayload {
   shouldShow: boolean
+  /** 首跑可用源数和源名示例，按方向 id 索引 */
+  sourcePreviews: Record<string, { count: number; examples: string[] }>
   /** 当前引导版本 */
   version: number
   /** 用户完成的版本；没完成过是 0 */
@@ -673,6 +638,8 @@ export interface RunNowPayload {
   nSources?: number
   degraded?: boolean
   noChange?: boolean
+  notice?: string
+  keptExisting?: boolean
   /** 链接校验通过数 / 总数；没有链接时为 0 */
   linkGood?: number
   linkTotal?: number
@@ -711,17 +678,7 @@ export interface MeerkatBridge {
     open: (url: string) => Promise<{ ok: boolean; error?: string }>
     onAvailable: (cb: (info: UpdateCheckPayload) => void) => () => void
   }
-  stories?: {
-    needsReview: () => Promise<StoryReviewPayload[]>
-    setStatus: (input: { id: string; status: 'active' | 'paused' | 'archived' }) => Promise<StoryReviewPayload | null>
-    list: () => Promise<StoryPayload[]>
-    timeline: (input: { id: string }) => Promise<{
-      timeline: EventTimeline
-      storyId: string
-      tracking: boolean
-    } | null>
-    onReview?: (cb: () => void) => () => void
-  }
+  stories?: StoriesBridge
   chat?: ChatBridge
   videos?: VideosBridge
   decisions?: DecisionsBridge
@@ -757,23 +714,8 @@ export interface MeerkatBridge {
       profile?: PromptProfilePayload
       error?: string
     }>
-    dryRun: (input: {
-      topicId: string
-      systemMd?: string
-      profileId: string
-      profileName: string
-      profileVersion: number
-      selectionPolicy?: SelectionPolicy
-    }) => Promise<{ ok: boolean; result?: PromptDryRunPayload; error?: string }>
-    evaluate: (input: {
-      topicId: string
-      profileId: string
-      profileName: string
-      profileVersion: number
-      rating: number
-      notes?: string
-      metrics: Record<string, number>
-    }) => Promise<{ ok: boolean; error?: string }>
+    dryRun: (input: PromptTrialInput) => Promise<{ ok: boolean; result?: PromptDryRunPayload; error?: string }>
+    evaluate: (input: TrialRating) => Promise<{ ok: boolean; error?: string }>
     evaluations: (topicId: string) => Promise<PromptEvaluationPayload[]>
   }
   topics?: {
@@ -793,12 +735,15 @@ export interface MeerkatBridge {
       promptProfileId?: string | null
       selectionPolicy?: SelectionPolicy
     }) => Promise<{ ok: boolean; error?: string }>
+    removalImpact: (id: string) => Promise<TopicRemovalImpact | null>
     remove: (id: string) => Promise<{ ok: boolean; error?: string }>
+    replaceSource: (input: SourceReplacement) => Promise<{ ok: boolean; error?: string }>
     sourceIds: (id: string) => Promise<string[]>
     setSources: (input: { topicId: string; sourceIds: string[] }) => Promise<{ ok: boolean; error?: string }>
   }
   ping: () => Promise<{ ok: boolean; version: string; ts: number }>
   briefLatest?: (topicId?: string) => Promise<BriefPayload | null>
+  reviewWeek?: () => Promise<WeeklyReview>
   briefByDate?: (date: string, topicId?: string) => Promise<BriefPayload | null>
   briefList?: (
     topicId?: string
@@ -857,7 +802,7 @@ export interface MeerkatBridge {
   onboarding?: {
     get: () => Promise<OnboardingStatusPayload>
     start: (input: { topicId: string }) => Promise<RunNowPayload>
-    complete: (input: { skipped?: boolean }) => Promise<{ ok: boolean; error?: string }>
+    complete: (input: { skipped: true }) => Promise<{ ok: boolean; error?: string }>
   }
   runNow?: (topicId?: string) => Promise<RunNowPayload>
   composeNow?: (topicId?: string) => Promise<RunNowPayload>

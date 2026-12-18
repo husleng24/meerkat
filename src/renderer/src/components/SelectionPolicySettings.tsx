@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Bucket, SelectionPolicy } from '../../../core/domain/types'
 import { BUCKETS, BUCKET_LABEL } from '../../../core/domain/types'
 import type { TopicPayload } from '../lib/ipc-types'
-import { DEFAULT_SELECTION_POLICY, resolveSelectionPolicy } from '../../../app/selection-policy'
+import { resolveSelectionPolicy } from '../../../app/selection-policy'
 
 interface Props {
   topicId: string
@@ -21,52 +21,55 @@ const splitWords = (raw: string): string[] =>
  *
  * prompt 管怎么写，这里管窗口/候选数/目标条数/板块/关键词偏置。
  */
-export function SelectionPolicySettings({ topicId, topics, onTopicsChanged }: Props): React.JSX.Element {
+export function SelectionPolicySettings(props: Props): React.JSX.Element {
+  return <PolicyEditor key={props.topicId} {...props} />
+}
+
+function toDraft(saved?: SelectionPolicy) {
+  const policy = resolveSelectionPolicy(saved)
+  return {
+    ...policy,
+    boostKeywords: policy.boostKeywords.join('\n'),
+    suppressKeywords: policy.suppressKeywords.join('\n')
+  }
+}
+
+function PolicyEditor({ topicId, topics, onTopicsChanged }: Props): React.JSX.Element {
   const topic = topics.find((t) => t.id === topicId)
-  const [policy, setPolicy] = useState<SelectionPolicy>(DEFAULT_SELECTION_POLICY)
-  const [boost, setBoost] = useState('')
-  const [suppress, setSuppress] = useState('')
+  // 后台更新会重新加载主题和统计。只在用户编辑后保留独立草稿。
+  const [draft, setDraft] = useState<ReturnType<typeof toDraft> | null>(null)
+  const policy = draft ?? toDraft(topic?.selectionPolicy)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    const next = resolveSelectionPolicy(topic?.selectionPolicy)
-    setPolicy(next)
-    setBoost(next.boostKeywords.join('\n'))
-    setSuppress(next.suppressKeywords.join('\n'))
+  const edit = (patch: Partial<typeof policy>): void => {
+    setDraft({ ...policy, ...patch })
     setMsg('')
-  }, [topic?.id, topic?.selectionPolicy])
-
-  const set = <K extends keyof SelectionPolicy>(key: K, value: SelectionPolicy[K]): void => {
-    setPolicy((p) => ({ ...p, [key]: value }))
   }
 
   const toggleBucket = (b: Bucket): void => {
-    setPolicy((p) => ({
-      ...p,
-      buckets: p.buckets.includes(b) ? p.buckets.filter((x) => x !== b) : [...p.buckets, b]
-    }))
+    const { buckets } = policy
+    edit({ buckets: buckets.includes(b) ? buckets.filter((x) => x !== b) : [...buckets, b] })
   }
 
   const save = async (): Promise<void> => {
     setBusy(true)
     const payload = resolveSelectionPolicy({
       ...policy,
-      boostKeywords: splitWords(boost),
-      suppressKeywords: splitWords(suppress)
+      boostKeywords: splitWords(policy.boostKeywords),
+      suppressKeywords: splitWords(policy.suppressKeywords)
     })
-    const res = await window.meerkat?.topics?.update({ id: topicId, selectionPolicy: payload })
+    const res = await window.meerkat?.topics?.update({ id: topicId, selectionPolicy: payload }).catch(() => undefined)
     setBusy(false)
     if (!res?.ok) return setMsg(res?.error ?? '保存失败')
-    setPolicy(payload)
+    // 列表异步刷新期间继续编辑时，必须基于已确认的新值。
+    setDraft(toDraft(payload))
     setMsg('已保存，下次采集/成稿生效')
     await onTopicsChanged()
   }
 
   const reset = (): void => {
-    setPolicy(DEFAULT_SELECTION_POLICY)
-    setBoost('')
-    setSuppress('')
+    setDraft(toDraft())
     setMsg('已恢复默认值，记得保存')
   }
 
@@ -78,14 +81,14 @@ export function SelectionPolicySettings({ topicId, topics, onTopicsChanged }: Pr
         min={min}
         max={max}
         value={policy[key]}
-        onChange={(e) => set(key, Number(e.target.value))}
+        onChange={(e) => edit({ [key]: Number(e.target.value) })}
         className="w-16 rounded-lg border border-cream bg-white px-2 py-1 text-[12px] text-ink outline-none focus:border-accent"
       />
     </label>
   )
 
   return (
-    <div>
+    <fieldset disabled={busy} className="min-w-0">
       <div className="flex flex-wrap items-center gap-3">
         {num('windowHours', '回看窗口（小时）', 1, 336)}
         {num('maxItems', '候选上限', 10, 200)}
@@ -93,7 +96,7 @@ export function SelectionPolicySettings({ topicId, topics, onTopicsChanged }: Pr
         {num('targetMax', '目标最多', 1, 60)}
         <button
           onClick={() => void save()}
-          disabled={busy || policy.targetMin > policy.targetMax}
+          disabled={policy.targetMin > policy.targetMax}
           className="rounded-lg bg-ink px-3 py-1.5 text-[11.5px] font-medium text-paper disabled:opacity-40"
         >
           保存策略
@@ -125,20 +128,20 @@ export function SelectionPolicySettings({ topicId, topics, onTopicsChanged }: Pr
         <label className="text-[10.5px] text-ink-3">
           加权关键词（换行/逗号分隔，命中 +1.5 分）
           <textarea
-            value={boost}
-            onChange={(e) => setBoost(e.target.value)}
+            value={policy.boostKeywords}
+            onChange={(e) => edit({ boostKeywords: e.target.value })}
             rows={3}
-            placeholder="例如：融资\n开源\n监管"
+            placeholder="例如：融资，开源，监管"
             className="mt-1 w-full resize-y rounded-lg border border-cream bg-white px-2 py-1.5 text-[11px] text-ink outline-none focus:border-accent"
           />
         </label>
         <label className="text-[10.5px] text-ink-3">
           压制关键词（命中 −2.5 分）
           <textarea
-            value={suppress}
-            onChange={(e) => setSuppress(e.target.value)}
+            value={policy.suppressKeywords}
+            onChange={(e) => edit({ suppressKeywords: e.target.value })}
             rows={3}
-            placeholder="例如：教程\n招聘"
+            placeholder="例如：教程，招聘"
             className="mt-1 w-full resize-y rounded-lg border border-cream bg-white px-2 py-1.5 text-[11px] text-ink outline-none focus:border-accent"
           />
         </label>
@@ -148,6 +151,6 @@ export function SelectionPolicySettings({ topicId, topics, onTopicsChanged }: Pr
         <p className="mt-1 text-[10.5px] text-alert">目标最少不能大于目标最多</p>
       )}
       {msg && <p className="mt-1 text-[10.5px] text-ink-3">{msg}</p>}
-    </div>
+    </fieldset>
   )
 }

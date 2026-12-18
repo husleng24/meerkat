@@ -4,6 +4,7 @@
  * 飞书、Slack、Discord 都是「一个 URL + 一个 JSON POST」；把它放在 main ，
  * 密钥只留在本机 SQLite。这里不碰抓取/成稿，只负责把已经落库的简报送出去。
  */
+import type { BriefStatus } from '../app/no-change'
 import type { Store } from '../core/ports/store'
 
 export type PushPlatform = 'feishu' | 'slack' | 'discord' | 'generic'
@@ -82,11 +83,11 @@ export function isValidWebhook(url: string): boolean {
 }
 
 /** 生成推送正文；最多带三条速览，避免把整期简报搬进聊天窗口。 */
-export function buildPushText(topicName: string, date: string, markdown: string, noChange: boolean): string {
-  const header = `Meerkat · ${topicName} · ${date}`
-  if (noChange) return `${header}\n今天没有值得改变判断的变化。`
+export function buildPushText(topicName: string, date: string, markdown: string, status: BriefStatus): string {
+  const header = [`Meerkat · ${topicName} · ${date}`, status.notice].filter(Boolean).join('\n')
+  if (status.noChange) return `${header}\n今天没有值得改变判断的变化。`
 
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
+  const lines = markdown.split('<details>', 1)[0]!.replace(/\r?\n +(?=\[)/g, ' ').split('\n')
   const start = lines.findIndex((l) => /^##\s*三句话速览/.test(l.trim()))
   const picked: string[] = []
   if (start >= 0) {
@@ -100,7 +101,7 @@ export function buildPushText(topicName: string, date: string, markdown: string,
   if (picked.length === 0) {
     for (const line of lines) {
       const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('>') || trimmed === '---') continue
+      if (!trimmed || trimmed === status.notice || trimmed.startsWith('#') || trimmed.startsWith('>') || trimmed === '---') continue
       picked.push(trimmed.replace(/^[-*]\s*/, '').replace(/\*\*/g, ''))
       if (picked.length >= 3) break
     }
@@ -149,11 +150,11 @@ export async function deliverBriefPush(
   topicName: string,
   date: string,
   markdown: string,
-  noChange: boolean
+  status: BriefStatus
 ): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
   const config = readPushConfig(store)
   if (!config.enabled || !config.webhookUrl) return { ok: false, skipped: true }
-  const result = await sendPush(config, buildPushText(topicName, date, markdown, noChange))
+  const result = await sendPush(config, buildPushText(topicName, date, markdown, status))
   store.settings.set(LAST_AT_KEY, Date.now())
   store.settings.set(LAST_ERROR_KEY, result.ok ? '' : (result.error ?? '推送失败'))
   return result

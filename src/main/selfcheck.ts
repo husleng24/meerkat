@@ -1,10 +1,9 @@
-/**
- * Electron 侧的自检适配器：把真实的 app / nativeImage / fs 注入纯检查模块。
- * 逻辑本身在 src/app/selfcheck.ts，这里只做环境提供。
- */
 import { app, nativeImage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { LATEST_VERSION } from '../adapters/store-sqlite/schema'
+import { withProbeStore } from '../adapters/store-sqlite/selfcheck'
+import { createStore } from '../adapters/store-sqlite/store'
 import { runSelfCheck, type Check, type SelfCheckResult } from '../app/selfcheck'
 import { brandPath, resourceDir, resourcePath } from './paths'
 
@@ -29,8 +28,8 @@ export function runElectronSelfCheck(): SelfCheckResult & { reportPath: string }
       node: process.versions.node,
       modules: process.versions.modules
     },
-    userDataDir: userData,
-    documentsDir: documents,
+    withProbeStore: (probe) => withProbeStore(userData, probe),
+    inspectUserDatabase: () => inspectUserDatabase(join(userData, 'meerkat.db')),
     readResource: tryRead,
     resourceDirLabel: resourceDir(),
     brandFile: (file) => {
@@ -42,17 +41,6 @@ export function runElectronSelfCheck(): SelfCheckResult & { reportPath: string }
       if (img.isEmpty()) return { ok: false, error: '解码为空' }
       const s = img.getSize()
       return { ok: true, width: s.width, height: s.height }
-    },
-    ensureWritableDir: (dir) => {
-      try {
-        mkdirSync(dir, { recursive: true })
-        const probe = join(dir, '.write-probe')
-        writeFileSync(probe, 'ok', 'utf8')
-        unlinkSync(probe)
-        return { ok: true }
-      } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : String(e) }
-      }
     },
     now: Date.now()
   })
@@ -68,6 +56,22 @@ export function runElectronSelfCheck(): SelfCheckResult & { reportPath: string }
   }
 
   return { ...result, reportPath }
+}
+
+function inspectUserDatabase(file: string): string {
+  if (!statSync(file, { throwIfNoEntry: false })) return '尚无用户数据库（首次运行属正常）'
+  const store = createStore(file, { readOnly: true })
+  try {
+    const version = store.schemaVersion()
+    if (version !== LATEST_VERSION) {
+      throw new Error(`用户库结构版本为 v${version}，当前应用需要 v${LATEST_VERSION}，自检不会迁移用户库`)
+    }
+    const topics = store.topics.list()
+    const latest = store.briefs.latest()
+    return `schema v${version} · ${topics.length} 个主题 · 最近简报 ${latest?.date ?? '暂无'}`
+  } finally {
+    store.close()
+  }
 }
 
 export type { Check }

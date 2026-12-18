@@ -10,20 +10,27 @@
 import type { DedupedItem } from '../core/pipeline/dedupe'
 
 /**
- * 从 markdown 里抽出所有链接目标。
- *
- * 刻意不只匹配 `](url)` 语法：模型偶尔会直接写裸 URL，
- * 漏掉的话那条内容今天不会被标记，明天又推一遍。
- * 因此统一按 http(s) 扫，再剥掉中英文尾部标点。
+ * 扫描全文 Markdown 链接和裸网址，移除未核实的目标。
+ * 扫描结果用于校验，已推送的引用只取自清理后能呈现的卡片。
  */
+export function scanLinks(markdown: string, allowed?: ReadonlySet<string>) {
+  const urls: string[] = []
+  const bad: string[] = []
+  const re = /\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)\)|https?:\/\/[^\s)\]}>"，。；：、）】]+/gi
+  const body = markdown.replace(re, (text: string, label?: string, target?: string) => {
+    const url = target ?? text.replace(/[.,;:]+$/, '')
+    if (allowed && !allowed.has(url)) {
+      bad.push(url)
+      return label ? label.replace(/https?:\/\/\S+/gi, '链接未核验') : '链接未核验'
+    }
+    urls.push(url)
+    return text
+  })
+  return { body, urls, bad }
+}
+
 export function extractUrls(markdown: string): string[] {
-  const out = new Set<string>()
-  const re = /https?:\/\/[^\s)\]}>"，。；：、）】]+/g
-  for (const m of markdown.matchAll(re)) {
-    const cleaned = m[0].replace(/[.,;:]+$/, '')
-    if (cleaned.length > 8) out.add(cleaned)
-  }
-  return [...out]
+  return [...new Set(scanLinks(markdown).urls)]
 }
 
 /**
@@ -31,13 +38,8 @@ export function extractUrls(markdown: string): string[] {
  *
  * 模型只看到主 URL；同事件的其他来源名只用于证据展示，不参与引用匹配。
  */
-export function citedItemIds(markdown: string, items: DedupedItem[]): string[] {
-  const cited = new Set(extractUrls(markdown))
-  const out: string[] = []
-  for (const it of items) {
-    if (cited.has(it.url)) out.push(it.id)
-  }
-  return out
+export function citedItemIds(cited: ReadonlySet<string>, items: DedupedItem[]): string[] {
+  return items.filter((item) => cited.has(item.url)).map((item) => item.id)
 }
 
 export interface FilterResult {
@@ -49,17 +51,14 @@ export interface FilterResult {
 }
 
 /**
- * 低于这个数量时标记 overridden。以前调用方会把旧闻重新摆一遍；
- * 现在交给「今天没有变化」处理，绝不为了凑条数重复推送。
+ * 低于这个数量时标记 overridden，仅说明剩余素材较少。
  */
 export const MIN_AFTER_FILTER = 8
 
 /**
  * 过滤掉已推送过的条目。
  *
- * 「只剩很少」不再回退到完整列表：那会把昨天/今天早些时候推过的内容
- * 重新摆上来，正是 no-change 要消灭的假日报。调用方拿到 kept 后再决定
- * 是正常成稿还是「今天没有变化」。
+ * 不为凑条数补回旧闻。下游用剩余的新素材决定生成简讯还是完整稿。
  */
 export function filterAlreadyBriefed(items: DedupedItem[], briefedIds: Set<string>): FilterResult {
   if (briefedIds.size === 0) return { items, dropped: 0, overridden: false }

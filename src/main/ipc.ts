@@ -14,31 +14,37 @@ import { createStore } from '../adapters/store-sqlite/store'
 import { fetchSource } from '../adapters/sources'
 import { summarizeProbe, type ProbeResult } from '../app/source-health'
 import { isValidSchedule } from '../app/schedule'
-import { validateNewSource, validateSourceUpdate } from '../app/source-edit'
+import { validateSource } from '../app/source-edit'
 import { applyImport, buildPack, parsePack, planImport } from '../app/source-pack'
-import { parseBriefTrace } from '../app/brief-trace'
+import { briefKind } from '../app/brief-trace'
 import { seedSources as seedSourcesFrom } from '../app/seed-sources'
-import { seedDefaultMembership } from '../app/topics'
+import { replaceTopicSource, seedDefaultMembership } from '../app/topics'
 import { seedVideoTopic } from '../app/seed-video-topic'
-import { grandfatherOnboarding, markOnboardingComplete, onboardingStatus } from '../app/onboarding'
+import {
+  grandfatherOnboarding, markOnboardingComplete, onboardingSourcePreviews,
+  onboardingStatus, prepareOnboarding
+} from '../app/onboarding'
 import { bootstrapEntities } from '../app/entities'
 import { createEntity, updateEntity, rebuildEntityIndex } from '../app/entities'
-import { buildEntityEventClusters, classifyEntityEvent, entityPeriods } from '../app/entity-events'
-import type { EntityEvent } from '../app/entity-events'
-import { extractKeywords } from '../app/event-timeline'
-import { cleanAliases } from '../app/aliases'
+import { entityPeriods } from '../app/entity-events'
+import { findEvent, entityEvents, entityTimeline, removeEntity, restoreEventBindings, saveEventNote } from '../app/event-identity'
+import { mergeEvents, mergeHistory, restoreAutomaticEvent, splitEvent, undoMerge } from '../app/event-merge'
+import { hasAgentMention } from '../app/agent-intent'
 import { semanticBindClaims, type SemanticClaim } from '../app/claim-semantic'
 import { readAuthConfig, saveAuthConfig, signInEmail, signInGithub, signOut, signUpEmail, status as authStatus } from './auth'
 import { topicStats } from '../app/topic-stats'
+import { briefCards } from '../app/brief-cards'
 import { NEW_TOPIC_SOURCE_LIMIT, recommendSources, recommendSourcesForNewTopic } from '../app/source-recommend'
 import { setEnabled as setAutoLaunch, state as autoLaunchState } from './autolaunch'
-import { lastRunKey, readSchedule, writeSchedule } from './scheduler'
+import { readSchedule, writeSchedule } from './scheduler'
+import { lastRunKey } from '../core/domain/schedule'
 import { copyBriefRichText, exportBrief } from './export'
 import { extractBriefSummary } from '../app/brief-summary'
 import { loadBuiltinPrompt } from './prompts'
 import { resolveSelectionPolicy } from '../app/selection-policy'
-import { dryRunPrompt } from './prompt-eval'
-import { recomposeDaily, runDaily, type DailyDeps } from './daily'
+import { BUCKETS } from '../core/domain/types'
+import { TrialRatings } from './prompt-eval'
+import { recomposeDaily, runDaily, type DailyDeps, type DailyOutcome } from './daily'
 import { checkForUpdate, type UpdateCheckResult } from './update-check'
 import {
   buildPushText,
@@ -71,12 +77,16 @@ import {
   threadBriefStale,
   type ChatDeps
 } from './chat'
-import { composeTarget, modelOverrideKey, readModelOverrides, type ProviderKeys } from './providers'
-import { createProviderInstance } from './providers'
-import { fetchCreator, fetchCreatorVideos } from '../adapters/youtube/creator'
+import { createProviderInstance, modelOverrideKey } from './providers'
+import { configuredComposeTarget, configuredProviders } from './configured-models'
+import { fetchCreator } from '../adapters/youtube/creator'
+import { VideoCatalog } from './video-catalog'
 import { fetchVideoTranscript, transcriptToMarkdown } from '../adapters/youtube/transcript'
 import { renderVideoSummary, summarizeVideo } from '../app/video-summary'
-import { markStoryPrompted, setStoryStatus, storiesToReview } from '../app/story-tracking'
+import { weeklyReview } from '../app/weekly-review'
+import { configureWatch, markStoryPrompted, setStoryStatus, startWatch, storiesToReview } from '../app/story-tracking'
+import { watchTopics } from '../app/story-coverage'
+import { broadcastStoriesUpdated } from './story-runner'
 import { PROVIDERS, providerMeta } from '../core/chat/providers'
 import { chatLatch } from './run-control'
 import { beginRun, cancelRun, currentRun, endRun } from './run-control'
@@ -85,9 +95,8 @@ import { resourcePath } from './paths'
 import { log } from './log'
 import { exportDiagnostic } from './diagnostic'
 import { composeFeedback, copyFeedback, saveFeedback } from './feedback'
-import { allKeyStatuses, availableProviders, clearApiKey, importFromDsh, keyStatus, setApiKey } from './keystore'
+import { allKeyStatuses, clearApiKey, importFromDsh, keyStatus, setApiKey } from './keystore'
 import type { Store } from '../core/ports/store'
-import type { Story } from '../core/domain/types'
 import type { Source } from '../core/domain/types'
 
 let store: Store | null = null
@@ -134,7 +143,8 @@ export function seedSources(s: Store): number {
 }
 
 const toggleSchema = z.object({ id: z.string().min(1), enabled: z.boolean() })
-const testOneSchema = z.string().min(1)
+const sourceIdSchema = z.string().min(1)
+const MAX_SOURCE_PACK_BYTES = 2 * 1024 * 1024
 const newSourceSchema = z.object({
   name: z.string().min(1).max(80),
   url: z.string().max(500).optional(),
@@ -166,6 +176,27 @@ const chatEnsureSchema = z.object({
   model: z.string().max(40).optional()
 })
 const storyStatusSchema = z.enum(['active', 'paused', 'archived'])
+const storyIdSchema = z.object({ id: z.string().min(1).max(80) })
+const watchSchema = z.object({
+  mode: z.enum(['progress', 'condition', 'counter', 'weekly']),
+  condition: z.string().trim().min(1).max(160).optional()
+})
+const itemWatchTarget = z.object({
+  itemId: z.string().min(1).max(200),
+  topicId: topicIdSchema
+})
+const eventWatchTarget = z.object({
+  entityId: z.string().min(1).max(100),
+  key: z.string().min(1).max(200),
+  topicId: topicIdSchema
+})
+const startWatchSchema = itemWatchTarget.extend({ watch: watchSchema, allowUncovered: z.boolean().optional() })
+const coverageSchema = z.union([itemWatchTarget, eventWatchTarget.partial({ entityId: true })])
+
+function storyResult<T extends { ok: boolean }>(result: T): T {
+  if (result.ok) broadcastStoriesUpdated()
+  return result
+}
 const chatEnsureItemSchema = z.object({
   topicId: topicIdSchema,
   itemId: z.string().min(1).max(80),
@@ -202,26 +233,25 @@ const domainRenameSchema = z.object({
   id: z.string().min(1).max(40),
   name: z.string().min(1).max(30)
 })
+const selectionPolicySchema = z.object({
+  windowHours: z.number(),
+  maxItems: z.number(),
+  targetMin: z.number(),
+  targetMax: z.number(),
+  buckets: z.array(z.enum(BUCKETS)).max(20),
+  boostKeywords: z.array(z.string()).max(50),
+  suppressKeywords: z.array(z.string()).max(50)
+})
 const topicUpdateSchema = z.object({
   id: z.string().min(1).max(40),
   name: z.string().min(1).max(30).optional(),
   enabled: z.boolean().optional(),
   editorialFocus: z.string().max(200).optional(),
   promptProfileId: z.string().max(80).nullable().optional(),
-  selectionPolicy: z
-    .object({
-      windowHours: z.number(),
-      maxItems: z.number(),
-      targetMin: z.number(),
-      targetMax: z.number(),
-      buckets: z.array(z.string()).max(20),
-      boostKeywords: z.array(z.string()).max(50),
-      suppressKeywords: z.array(z.string()).max(50)
-    })
-    .optional()
+  selectionPolicy: selectionPolicySchema.optional()
 })
 const onboardingStartSchema = z.object({ topicId: topicIdSchema })
-const onboardingCompleteSchema = z.object({ skipped: z.boolean().optional() })
+const onboardingCompleteSchema = z.object({ skipped: z.literal(true) })
 const promptCreateSchema = z.object({
   name: z.string().min(1).max(40),
   systemMd: z.string().min(1).max(200_000)
@@ -233,31 +263,17 @@ const promptUpdateSchema = z.object({
 })
 const promptIdSchema = z.string().min(1).max(80)
 const promptRestoreSchema = z.object({ id: z.string().min(1).max(80), version: z.number().int().min(1) })
-const selectionPolicySchema = z.object({
-  windowHours: z.number(),
-  maxItems: z.number(),
-  targetMin: z.number(),
-  targetMax: z.number(),
-  buckets: z.array(z.string()).max(20),
-  boostKeywords: z.array(z.string()).max(50),
-  suppressKeywords: z.array(z.string()).max(50)
-})
 const promptDryRunSchema = z.object({
   topicId: topicIdSchema,
   systemMd: z.string().max(200_000).optional(),
   profileId: z.string().max(80),
-  profileName: z.string().max(80),
   profileVersion: z.number().int().min(0),
   selectionPolicy: selectionPolicySchema.optional()
 })
 const promptEvalSchema = z.object({
-  topicId: topicIdSchema,
-  profileId: z.string().max(80),
-  profileName: z.string().max(80),
-  profileVersion: z.number().int().min(0),
+  trialId: z.string().uuid(),
   rating: z.number().int().min(1).max(5),
-  notes: z.string().max(2000).optional(),
-  metrics: z.record(z.string(), z.number())
+  notes: z.string().max(2000).optional()
 })
 const scheduleSetSchema = z.object({
   topicId: z.string().min(1).max(40),
@@ -354,38 +370,35 @@ export async function checkUpdatesInBackground(): Promise<void> {
 
 /** 手动采集与定时任务共用同一份依赖构造 */
 export function dailyDeps(): DailyDeps {
-  const promptText = loadBuiltinPrompt()
-  // 成稿也用同一套供应商：只配了 OpenAI/Anthropic 的机器不该被迫降级
-  const keys: ProviderKeys = {}
-  for (const p of availableProviders()) keys[p.id] = p.key
-  const overrides = store ? readModelOverrides(store) : {}
-  return { compose: composeTarget(keys, overrides), promptText }
+  return { compose: configuredComposeTarget(store), promptText: loadBuiltinPrompt() }
 }
 
 /** 对话的依赖：可用供应商的 key 集合 */
 export function chatDeps(): ChatDeps {
-  const keys: ProviderKeys = {}
-  for (const p of availableProviders()) keys[p.id] = p.key
-  return { keys, overrides: store ? readModelOverrides(store) : {} }
+  return configuredProviders(store)
 }
 
-interface RunNowResult {
-  ok: boolean
-  nKept?: number
-  nOk?: number
-  nSources?: number
-  degraded?: boolean
-  noChange?: boolean
-  linkGood?: number
-  linkTotal?: number
-  error?: string
+function runResult(out: DailyOutcome) {
+  return {
+    ok: true as const,
+    nKept: out.collect.nKept,
+    nOk: out.collect.nOk,
+    nSources: out.collect.nSources,
+    degraded: out.degraded,
+    noChange: out.noChange,
+    ...(out.notice ? { notice: out.notice } : {}),
+    keptExisting: !out.save.write,
+    linkGood: out.linkCheck.good,
+    linkTotal: out.linkCheck.total
+  }
 }
+
+type RunNowResult = ReturnType<typeof runResult> | { ok: false; error: string }
 
 /**
  * 手动采集的唯一实现：设置页 / 今日页的「立即采集」，以及首启引导的 CTA。
  *
- * `onStarted` 在拿到运行锁之后、真正开跑之前调用：首启引导用它写完成标记，
- * 这样「拿到锁了但没跑」不会留下一个假的完成状态。
+ * 首启引导在拿到运行锁后准备主题与源，避免并发请求留下多余的主题。
  */
 async function runNowForTopic(topicId: string, opts: { onStarted?: () => void } = {}): Promise<RunNowResult> {
   const handle = beginRun({ kind: 'collect', topicId })
@@ -400,18 +413,9 @@ async function runNowForTopic(topicId: string, opts: { onStarted?: () => void } 
     })
     // 两个 key 都写：主题自己的用于排程，全局的用于诊断包/反馈材料
     s.settings.set(lastRunKey(topicId), Date.now())
-    s.settings.set('schedule.lastRunAt', Date.now())
+    s.settings.set(lastRunKey(), Date.now())
     broadcastBriefUpdated()
-    return {
-      ok: true,
-      nKept: out.collect.nKept,
-      nOk: out.collect.nOk,
-      nSources: out.collect.nSources,
-      degraded: out.degraded,
-      noChange: out.noChange,
-      linkGood: out.linkCheck.good,
-      linkTotal: out.linkCheck.total
-    }
+    return runResult(out)
   } catch (e) {
     if (e instanceof RunCancelledError) {
       log('info', '手动采集已取消')
@@ -435,6 +439,7 @@ export function initStore(dbPath: string): Store {
   grandfatherOnboarding(store)
   // 实体词表与倒排：首次启动回填历史条目，之后只有新条目增量索引
   bootstrapEntities(store)
+  restoreEventBindings(store)
   return store
 }
 
@@ -459,18 +464,17 @@ export function registerIpc(): void {
   const buildBriefPayload = (b: ReturnType<Store['briefs']['latest']>): unknown => {
     if (!b) return null
     const s = requireStore()
-    const urlToId: Record<string, string> = {}
-    for (const it of s.items.since(b.createdAt - 7 * 86_400_000, 1000)) urlToId[it.url] = it.id
+    const { urlToId, trace } = briefCards(s, b)
     // 上一期＝同一主题里日期更早的最近一份；首期没有就是 null
     const prev = s.briefs.list(60, b.topicId).find((x) => x.date < b.date)
-    const trace = parseBriefTrace(b.irJson)
     return {
       date: b.date,
       topicId: b.topicId,
+      createdAt: b.createdAt,
       markdown: b.markdown,
       model: b.model,
       linkCheck: b.linkCheck,
-      noChange: b.model === 'no-change' || trace?.noChange === true,
+      noChange: briefKind(b, trace) === 'no-change',
       urlToId,
       trace,
       previous: prev ? { date: prev.date, markdown: prev.markdown } : null
@@ -494,6 +498,8 @@ export function registerIpc(): void {
     return buildBriefPayload(requireStore().briefs.byDate(parsed.data.date, parsed.data.topicId))
   })
 
+  ipcMain.handle('review:week', () => weeklyReview(requireStore(), Date.now()))
+
   ipcMain.handle('brief:list', (_e, raw: unknown) => {
     const parsed = briefTopicSchema.safeParse(raw)
     if (!parsed.success) return []
@@ -506,18 +512,15 @@ export function registerIpc(): void {
     }
     return [...latestByDate.values()]
       .sort((a, b) => b.date.localeCompare(a.date))
-      .map((b) => {
-        const trace = parseBriefTrace(b.irJson)
-        return {
-          date: b.date,
-          model: b.model,
-          noChange: b.model === 'no-change' || trace?.noChange === true,
-          linkCheck: b.linkCheck ?? '',
-          chars: b.markdown.length,
-          summary: extractBriefSummary(b.markdown),
-          createdAt: b.createdAt
-        }
-      })
+      .map((b) => ({
+        date: b.date,
+        model: b.model,
+        noChange: briefKind(b) === 'no-change',
+        linkCheck: b.linkCheck ?? '',
+        chars: b.markdown.length,
+        summary: extractBriefSummary(b.markdown),
+        createdAt: b.createdAt
+      }))
   })
 
   ipcMain.handle('flags:get', (_e, raw: unknown) => {
@@ -525,9 +528,8 @@ export function registerIpc(): void {
     if (!ids.success) return {}
     const s = requireStore()
     const out: Record<string, { isRead: boolean; isSaved: boolean; isHidden: boolean }> = {}
-    for (const id of ids.data) {
-      const f = s.flags.get(id)
-      if (f) out[id] = { isRead: f.isRead, isSaved: f.isSaved, isHidden: f.isHidden }
+    for (const f of s.flags.getMany(ids.data)) {
+      out[f.itemId] = { isRead: f.isRead, isSaved: f.isSaved, isHidden: f.isHidden }
     }
     return out
   })
@@ -562,6 +564,10 @@ export function registerIpc(): void {
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
 
+    const json = `${JSON.stringify(pack, null, 2)}\n`
+    if (Buffer.byteLength(json) > MAX_SOURCE_PACK_BYTES) {
+      return { ok: false, error: '配置包超过 2 MB，请按主题分别导出' }
+    }
     const scopeName = parsed.data.scope === 'all' ? 'all' : parsed.data.topicId!
     const day = new Date().toLocaleDateString('sv-SE')
     const picked = await dialog.showSaveDialog({
@@ -572,7 +578,7 @@ export function registerIpc(): void {
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true }
     try {
       mkdirSync(dirname(picked.filePath), { recursive: true })
-      writeFileSync(picked.filePath, `${JSON.stringify(pack, null, 2)}\n`, 'utf8')
+      writeFileSync(picked.filePath, json, 'utf8')
       log('info', `源配置已导出：${picked.filePath}`)
       return { ok: true, path: picked.filePath }
     } catch (e) {
@@ -589,7 +595,7 @@ export function registerIpc(): void {
     if (picked.canceled || picked.filePaths.length === 0) return { ok: false, canceled: true }
     const file = picked.filePaths[0]!
     try {
-      if (statSync(file).size > 2 * 1024 * 1024) return { ok: false, error: '文件超过 2 MB' }
+      if (statSync(file).size > MAX_SOURCE_PACK_BYTES) return { ok: false, error: '文件超过 2 MB' }
       const pack = parsePack(JSON.parse(readFileSync(file, 'utf8')))
       const plan = planImport(requireStore(), pack)
       return { ok: true, path: file, pack, plan }
@@ -638,7 +644,7 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle('sources:test', async (_e, raw: unknown) => {
-    const parsed = testOneSchema.safeParse(raw)
+    const parsed = sourceIdSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
     const source = s.sources.get(parsed.data)
@@ -717,9 +723,7 @@ export function registerIpc(): void {
     const parsed = updateSourceSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
-    const existing = s.sources.get(parsed.data.id)
-    if (!existing) return { ok: false, error: '源不存在' }
-    const result = validateSourceUpdate(parsed.data, existing)
+    const result = validateSource(parsed.data, s.sources.list())
     if (!result.ok) return { ok: false, error: result.error }
     s.sources.upsert(result.source)
     return { ok: true }
@@ -788,34 +792,17 @@ export function registerIpc(): void {
     return profile ? { ok: true, profile } : { ok: false, error: '版本不存在' }
   })
 
-  ipcMain.handle('prompts:dryRun', async (_e, raw: unknown) => {
+  const trials = new TrialRatings()
+  ipcMain.handle('prompts:dryRun', async (event, raw: unknown) => {
     const parsed = promptDryRunSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    const { selectionPolicy, ...rest } = parsed.data
-    return dryRunPrompt(requireStore(), dailyDeps(), {
-      ...rest,
-      ...(selectionPolicy
-        ? { selectionPolicy: resolveSelectionPolicy(selectionPolicy as never) }
-        : {})
-    })
+    return trials.run(requireStore(), event.sender, dailyDeps(), parsed.data)
   })
 
-  ipcMain.handle('prompts:evaluate', (_e, raw: unknown) => {
+  ipcMain.handle('prompts:evaluate', (event, raw: unknown) => {
     const parsed = promptEvalSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    const now = Date.now()
-    requireStore().prompts.addEvaluation({
-      id: `pe-${now}-${Math.random().toString(36).slice(2, 6)}`,
-      topicId: parsed.data.topicId,
-      profileId: parsed.data.profileId,
-      profileName: parsed.data.profileName,
-      profileVersion: parsed.data.profileVersion,
-      rating: parsed.data.rating,
-      ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
-      metrics: parsed.data.metrics,
-      createdAt: now
-    })
-    return { ok: true }
+    return trials.save(requireStore(), event.sender, parsed.data)
   })
 
   ipcMain.handle('prompts:evaluations', (_e, raw: unknown) => {
@@ -956,10 +943,16 @@ export function registerIpc(): void {
     if (parsed.data.promptProfileId === null) delete next.promptProfileId
     else if (parsed.data.promptProfileId !== undefined) next.promptProfileId = parsed.data.promptProfileId
     if (parsed.data.selectionPolicy !== undefined) {
-      next.selectionPolicy = resolveSelectionPolicy(parsed.data.selectionPolicy as never)
+      next.selectionPolicy = resolveSelectionPolicy(parsed.data.selectionPolicy)
     }
     s.topics.upsert(next)
     return { ok: true }
+  })
+
+  ipcMain.handle('topics:removalImpact', (_e, raw: unknown) => {
+    const parsed = topicIdSchema.safeParse(raw)
+    const { topics } = requireStore()
+    return parsed.success && topics.get(parsed.data) ? topics.removalImpact(parsed.data) : null
   })
 
   ipcMain.handle('topics:remove', (_e, raw: unknown) => {
@@ -968,7 +961,12 @@ export function registerIpc(): void {
     const s = requireStore()
     if (s.topics.list().length <= 1) return { ok: false, error: '至少要保留一个主题' }
     if (!s.topics.get(parsed.data)) return { ok: false, error: '主题不存在' }
+    const run = currentRun()
+    if (run && (!run.topicId || run.topicId === parsed.data)) {
+      return { ok: false, error: '请在采集或成稿完成后再删除主题' }
+    }
     s.topics.remove(parsed.data)
+    broadcastStoriesUpdated()
     return { ok: true }
   })
 
@@ -981,6 +979,12 @@ export function registerIpc(): void {
     if (!s.topics.get(parsed.data.topicId)) return { ok: false, error: '主题不存在' }
     s.topics.setSources(parsed.data.topicId, parsed.data.sourceIds)
     return { ok: true }
+  })
+
+  ipcMain.handle('topics:replaceSource', (_e, raw: unknown) => {
+    const parsed = z.object({ topicId: topicIdSchema, fromId: sourceIdSchema, toId: sourceIdSchema }).safeParse(raw)
+    if (!parsed.success) return { ok: false, error: '参数非法' }
+    return replaceTopicSource(requireStore(), parsed.data)
   })
 
   ipcMain.handle('topics:sourceIds', (_e, raw: unknown) => {
@@ -1004,33 +1008,30 @@ export function registerIpc(): void {
   })
 
   // ── 首启引导 ──────────────────────────────────────────
-  ipcMain.handle('onboarding:get', () => onboardingStatus(requireStore()))
+  ipcMain.handle('onboarding:get', () => {
+    const s = requireStore()
+    return { ...onboardingStatus(s), sourcePreviews: onboardingSourcePreviews(s) }
+  })
 
   ipcMain.handle('onboarding:complete', (_e, raw: unknown) => {
-    const parsed = onboardingCompleteSchema.safeParse(raw ?? {})
+    const parsed = onboardingCompleteSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    markOnboardingComplete(requireStore(), { skipped: parsed.data.skipped === true })
-    log('info', parsed.data.skipped ? '首启引导跳过' : '首启引导标记完成')
+    markOnboardingComplete(requireStore(), parsed.data)
+    log('info', '首启引导跳过')
     return { ok: true }
   })
 
-  /**
-   * 首启引导的「生成第一份简报」。
-   *
-   * 复用 runNowForTopic，不复制采集逻辑；完成标记只在拿到运行锁之后写，
-   * 拿不到锁（已有运行）时返回错误，避免留下“标记完成但没跑”的状态。
-   */
+  /** 生成成功后才放行排程，取消和失败都保留引导。 */
   ipcMain.handle('onboarding:start', async (_e, raw: unknown) => {
     const parsed = onboardingStartSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
-    if (!s.topics.get(parsed.data.topicId)) return { ok: false, error: '主题不存在' }
-    return runNowForTopic(parsed.data.topicId, {
-      onStarted: () => {
-        markOnboardingComplete(s)
-        log('info', `首启引导已记录，开始生成「${s.topics.get(parsed.data.topicId)?.name ?? parsed.data.topicId}」`)
-      }
+    const { topicId } = parsed.data
+    const result = await runNowForTopic(topicId, {
+      onStarted: () => prepareOnboarding(s, topicId)
     })
+    if (result.ok) markOnboardingComplete(s, { topicId })
+    return result
   })
 
   /** 不下网络：用库里最近 48 小时的素材重新成稿 */
@@ -1047,16 +1048,7 @@ export function registerIpc(): void {
         signal: handle.controller.signal
       })
       broadcastBriefUpdated()
-      return {
-        ok: true,
-        nKept: out.collect.nKept,
-        nOk: out.collect.nOk,
-        nSources: out.collect.nSources,
-        degraded: out.degraded,
-        noChange: out.noChange,
-        linkGood: out.linkCheck.good,
-        linkTotal: out.linkCheck.total
-      }
+      return runResult(out)
     } catch (e) {
       if (e instanceof RunCancelledError) return { ok: false, error: '已取消' }
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
@@ -1116,6 +1108,29 @@ export function registerIpc(): void {
     return { ...thread, contextTokens: 0, briefStale: false }
   })
 
+  ipcMain.handle('stories:coverage', (_e, raw: unknown) => {
+    const parsed = coverageSchema.safeParse(raw)
+    if (!parsed.success) return null
+    const store = requireStore()
+    if ('itemId' in parsed.data) return watchTopics(store, parsed.data)
+    const { key, entityId, topicId } = parsed.data
+    const event = findEvent(store, key, entityId)
+    const first = event?.items[0]
+    return first ? watchTopics(store, { event, itemId: first.id, topicId }) : null
+  })
+
+  ipcMain.handle('stories:start', (_e, raw: unknown) => {
+    const parsed = startWatchSchema.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: '请检查跟踪方式和条件' }
+    return storyResult(startWatch(requireStore(), parsed.data))
+  })
+
+  ipcMain.handle('stories:configure', (_e, raw: unknown) => {
+    const parsed = z.object({ id: z.string().min(1).max(80), watch: watchSchema }).safeParse(raw)
+    if (!parsed.success) return { ok: false, error: '请检查跟踪方式和条件' }
+    return storyResult(configureWatch(requireStore(), parsed.data.id, parsed.data.watch))
+  })
+
   ipcMain.handle('stories:needsReview', () => {
     const s = requireStore()
     const list = storiesToReview(s)
@@ -1125,66 +1140,23 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle('stories:timeline', (_e, raw: unknown) => {
-    const parsed = z.object({ id: z.string().min(1).max(80) }).safeParse(raw)
-    if (!parsed.success) return null
-    const store = requireStore()
-    const story = store.stories.get(parsed.data.id)
-    if (!story?.threadId) return null
-    for (const m of [...store.chat.messages(story.threadId)].reverse()) {
-      if (!m.contextJson) continue
-      try {
-        const ctx = JSON.parse(m.contextJson) as { timeline?: unknown }
-        if (ctx.timeline) {
-          return { timeline: ctx.timeline, storyId: story.id, tracking: story.status === 'active' }
-        }
-      } catch {
-        /* 忽略坏消息 */
-      }
-    }
-    return null
+    const parsed = storyIdSchema.safeParse(raw)
+    return parsed.success ? requireStore().stories.timeline(parsed.data.id) ?? null : null
   })
 
   ipcMain.handle('stories:setStatus', (_e, raw: unknown) => {
     const parsed = z.object({ id: z.string().min(1).max(80), status: storyStatusSchema }).safeParse(raw)
     if (!parsed.success) return null
-    return setStoryStatus(requireStore(), parsed.data.id, parsed.data.status) ?? null
+    const story = setStoryStatus(requireStore(), parsed.data.id, parsed.data.status)
+    if (story) broadcastStoriesUpdated()
+    return story ?? null
   })
 
-  ipcMain.handle('stories:list', () => {
-    const store = requireStore()
-    return store.stories.list().map((story) => {
-      // 时间线节点数从评论串最后一条 timeline 消息里取；没生成过就是 0
-      let nodeCount = 0
-      let latestEvent: { title: string; date: string } | undefined
-      if (story.threadId) {
-        for (const m of [...store.chat.messages(story.threadId)].reverse()) {
-          if (!m.contextJson) continue
-          try {
-            const ctx = JSON.parse(m.contextJson) as { timeline?: { phases?: unknown[] } }
-            if (Array.isArray(ctx.timeline?.phases)) {
-              nodeCount = ctx.timeline.phases.length
-              const last = ctx.timeline.phases.at(-1) as { headline?: unknown; date?: unknown } | undefined
-              if (typeof last?.headline === 'string') {
-                latestEvent = {
-                  title: last.headline,
-                  date: typeof last.date === 'string' ? last.date : ''
-                }
-              }
-              break
-            }
-          } catch {
-            /* 忽略坏消息 */
-          }
-        }
-      }
-      return {
-        ...story,
-        itemCount: store.stories.itemIds(story.id).length,
-        nodeCount,
-        latest: store.stories.latestItem(story.id),
-        ...(latestEvent ? { latestEvent } : {})
-      }
-    })
+  ipcMain.handle('stories:list', () => requireStore().stories.summaries())
+
+  ipcMain.handle('stories:history', (_e, raw: unknown) => {
+    const parsed = storyIdSchema.safeParse(raw)
+    return parsed.success ? requireStore().stories.earlierUpdates(parsed.data.id) : []
   })
 
   ipcMain.handle('chat:messages', (_e, raw: unknown) => {
@@ -1197,6 +1169,7 @@ export function registerIpc(): void {
     const parsed = chatSendSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const res = await sendChatMessage(requireStore(), chatDeps(), parsed.data)
+    if (hasAgentMention(parsed.data.text)) broadcastStoriesUpdated()
     // 让所有窗口刷新（面板可能开在另一个窗口上，P0 只有主窗口，但不能假设）
     broadcastBriefUpdated()
     return res
@@ -1214,10 +1187,7 @@ export function registerIpc(): void {
 
   /** 供应商目录 + 当前覆盖的模型 id：设置页用它渲染"模型 id"输入框 */
   ipcMain.handle('chat:providers', () => {
-    const s = requireStore()
-    const overrides = readModelOverrides(s)
-    const keys: ProviderKeys = {}
-    for (const p of availableProviders()) keys[p.id] = p.key
+    const { keys, overrides } = configuredProviders(requireStore())
     return PROVIDERS.map((p) => ({
       id: p.id,
       label: p.label,
@@ -1243,20 +1213,33 @@ export function registerIpc(): void {
     const parsed = newSourceSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
-    const existing = new Set(s.sources.list().map((x) => x.id))
-    const result = validateNewSource(parsed.data, existing)
+    const result = validateSource(parsed.data, s.sources.list())
     if (!result.ok) return { ok: false, error: result.error }
     s.sources.upsert(result.source)
     return { ok: true, id: result.source.id }
   })
 
+  ipcMain.handle('sources:recentTitles', (_e, raw: unknown) => {
+    const parsed = sourceIdSchema.safeParse(raw)
+    return parsed.success ? requireStore().items.recentTitles(parsed.data, 3) : []
+  })
+
+  ipcMain.handle('sources:removalImpact', (_e, raw: unknown) => {
+    const parsed = sourceIdSchema.safeParse(raw)
+    const { sources } = requireStore()
+    return parsed.success && sources.get(parsed.data) ? sources.removalImpact(parsed.data) : null
+  })
+
   ipcMain.handle('sources:remove', (_e, raw: unknown) => {
-    const parsed = z.string().min(1).safeParse(raw)
+    const parsed = sourceIdSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
     if (!s.sources.get(parsed.data)) return { ok: false, error: '源不存在' }
-    s.sources.remove(parsed.data)
-    return { ok: true }
+    if (currentRun()) return { ok: false, error: '请在采集或成稿完成后再移除源' }
+    const { action } = s.sources.remove(parsed.data)
+    // 已打开的历史稿保留正文，但需重新解析仍可操作的条目。
+    if (action === 'delete') broadcastBriefUpdated()
+    return { ok: true, action }
   })
 
   ipcMain.handle('sources:recommend', (_e, raw: unknown) => {
@@ -1376,13 +1359,11 @@ export function registerIpc(): void {
   })
 
   // ── 视频解读：指定博主 + 最近 12 条 + 手动选一期 ──────────────
+  const videoCatalog = new VideoCatalog()
   const videoCreatorSchema = z.object({ input: z.string().min(1).max(300) })
   const videoGenerateSchema = z.object({
     creatorId: z.string().min(1).max(100),
-    videoId: z.string().min(5).max(30),
-    title: z.string().min(1).max(500),
-    url: z.string().url().max(500),
-    publishedAt: z.number().optional()
+    videoId: z.string().min(5).max(30)
   })
 
   ipcMain.handle('videos:creators', () => requireStore().videos.listCreators())
@@ -1403,7 +1384,7 @@ export function registerIpc(): void {
         updatedAt: now
       }
       requireStore().videos.upsertCreator(record)
-      return { ok: true, creator: record, videos }
+      return await videoCatalog.list(requireStore().videos, record, videos)
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
@@ -1413,6 +1394,7 @@ export function registerIpc(): void {
     const parsed = z.string().min(1).max(100).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     requireStore().videos.removeCreator(parsed.data)
+    videoCatalog.forget(parsed.data)
     return { ok: true }
   })
 
@@ -1422,18 +1404,10 @@ export function registerIpc(): void {
     const creator = requireStore().videos.getCreator(parsed.data)
     if (!creator) return { ok: false, error: '博主不存在' }
     try {
-      const videos = await fetchCreatorVideos(creator.channelId)
-      const reports = new Set(requireStore().videos.listReports(creator.id).map((r) => r.videoId))
-      return { ok: true, creator, videos: videos.map((v) => ({ ...v, hasReport: reports.has(v.videoId) })) }
+      return await videoCatalog.list(requireStore().videos, creator)
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
-  })
-
-  ipcMain.handle('videos:getReport', (_e, raw: unknown) => {
-    const parsed = z.string().min(5).max(30).safeParse(raw)
-    if (!parsed.success) return null
-    return requireStore().videos.getReport(parsed.data) ?? null
   })
 
   ipcMain.handle('videos:export', (_e, raw: unknown) => {
@@ -1458,26 +1432,21 @@ export function registerIpc(): void {
     const parsed = videoGenerateSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const store = requireStore()
-    const creator = store.videos.getCreator(parsed.data.creatorId)
-    if (!creator) return { ok: false, error: '博主不存在' }
-    const cached = store.videos.getReport(parsed.data.videoId)
+    const selection = videoCatalog.select(store.videos, parsed.data)
+    if (!selection.ok) return selection
+    const { creator, video, cached } = selection
     if (cached) return { ok: true, report: cached }
 
-    const keys: ProviderKeys = {}
-    for (const p of availableProviders()) keys[p.id] = p.key
-    const target = composeTarget(keys, readModelOverrides(store))
+    const target = configuredComposeTarget(store)
     if (!target) return { ok: false, error: '还没有配置模型。先到设置 → 模型与密钥配置 DeepSeek 或 OpenAI。' }
     const provider = createProviderInstance(target.provider, target.key)
     if (!provider) return { ok: false, error: '模型供应商不可用' }
 
     try {
-      const transcript = await fetchVideoTranscript(parsed.data.videoId)
+      const transcript = await fetchVideoTranscript(video.videoId)
       const meta = {
-        title: parsed.data.title,
+        ...video,
         creatorName: creator.name,
-        videoId: parsed.data.videoId,
-        url: parsed.data.url,
-        ...(parsed.data.publishedAt !== undefined ? { publishedAt: parsed.data.publishedAt } : {}),
         durationSec: transcript.durationSec,
         ...(transcript.language ? { language: transcript.language } : {})
       }
@@ -1493,9 +1462,9 @@ export function registerIpc(): void {
       const summaryMd = renderVideoSummary(summary, meta)
       const now = Date.now()
       const report = {
-        id: `video-${parsed.data.videoId}`,
+        id: `video-${video.videoId}`,
         creatorId: creator.id,
-        videoId: parsed.data.videoId,
+        videoId: video.videoId,
         title: meta.title,
         url: meta.url,
         ...(meta.publishedAt !== undefined ? { publishedAt: meta.publishedAt } : {}),
@@ -1544,23 +1513,8 @@ export function registerIpc(): void {
     const parsed = z.object({ days: z.number().int().min(1).max(30).optional() }).safeParse(raw ?? {})
     if (!parsed.success) return []
     const days = parsed.data.days ?? 7
-    const store = requireStore()
-    const since = Date.now() - days * 86_400_000
-    const sources = new Map(store.sources.list().map((s) => [s.id, s.name]))
-    return store.decisions.recent(since).map((d) => {
-      const item = store.items.get(d.itemId)
-      return {
-        ...d,
-        ...(item
-          ? {
-              title: item.title,
-              url: item.url,
-              sourceName: sources.get(item.sourceId) ?? item.sourceId,
-              ...(item.publishedAt !== undefined ? { publishedAt: item.publishedAt } : {})
-            }
-          : {})
-      }
-    })
+    const now = Date.now()
+    return requireStore().decisions.review(now - days * 86_400_000, now + 1, 200)
   })
 
   ipcMain.handle('decisions:save', (_e, raw: unknown) => {
@@ -1578,6 +1532,7 @@ export function registerIpc(): void {
       updatedAt: now
     }
     store.decisions.upsert(decision)
+    broadcastStoriesUpdated()
     return { ok: true, decision }
   })
 
@@ -1585,6 +1540,7 @@ export function registerIpc(): void {
     const parsed = z.string().min(1).max(200).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     requireStore().decisions.remove(parsed.data)
+    broadcastStoriesUpdated()
     return { ok: true }
   })
 
@@ -1628,7 +1584,7 @@ export function registerIpc(): void {
   ipcMain.handle('push:preview', (_e, raw: unknown) => {
     const parsed = z.object({ topicName: z.string(), date: z.string(), markdown: z.string(), noChange: z.boolean() }).safeParse(raw)
     if (!parsed.success) return ''
-    return buildPushText(parsed.data.topicName, parsed.data.date, parsed.data.markdown, parsed.data.noChange)
+    return buildPushText(parsed.data.topicName, parsed.data.date, parsed.data.markdown, parsed.data)
   })
 
   // ── 邮件摘要：SMTP 配置与测试发送 ───────────────────────────
@@ -1688,55 +1644,7 @@ export function registerIpc(): void {
   })
 
   // ── 实体记忆：公司/人物与内容的倒排 ──────────────────────────
-  const timelineFor = (id: string) => {
-    const store = requireStore()
-    const sources = new Map(store.sources.list().map((s) => [s.id, s.name]))
-    return store.entities
-      .itemIds(id)
-      .slice(0, 1000)
-      .map((itemId) => store.items.get(itemId))
-      .filter((x): x is NonNullable<typeof x> => Boolean(x))
-      .map((i) => {
-        const at = i.publishedAt ?? i.fetchedAt
-        return {
-          id: i.id,
-          title: i.title,
-          url: i.url,
-          summary: i.summary,
-          at,
-          sourceName: sources.get(i.sourceId) ?? i.sourceId,
-          event: classifyEntityEvent(i.title, i.summary)
-        }
-      })
-  }
-
-  const clustersFor = (entityId: string) => {
-    const store = requireStore()
-    const timeline = timelineFor(entityId)
-    const manual = store.manualEvents.list(entityId)
-    const claimed = new Set(manual.flatMap((m) => m.itemIds))
-    const auto = buildEntityEventClusters(entityId, timeline.filter((i) => !claimed.has(i.id)))
-      .filter((c) => c.event !== 'other')
-      .map((c) => ({ ...c, manual: false }))
-    const manualClusters = manual
-      .map((m) => {
-        const items = timeline.filter((i) => m.itemIds.includes(i.id))
-        if (items.length === 0) return null
-        const sources = new Set(items.map((i) => i.sourceName))
-        return {
-          key: `manual:${m.id}`,
-          title: m.title,
-          event: (m.event as EntityEvent) ?? 'other',
-          items,
-          sourceCount: sources.size,
-          latestAt: items[0]!.at,
-          earliestAt: items[items.length - 1]!.at,
-          manual: true
-        }
-      })
-      .filter((c): c is NonNullable<typeof c> => Boolean(c))
-    return [...manualClusters, ...auto].sort((a, b) => b.items.length - a.items.length || b.latestAt - a.latestAt)
-  }
+  const clustersFor = (entityId: string) => entityEvents(requireStore(), entityId)
 
   ipcMain.handle('entities:list', () => {
     const store = requireStore()
@@ -1780,7 +1688,7 @@ export function registerIpc(): void {
   ipcMain.handle('entities:timeline', (_e, raw: unknown) => {
     const parsed = z.object({ id: z.string().min(1).max(100), limit: z.number().int().min(1).max(300).optional() }).safeParse(raw)
     if (!parsed.success) return { items: [], period: entityPeriods([]) }
-    const mapped = timelineFor(parsed.data.id)
+    const mapped = entityTimeline(requireStore(), parsed.data.id)
     return {
       items: mapped.slice(0, parsed.data.limit ?? 120),
       period: entityPeriods(mapped)
@@ -1811,11 +1719,7 @@ export function registerIpc(): void {
   ipcMain.handle('entities:remove', (_e, raw: unknown) => {
     const parsed = z.string().min(1).max(100).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    const store = requireStore()
-    if (!store.entities.get(parsed.data)) return { ok: false, error: '实体不存在' }
-    for (const m of store.manualEvents.list(parsed.data)) store.manualEvents.remove(m.id)
-    store.entities.remove(parsed.data)
-    return { ok: true }
+    return removeEntity(requireStore(), parsed.data)
   })
 
   // ── 事件页：由实体 + 事件类型 + 3 天窗口聚合 ────────────────
@@ -1843,75 +1747,16 @@ export function registerIpc(): void {
     const parsed = z.object({ entityId: z.string().min(1).max(100), keys: z.array(z.string().min(1).max(200)).min(2).max(20) }).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '至少选择两个事件' }
     const store = requireStore()
-    const all = clustersFor(parsed.data.entityId)
-    const chosen = parsed.data.keys.map((k) => all.find((c) => c.key === k)).filter((c): c is NonNullable<typeof c> => Boolean(c))
-    if (chosen.length < 2) return { ok: false, error: '事件不存在或已被修改' }
-    const itemIds = [...new Set(chosen.flatMap((c) => c.items.map((i) => i.id)))]
-    const removedManual = parsed.data.keys
-      .filter((k) => k.startsWith('manual:'))
-      .map((k) => store.manualEvents.get(k.slice('manual:'.length)))
-      .filter((x): x is NonNullable<typeof x> => Boolean(x))
-    for (const key of parsed.data.keys) {
-      if (key.startsWith('manual:')) store.manualEvents.remove(key.slice('manual:'.length))
-    }
-    const now = Date.now()
-    const id = `me-${now}-${Math.random().toString(36).slice(2, 8)}`
-    store.manualEvents.upsert({
-      id,
-      entityId: parsed.data.entityId,
-      title: chosen[0]!.title,
-      event: chosen[0]!.event,
-      itemIds,
-      createdAt: now,
-      updatedAt: now
-    })
-    const history = store.settings.get<
-      Array<{
-        id: string
-        entityId: string
-        title: string
-        newEventId: string
-        removed: Array<{ id: string; entityId: string; title: string; event: string; itemIds: string[]; createdAt: number; updatedAt: number }>
-        at: number
-      }>
-    >('events.mergeHistory') ?? []
-    history.unshift({
-      id: `mh-${now}-${Math.random().toString(36).slice(2, 8)}`,
-      entityId: parsed.data.entityId,
-      title: chosen[0]!.title,
-      newEventId: id,
-      removed: removedManual,
-      at: now
-    })
-    store.settings.set('events.mergeHistory', history.slice(0, 20))
-    return { ok: true, key: `manual:${id}` }
+    const { entityId, keys } = parsed.data
+    return mergeEvents(store, entityId, keys, clustersFor(entityId))
   })
 
-  ipcMain.handle('events:mergeHistory', () => {
-    const history = requireStore().settings.get<
-      Array<{ id: string; entityId: string; title: string; newEventId: string; at: number }>
-    >('events.mergeHistory') ?? []
-    return history.map((h) => ({ id: h.id, entityId: h.entityId, title: h.title, newEventId: h.newEventId, at: h.at }))
-  })
+  ipcMain.handle('events:mergeHistory', () => mergeHistory(requireStore()))
 
-  ipcMain.handle('events:undoMerge', () => {
-    const store = requireStore()
-    const history = store.settings.get<
-      Array<{
-        id: string
-        entityId: string
-        title: string
-        newEventId: string
-        removed: Array<{ id: string; entityId: string; title: string; event: string; itemIds: string[]; createdAt: number; updatedAt: number }>
-        at: number
-      }>
-    >('events.mergeHistory') ?? []
-    if (history.length === 0) return { ok: false, error: '没有可撤销的合并' }
-    const snapshot = history[0]!
-    store.manualEvents.remove(snapshot.newEventId)
-    for (const m of snapshot.removed) store.manualEvents.upsert(m)
-    store.settings.set('events.mergeHistory', history.slice(1))
-    return { ok: true }
+  ipcMain.handle('events:undoMerge', (_e, raw: unknown) => {
+    const parsed = z.object({ entityId: z.string().min(1).max(100), historyId: z.string().min(1).max(200) }).safeParse(raw)
+    if (!parsed.success) return { ok: false, error: '请指定要撤销的实体和合并记录' }
+    return undoMerge(requireStore(), parsed.data.entityId, parsed.data.historyId)
   })
 
   ipcMain.handle('events:split', (_e, raw: unknown) => {
@@ -1927,73 +1772,29 @@ export function registerIpc(): void {
     const store = requireStore()
     const cluster = clustersFor(parsed.data.entityId).find((c) => c.key === parsed.data.key)
     if (!cluster) return { ok: false, error: '事件不存在' }
-    const selected = cluster.items.filter((i) => parsed.data.itemIds.includes(i.id))
-    if (selected.length === 0) return { ok: false, error: '没有选中事件里的内容' }
-    const selectedIds = new Set(selected.map((i) => i.id))
-    const now = Date.now()
-
-    if (parsed.data.key.startsWith('manual:')) {
-      const oldId = parsed.data.key.slice('manual:'.length)
-      const old = store.manualEvents.get(oldId)
-      if (old) {
-        const remaining = old.itemIds.filter((id) => !selectedIds.has(id))
-        if (remaining.length === 0) store.manualEvents.remove(oldId)
-        else store.manualEvents.upsert({ ...old, itemIds: remaining, updatedAt: now })
-      }
-    }
-
-    const id = `me-${now}-${Math.random().toString(36).slice(2, 8)}`
-    store.manualEvents.upsert({
-      id,
-      entityId: parsed.data.entityId,
-      title: parsed.data.title?.trim() || selected[0]!.title,
-      event: cluster.event,
-      itemIds: [...selectedIds],
-      createdAt: now,
-      updatedAt: now
-    })
-    return { ok: true, key: `manual:${id}` }
+    return splitEvent(store, parsed.data.entityId, cluster, parsed.data.itemIds, parsed.data.title)
   })
 
   ipcMain.handle('events:deleteManual', (_e, raw: unknown) => {
     const parsed = z.string().min(1).max(200).safeParse(raw)
-    if (!parsed.success || !parsed.data.startsWith('manual:')) return { ok: false, error: '不是手动事件' }
-    requireStore().manualEvents.remove(parsed.data.slice('manual:'.length))
-    return { ok: true }
+    if (!parsed.success) return { ok: false, error: '参数非法' }
+    return restoreAutomaticEvent(requireStore(), parsed.data)
   })
 
   ipcMain.handle('events:toStory', (_e, raw: unknown) => {
-    const parsed = z
-      .object({ entityId: z.string().min(1).max(100), key: z.string().min(1).max(200), topicId: z.string().min(1).max(80).optional() })
-      .safeParse(raw)
-    if (!parsed.success) return { ok: false, error: '参数非法' }
+    const parsed = eventWatchTarget.extend({
+      watch: watchSchema.optional(),
+      allowUncovered: z.boolean().optional()
+    }).safeParse(raw)
+    if (!parsed.success) return { ok: false, error: '请检查事件和跟踪方式' }
     const store = requireStore()
-    const cluster = clustersFor(parsed.data.entityId).find((c) => c.key === parsed.data.key)
-    if (!cluster || cluster.items.length === 0) return { ok: false, error: '事件不存在' }
-    const entity = store.entities.get(parsed.data.entityId)
-    const topic = parsed.data.topicId ? store.topics.get(parsed.data.topicId) : store.topics.list()[0]
-    if (!topic) return { ok: false, error: '没有可用的主题' }
-    const now = Date.now()
-    const aliases = cleanAliases([
-      ...(entity?.aliases ?? []),
-      ...extractKeywords(cluster.title)
-    ]).slice(0, 12)
-    const story: Story = {
-      id: `st-${now}-${Math.random().toString(36).slice(2, 8)}`,
-      title: cluster.title.slice(0, 60),
-      query: cluster.title,
-      aliases: aliases.length > 0 ? aliases : [cluster.title.slice(0, 12)],
-      topicId: topic.id,
-      itemId: cluster.items[0]!.id,
-      status: 'active',
-      missCount: 0,
-      createdAt: now,
-      updatedAt: now
-    }
-    store.stories.create(story)
-    store.stories.addItems(story.id, cluster.items.map((i) => i.id), now)
-    store.stories.update(story.id, { lastMatchAt: now, updatedAt: now })
-    return { ok: true, storyId: story.id, title: story.title }
+    const event = findEvent(store, parsed.data.key, parsed.data.entityId)
+    const first = event?.items[0]
+    if (!event || !first) return { ok: false, error: '事件不存在' }
+    const { topicId, allowUncovered } = parsed.data
+    return storyResult(startWatch(store, {
+      event, itemId: first.id, topicId, allowUncovered, watch: parsed.data.watch ?? { mode: 'progress' }
+    }))
   })
 
   ipcMain.handle('events:noteSave', (_e, raw: unknown) => {
@@ -2009,26 +1810,14 @@ export function registerIpc(): void {
       .safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const store = requireStore()
-    const old = store.eventNotes.get(parsed.data.eventKey)
-    const now = Date.now()
-    const note = {
-      eventKey: parsed.data.eventKey,
-      note: parsed.data.note,
-      ...(parsed.data.entityId ? { entityId: parsed.data.entityId } : old?.entityId ? { entityId: old.entityId } : {}),
-      ...(parsed.data.title ? { title: parsed.data.title } : old?.title ? { title: old.title } : {}),
-      ...(parsed.data.eventType ? { eventType: parsed.data.eventType } : old?.eventType ? { eventType: old.eventType } : {}),
-      latestAt: parsed.data.latestAt ?? old?.latestAt ?? now,
-      createdAt: old?.createdAt ?? now,
-      updatedAt: now
-    }
-    store.eventNotes.upsert(note)
-    return { ok: true, note }
+    return storyResult(saveEventNote(store, parsed.data))
   })
 
   ipcMain.handle('events:noteRemove', (_e, raw: unknown) => {
     const parsed = z.string().min(1).max(200).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     requireStore().eventNotes.remove(parsed.data)
+    broadcastStoriesUpdated()
     return { ok: true }
   })
 
@@ -2075,9 +1864,7 @@ export function registerIpc(): void {
       })
       .safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    const keys: ProviderKeys = {}
-    for (const p of availableProviders()) keys[p.id] = p.key
-    const target = composeTarget(keys, readModelOverrides(requireStore()))
+    const target = configuredComposeTarget(requireStore())
     if (!target) return { ok: false, error: '还没有配置模型' }
     const provider = createProviderInstance(target.provider, target.key)
     if (!provider) return { ok: false, error: '模型供应商不可用' }

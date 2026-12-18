@@ -3,6 +3,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { TimelineCard } from '../src/renderer/src/components/TimelineCard'
+import { TimelineOverlay } from '../src/renderer/src/components/TimelineOverlay'
+import { StoryProvider } from '../src/renderer/src/lib/useStories'
 import type { EventTimeline } from '../src/app/event-timeline'
 
 let root: Root | null = null
@@ -63,9 +65,70 @@ afterEach(async () => {
   root = null
   host = null
   localStorage.clear()
+  vi.unstubAllGlobals()
 })
 
 describe('时间线卡', () => {
+  it.each(['最新在上', '从头看'])('%s时只在当前卡片内定位，展开后也能跳到原本折叠的节点', async (order) => {
+    const el = await render()
+    const first = timeline.phases[0]
+    const last = { ...first, date: '2026-11-16', headline: '董事会回应' }
+    const four = { ...timeline, phases: [...timeline.phases, last] }
+    await act(async () => root!.render(<><TimelineCard timeline={four} /><TimelineCard timeline={four} /></>))
+    const [other, card] = [...el.children]
+    const targets: Element[] = []
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true, value(this: Element) { targets.push(this) }
+    })
+    try {
+      const buttons = [...card.querySelectorAll('button')]
+      await act(async () => buttons.find((b) => b.textContent === order)!.click())
+      const [visible, hidden] = order === '最新在上' ? [last, first] : [first, last]
+      await act(async () => buttons.find((b) => b.title === visible.headline)!.click())
+      expect(card.querySelectorAll('ol li')).toHaveLength(3)
+      expect(targets[0]).toBe(card.querySelector('ol li'))
+      await act(async () => buttons.find((b) => b.title === hidden.headline)!.click())
+      expect(card.querySelectorAll('ol li')).toHaveLength(4)
+      expect(other.querySelectorAll('ol li')).toHaveLength(3)
+      expect(targets).toHaveLength(2)
+      expect(targets[1]).toBe(card.querySelector('ol li:last-child'))
+      expect(targets[1].textContent).toContain(hidden.headline)
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
+
+  it('卡片和完整时间线共享订阅快照，暂停、恢复、结束都即时反映', async () => {
+    let refresh: () => void = () => {}
+    let status = 'paused'
+    const list = vi.fn(async () => [{ id: 's', status }])
+    vi.stubGlobal('meerkat', { stories: {
+      list, onUpdated: (cb: () => void) => { refresh = cb },
+      setStatus: async () => { status = 'archived'; refresh(); return { id: 's' } }
+    } })
+    const el = await render()
+    await act(async () => root!.render(
+      <StoryProvider>
+        <TimelineCard storyId="s" timeline={timeline} />
+        <TimelineCard storyId="s" timeline={timeline} />
+        <TimelineOverlay />
+      </StoryProvider>
+    ))
+    expect(list).toHaveBeenCalledOnce()
+    expect(el.textContent?.match(/已暂停/g)).toHaveLength(2)
+    const buttons = () => [...el.querySelectorAll('button')]
+    await act(async () => buttons().find((b) => b.textContent?.includes('展开完整时间线'))!.click())
+    expect(el.textContent?.match(/已暂停/g)).toHaveLength(3)
+    status = 'active'
+    await act(async () => refresh())
+    expect(el.textContent?.match(/跟踪中/g)).toHaveLength(3)
+    await act(async () => buttons().find((b) => b.textContent === '停止跟踪')!.click())
+    expect(el.textContent?.match(/已停止跟踪/g)).toHaveLength(3)
+    expect(list).toHaveBeenCalledTimes(3)
+  })
+
   it('先给现在和节点/报道计数，默认最新在上', async () => {
     const el = await render()
     expect(el.textContent).toContain('现在：11月15日联署要求复职')

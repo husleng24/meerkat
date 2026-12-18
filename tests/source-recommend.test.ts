@@ -25,7 +25,7 @@ function seed() {
   ])
   s.topics.setSources('chip', ['nvidia'])
 
-  const item = (id: string, sourceId: string, title: string): void =>
+  const item = (id: string, sourceId: string, title: string) =>
     s.items.upsertMany([
       {
         id,
@@ -96,7 +96,7 @@ describe('按主题推荐源', () => {
       { id: 'weak', name: '边缘源', kind: 'rss', tier: 2, bucketHint: 'infra', enabled: true, failStreak: 0 }
     ])
     s.topics.setSources('ai', ['base'])
-    const mk = (id: string, sourceId: string, title: string): void =>
+    const mk = (id: string, sourceId: string, title: string) =>
       s.items.upsertMany([
         {
           id,

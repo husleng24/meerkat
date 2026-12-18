@@ -1,6 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../app/prompt-profile'
+import type { PromptEvaluation } from '../core/domain/types'
+import type { WeeklyReview } from '../app/weekly-review'
+import type { SourceReplacement } from '../app/topics'
+import type { SourceRemovalImpact, TopicRemovalImpact } from '../core/ports/store'
 import type {
   BriefPayload,
+  VideosBridge,
+  DecisionsBridge,
+  EventsBridge,
+  StoriesBridge,
+  StoryNoticePayload,
   OnboardingStatusPayload,
   RunNowPayload,
   RunProgressPayload,
@@ -8,6 +18,7 @@ import type {
   SourcePackApplyResult,
   SourcePackExportResult,
   SourcePackImportResult,
+  SourceRemovalResult,
   SourcePack,
   StatsOverviewPayload
 } from '../renderer/src/lib/ipc-types'
@@ -25,6 +36,8 @@ const api = {
   },
 
   briefLatest: (topicId?: string): Promise<BriefPayload | null> => ipcRenderer.invoke('brief:latest', topicId),
+
+  reviewWeek: (): Promise<WeeklyReview> => ipcRenderer.invoke('review:week'),
 
   briefList: (
     topicId?: string
@@ -62,7 +75,9 @@ const api = {
       tier: number
       bucketHint: string
     }): Promise<{ ok: boolean; id?: string; error?: string }> => ipcRenderer.invoke('sources:add', input),
-    remove: (id: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('sources:remove', id),
+    recentTitles: (id: string): Promise<string[]> => ipcRenderer.invoke('sources:recentTitles', id),
+    removalImpact: (id: string): Promise<SourceRemovalImpact | null> => ipcRenderer.invoke('sources:removalImpact', id),
+    remove: (id: string): Promise<SourceRemovalResult> => ipcRenderer.invoke('sources:remove', id),
     update: (input: {
       id: string
       name: string
@@ -114,48 +129,42 @@ const api = {
   },
 
   stories: {
-    needsReview: (): Promise<Array<{
-      id: string
-      title: string
-      missCount: number
-      status: 'active' | 'paused' | 'archived'
-    }>> => ipcRenderer.invoke('stories:needsReview'),
-    setStatus: (input: {
-      id: string
-      status: 'active' | 'paused' | 'archived'
-    }): Promise<{ id: string; title: string; status: string; missCount: number } | null> =>
-      ipcRenderer.invoke('stories:setStatus', input),
-    list: (): Promise<Array<{
-      id: string
-      title: string
-      query: string
-      aliases: string[]
-      topicId: string
-      itemId?: string
-      threadId?: string
-      status: 'active' | 'paused' | 'archived'
-      missCount: number
-      lastMatchAt?: number
-      createdAt: number
-      updatedAt: number
-      itemCount: number
-      nodeCount: number
-      latest?: { title: string; at: number }
-      latestEvent?: { title: string; date: string }
-    }>> => ipcRenderer.invoke('stories:list'),
-    timeline: (input: { id: string }): Promise<{
-      timeline: unknown
-      storyId: string
-      tracking: boolean
-    } | null> => ipcRenderer.invoke('stories:timeline', input),
-    onReview: (cb: () => void): (() => void) => {
+    coverage: (input) => ipcRenderer.invoke('stories:coverage', input),
+    start: (input) => ipcRenderer.invoke('stories:start', input),
+    configure: (input) => ipcRenderer.invoke('stories:configure', input),
+    needsReview: () => ipcRenderer.invoke('stories:needsReview'),
+    setStatus: (input) => ipcRenderer.invoke('stories:setStatus', input),
+    list: () => ipcRenderer.invoke('stories:list'),
+    history: (input) => ipcRenderer.invoke('stories:history', input),
+    timeline: (input) => ipcRenderer.invoke('stories:timeline', input),
+    onReview: (cb) => {
       const listener = (): void => cb()
       ipcRenderer.on('stories:review', listener)
       return () => ipcRenderer.removeListener('stories:review', listener)
+    },
+    onUpdated: (cb) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('stories:updated', listener)
+      return () => ipcRenderer.removeListener('stories:updated', listener)
+    },
+    onNotice: (cb) => {
+      const listener = (_: Electron.IpcRendererEvent, items: StoryNoticePayload[]): void => cb(items)
+      ipcRenderer.on('stories:notice', listener)
+      return () => ipcRenderer.removeListener('stories:notice', listener)
+    },
+    onOpen: (cb) => {
+      const listener = (_: Electron.IpcRendererEvent, id: string): void => cb(id)
+      ipcRenderer.on('stories:open', listener)
+      return () => ipcRenderer.removeListener('stories:open', listener)
     }
-  },
+  } satisfies StoriesBridge,
 
   chat: {
+    onUpdated: (cb: (threadId: string) => void) => {
+      const listener = (_: Electron.IpcRendererEvent, threadId: string): void => cb(threadId)
+      ipcRenderer.on('chat:updated', listener)
+      return () => ipcRenderer.removeListener('chat:updated', listener)
+    },
     models: (): Promise<Array<{ id: string; label: string; provider: string; contextWindow: number; tier: 'fast' | 'deep' }>> =>
       ipcRenderer.invoke('chat:models'),
     ensure: (input: {
@@ -261,101 +270,22 @@ const api = {
   },
 
   videos: {
-    creators: (): Promise<
-      Array<{ id: string; channelId: string; name: string; handle?: string; createdAt: number; updatedAt: number }>
-    > => ipcRenderer.invoke('videos:creators'),
-    addCreator: (input: string): Promise<{
-      ok: boolean
-      creator?: { id: string; channelId: string; name: string; handle?: string; createdAt: number; updatedAt: number }
-      videos?: Array<{ videoId: string; title: string; url: string; publishedAt?: number; hasReport: boolean }>
-      error?: string
-    }> => ipcRenderer.invoke('videos:addCreator', { input }),
-    removeCreator: (id: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke('videos:removeCreator', id),
-    list: (creatorId: string): Promise<{
-      ok: boolean
-      creator?: { id: string; channelId: string; name: string; handle?: string; createdAt: number; updatedAt: number }
-      videos?: Array<{ videoId: string; title: string; url: string; publishedAt?: number; hasReport: boolean }>
-      error?: string
-    }> => ipcRenderer.invoke('videos:list', creatorId),
-    getReport: (videoId: string): Promise<{
-      id: string
-      creatorId: string
-      videoId: string
-      title: string
-      url: string
-      publishedAt?: number
-      durationSec?: number
-      language?: string
-      transcriptMd: string
-      summaryMd: string
-      model: string
-      createdAt: number
-      updatedAt: number
-    } | null> => ipcRenderer.invoke('videos:getReport', videoId),
-    export: (videoId: string): Promise<{ ok: boolean; path?: string; error?: string }> =>
-      ipcRenderer.invoke('videos:export', videoId),
-    generate: (input: {
-      creatorId: string
-      videoId: string
-      title: string
-      url: string
-      publishedAt?: number
-    }): Promise<{
-      ok: boolean
-      report?: {
-        id: string
-        creatorId: string
-        videoId: string
-        title: string
-        url: string
-        publishedAt?: number
-        durationSec?: number
-        language?: string
-        transcriptMd: string
-        summaryMd: string
-        model: string
-        createdAt: number
-        updatedAt: number
-      }
-      error?: string
-    }> => ipcRenderer.invoke('videos:generate', input),
-    removeReport: (videoId: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke('videos:removeReport', videoId)
-  },
+    creators: () => ipcRenderer.invoke('videos:creators'),
+    addCreator: (input) => ipcRenderer.invoke('videos:addCreator', { input }),
+    removeCreator: (id) => ipcRenderer.invoke('videos:removeCreator', id),
+    list: (creatorId) => ipcRenderer.invoke('videos:list', creatorId),
+    export: (videoId) => ipcRenderer.invoke('videos:export', videoId),
+    generate: (input) => ipcRenderer.invoke('videos:generate', input),
+    removeReport: (videoId) => ipcRenderer.invoke('videos:removeReport', videoId)
+  } satisfies VideosBridge,
 
   decisions: {
-    get: (itemId: string): Promise<{
-      itemId: string
-      note: string
-      verifyAt?: number
-      createdAt: number
-      updatedAt: number
-    } | null> => ipcRenderer.invoke('decisions:get', itemId),
-    list: (itemIds: string[]): Promise<
-      Array<{ itemId: string; note: string; verifyAt?: number; createdAt: number; updatedAt: number }>
-    > => ipcRenderer.invoke('decisions:list', itemIds),
-    recent: (days?: number): Promise<
-      Array<{
-        itemId: string
-        note: string
-        verifyAt?: number
-        createdAt: number
-        updatedAt: number
-        title?: string
-        url?: string
-        sourceName?: string
-        publishedAt?: number
-      }>
-    > => ipcRenderer.invoke('decisions:recent', { days }),
-    save: (input: { itemId: string; note: string; verifyAt?: number }): Promise<{
-      ok: boolean
-      decision?: { itemId: string; note: string; verifyAt?: number; createdAt: number; updatedAt: number }
-      error?: string
-    }> => ipcRenderer.invoke('decisions:save', input),
-    remove: (itemId: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke('decisions:remove', itemId)
-  },
+    get: (itemId) => ipcRenderer.invoke('decisions:get', itemId),
+    list: (itemIds) => ipcRenderer.invoke('decisions:list', itemIds),
+    recent: (days) => ipcRenderer.invoke('decisions:recent', { days }),
+    save: (input) => ipcRenderer.invoke('decisions:save', input),
+    remove: (itemId) => ipcRenderer.invoke('decisions:remove', itemId)
+  } satisfies DecisionsBridge,
 
   push: {
     get: (): Promise<{
@@ -489,7 +419,8 @@ const api = {
     mergeHistory: (): Promise<
       Array<{ id: string; entityId: string; title: string; newEventId: string; at: number }>
     > => ipcRenderer.invoke('events:mergeHistory'),
-    undoMerge: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('events:undoMerge'),
+    undoMerge: (input: Parameters<EventsBridge['undoMerge']>[0]): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('events:undoMerge', input),
     split: (input: { entityId: string; key: string; itemIds: string[]; title?: string }): Promise<{
       ok: boolean
       key?: string
@@ -497,12 +428,8 @@ const api = {
     }> => ipcRenderer.invoke('events:split', input),
     deleteManual: (eventKey: string): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('events:deleteManual', eventKey),
-    toStory: (input: { entityId: string; key: string; topicId?: string }): Promise<{
-      ok: boolean
-      storyId?: string
-      title?: string
-      error?: string
-    }> => ipcRenderer.invoke('events:toStory', input),
+    toStory: (input: Parameters<EventsBridge['toStory']>[0]): ReturnType<EventsBridge['toStory']> =>
+      ipcRenderer.invoke('events:toStory', input),
     get: (input: { entityId: string; key: string }): Promise<{
       key: string
       title: string
@@ -656,50 +583,11 @@ const api = {
       profile?: { id: string; name: string; version: number; systemMd: string }
       error?: string
     }> => ipcRenderer.invoke('prompts:restore', input),
-    dryRun: (input: {
-      topicId: string
-      systemMd?: string
-      profileId: string
-      profileName: string
-      profileVersion: number
-      selectionPolicy?: unknown
-    }): Promise<{
-      ok: boolean
-      error?: string
-      result?: {
-        markdown: string
-        model: string
-        degraded: boolean
-        issues: string[]
-        metrics: Record<string, number>
-        profileId: string
-        profileName: string
-        profileVersion: number
-        usedItems: number
-      }
-    }> => ipcRenderer.invoke('prompts:dryRun', input),
-    evaluate: (input: {
-      topicId: string
-      profileId: string
-      profileName: string
-      profileVersion: number
-      rating: number
-      notes?: string
-      metrics: Record<string, number>
-    }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('prompts:evaluate', input),
-    evaluations: (topicId: string): Promise<
-      Array<{
-        id: string
-        topicId: string
-        profileId: string
-        profileName: string
-        profileVersion: number
-        rating: number
-        notes?: string
-        metrics: Record<string, number>
-        createdAt: number
-      }>
-    > => ipcRenderer.invoke('prompts:evaluations', topicId)
+    dryRun: (input: PromptTrialInput): Promise<{ ok: boolean; result?: PromptTrialResult; error?: string }> =>
+      ipcRenderer.invoke('prompts:dryRun', input),
+    evaluate: (input: TrialRating): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('prompts:evaluate', input),
+    evaluations: (topicId: string): Promise<PromptEvaluation[]> => ipcRenderer.invoke('prompts:evaluations', topicId)
   },
 
   topics: {
@@ -747,7 +635,10 @@ const api = {
       }
     }): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('topics:update', input),
+    removalImpact: (id: string): Promise<TopicRemovalImpact | null> => ipcRenderer.invoke('topics:removalImpact', id),
     remove: (id: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('topics:remove', id),
+    replaceSource: (input: SourceReplacement): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('topics:replaceSource', input),
     sourceIds: (id: string): Promise<string[]> => ipcRenderer.invoke('topics:sourceIds', id),
     setSources: (input: { topicId: string; sourceIds: string[] }): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('topics:setSources', input)
@@ -778,7 +669,7 @@ const api = {
   onboarding: {
     get: (): Promise<OnboardingStatusPayload> => ipcRenderer.invoke('onboarding:get'),
     start: (input: { topicId: string }): Promise<RunNowPayload> => ipcRenderer.invoke('onboarding:start', input),
-    complete: (input: { skipped?: boolean }): Promise<{ ok: boolean; error?: string }> =>
+    complete: (input: { skipped: true }): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('onboarding:complete', input)
   },
 

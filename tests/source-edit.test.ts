@@ -1,5 +1,6 @@
 ﻿import { describe, it, expect } from 'vitest'
-import { ALLOWED_KINDS, extractChannelId, makeSourceId, validateNewSource } from '../src/app/source-edit'
+import { extractChannelId, makeSourceId, validateSource } from '../src/app/source-edit'
+import { SOURCE_KINDS } from '../src/core/domain/types'
 
 const noIds = new Set<string>()
 
@@ -43,11 +44,11 @@ describe('extractChannelId', () => {
   })
 })
 
-describe('validateNewSource', () => {
+describe('validateSource 新增', () => {
   const base = { name: '我的博客', url: 'https://blog.example.com/rss', kind: 'rss', tier: 2, bucketHint: 'product' }
 
   it('合法的 RSS 源通过', () => {
-    const r = validateNewSource(base, noIds)
+    const r = validateSource(base, [])
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.source.url).toBe(base.url)
@@ -58,64 +59,67 @@ describe('validateNewSource', () => {
   })
 
   it('名称过短/过长被拒', () => {
-    expect(validateNewSource({ ...base, name: 'a' }, noIds).ok).toBe(false)
-    expect(validateNewSource({ ...base, name: 'x'.repeat(61) }, noIds).ok).toBe(false)
+    expect(validateSource({ ...base, name: 'a' }, []).ok).toBe(false)
+    expect(validateSource({ ...base, name: 'x'.repeat(61) }, []).ok).toBe(false)
   })
 
   it('未知类型被拒', () => {
-    const r = validateNewSource({ ...base, kind: 'telegram' }, noIds)
+    const r = validateSource({ ...base, kind: 'telegram' }, [])
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error).toContain('不支持的类型')
   })
 
   it('层级越界被拒', () => {
-    expect(validateNewSource({ ...base, tier: 0 }, noIds).ok).toBe(false)
-    expect(validateNewSource({ ...base, tier: 4 }, noIds).ok).toBe(false)
-    expect(validateNewSource({ ...base, tier: 2.5 }, noIds).ok).toBe(false)
+    expect(validateSource({ ...base, tier: 0 }, []).ok).toBe(false)
+    expect(validateSource({ ...base, tier: 4 }, []).ok).toBe(false)
+    expect(validateSource({ ...base, tier: 2.5 }, []).ok).toBe(false)
   })
 
   it('未知板块被拒', () => {
-    expect(validateNewSource({ ...base, bucketHint: 'gossip' }, noIds).ok).toBe(false)
+    expect(validateSource({ ...base, bucketHint: 'gossip' }, []).ok).toBe(false)
   })
 
   it('地址缺少协议被拒', () => {
-    const r = validateNewSource({ ...base, url: 'blog.example.com/rss' }, noIds)
+    const r = validateSource({ ...base, url: 'blog.example.com/rss' }, [])
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error).toContain('http')
   })
 
   it('YouTube 源必须给频道地址', () => {
-    const r = validateNewSource({ ...base, kind: 'youtube', url: 'https://youtube.com/@foo' }, noIds)
+    const r = validateSource({ ...base, kind: 'youtube', url: 'https://youtube.com/@foo' }, [])
     expect(r.ok).toBe(false)
-    const ok = validateNewSource(
+    const ok = validateSource(
       { ...base, kind: 'youtube', url: 'https://www.youtube.com/channel/UCabc123def456ghi789jklm' },
-      noIds
+      []
     )
     expect(ok.ok).toBe(true)
     if (ok.ok) expect(ok.source.channelId).toBe('UCabc123def456ghi789jklm')
   })
 
   it('HN 源不需要 url', () => {
-    const r = validateNewSource({ name: 'HN 讨论', kind: 'hn', tier: 3, bucketHint: 'community' }, noIds)
+    const r = validateSource({ name: 'HN 讨论', kind: 'hn', tier: 3, bucketHint: 'community' }, [])
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.source.url).toBeUndefined()
   })
 
   it('生成 id 不与已存在的冲突', () => {
-    const r = validateNewSource(base, new Set(['example-com-rss']))
+    const r = validateSource(base, [
+      { id: 'example-com-rss', name: '另一订阅', kind: 'rss', tier: 2, bucketHint: 'product',
+        enabled: true, failStreak: 0, url: 'https://example.com/other' }
+    ])
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.source.id).not.toBe('example-com-rss')
   })
 
   it('所有允许的类型都能构造出合法源（除必须参数外）', () => {
-    for (const kind of ALLOWED_KINDS) {
+    for (const kind of SOURCE_KINDS) {
       const input =
         kind === 'youtube'
           ? { ...base, kind, url: 'https://www.youtube.com/channel/UCabc123def456ghi789jklm' }
           : kind === 'hn'
             ? { ...base, kind, url: '' }
             : { ...base, kind }
-      const r = validateNewSource(input, noIds)
+      const r = validateSource(input, [])
       expect(r.ok, `kind=${kind}: ${r.ok ? '' : r.error}`).toBe(true)
     }
   })

@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { ContextSidebar } from '../src/renderer/src/components/ContextSidebar'
 import type { StoryPayload } from '../src/renderer/src/lib/ipc-types'
+import { StoryProvider } from '../src/renderer/src/lib/useStories'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -14,7 +15,7 @@ async function render(el: React.ReactElement): Promise<HTMLDivElement> {
   root = createRoot(host)
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   await act(async () => {
-    root!.render(el)
+    root!.render(<StoryProvider>{el}</StoryProvider>)
   })
   return host
 }
@@ -49,16 +50,14 @@ describe('上下文侧栏', () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       stories: { list: async () => [story('active'), story('active'), story('paused'), story('archived')] }
     }
-    const onTab = vi.fn()
-    window.addEventListener('meerkat:tracking-tab', onTab)
     const el = await render(<ContextSidebar nav="stories" />)
     await act(async () => new Promise((r) => setTimeout(r, 0)))
     expect(el.textContent).toContain('进行中')
     expect(el.textContent).toContain('2')
     expect(el.textContent).not.toContain('AI 综合')
-    await act(async () => (el.querySelector('button') as HTMLButtonElement).click())
-    expect(onTab).toHaveBeenCalled()
-    window.removeEventListener('meerkat:tracking-tab', onTab)
+    expect(el.querySelector('[aria-current]')?.textContent).toContain('进行中')
+    await act(async () => el.querySelectorAll('button')[1]!.click())
+    expect(el.querySelector('[aria-current]')?.textContent).toContain('已暂停')
   })
 
   it('搜索页显示最近搜索，点击回填关键词', async () => {

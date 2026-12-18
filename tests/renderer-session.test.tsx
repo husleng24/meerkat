@@ -1,0 +1,334 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import App from '../src/renderer/src/App'
+import type { BriefPayload, BriefTracePayload } from '../src/renderer/src/lib/ipc-types'
+
+function makeTrace(fields: Partial<BriefTracePayload> = {}): BriefTracePayload {
+  return { version: 1, cited: [], candidates: 0, droppedAsBriefed: 0, filterOverridden: false, ...fields }
+}
+
+function edition(topicId = 'a', createdAt = 1): BriefPayload {
+  const id = topicId + createdAt
+  const url = 'https://example.org/' + id
+  return {
+    topicId, createdAt, date: '2026-12-17', model: 'test', urlToId: { [url]: id },
+    markdown: '# 测试简报 · 2026-12-17\n\n## ① 模型与产品发布\n\n- **文章' + id + '** 这是测试正文。[报道](' + url + ')'
+  }
+}
+
+function desktop() {
+  const listeners = new Set<() => void>()
+  return {
+    topics: {
+      sourceIds: async () => [],
+      list: async () => ['a', 'b'].map((id) => ({
+        id, name: '主题' + id, domainId: 'ai', enabled: true, sourceCount: 1, hasBrief: true, todayCount: 1, unreadCount: 1
+      }))
+    },
+    sources: { list: vi.fn(async () => []) },
+    briefLatest: vi.fn(async (topicId?: string) => edition(topicId)),
+    onBriefUpdated: (cb: () => void) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    emitBriefUpdated: () => listeners.forEach((cb) => cb()),
+    decisions: { list: async () => [], save: vi.fn(async (decision) => ({ ok: true, decision })) },
+    share: { start: async () => ({ ok: true, url: 'https://example.org/share' }), stop: vi.fn(async () => ({})) },
+    claims: { semanticBind: async () => ({ ok: true, bindings: [] }) }
+  }
+}
+
+let api: ReturnType<typeof desktop>
+let root: Root
+let host: HTMLDivElement
+
+beforeEach(() => {
+  history.replaceState(null, '', '/')
+  localStorage.clear()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  api = desktop()
+  vi.stubGlobal('meerkat', api)
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+async function render(): Promise<void> {
+  await act(async () => root.render(<App />))
+}
+
+async function click(text: string): Promise<void> {
+  const button = Array.from(host.querySelectorAll('button')).find(
+    (el) => el.textContent?.includes(text) || el.getAttribute('aria-label') === text
+  )
+  expect(button, text).toBeDefined()
+  await act(async () => button!.click())
+}
+
+const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[placeholder^="我的判断"]')
+
+async function draft(note = '草稿甲'): Promise<void> {
+  if (!editor()) await click('记下我的判断')
+  const input = editor()!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, note)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+describe('简报的阅读状态', () => {
+  it('历史证据仍能查看和打开原文，失效条目不提供收藏、隐藏、评论或判断入口', async () => {
+    const url = 'https://example.org/a1'
+    const cited = [{ itemId: 'a1', title: '文章a1', url, urls: [url], sourceName: '旧来源', tier: 1, score: 1, alsoIn: [] }]
+    api.briefLatest.mockResolvedValue({ ...edition(), urlToId: {}, trace: makeTrace({ cited, candidates: 1 }) })
+    await render()
+    const card = host.querySelector('article')!
+    expect(card.textContent).toContain('旧来源')
+    expect(card.querySelector('a')?.href).toBe(url)
+    expect(Array.from(card.querySelectorAll('button'), (b) => b.title)).toEqual(['打开原文 (o)'])
+    expect(host.textContent).not.toContain('已读 0 / 1')
+  })
+
+  it.each(['short', 'test', 'incomplete', 'no-change', 'missing'])('回看 %s 历史稿不提供当日采集入口，回到最新仍能重新检查', async (model) => {
+    const date = '2026-12-16'
+    const trace = makeTrace({ failedSources: 1, notice: '抓取不完整' })
+    const current = { ...edition(), trace }
+    const noChange = model === 'no-change'
+    const historical = {
+      ...current, date, model, noChange, trace: noChange ? makeTrace({ noChange }) : trace,
+      markdown: noChange ? '' : current.markdown
+    }
+    api.briefLatest.mockResolvedValue(current)
+    const runNow = vi.fn(async () => ({ ok: true }))
+    Object.assign(api, {
+      briefByDate: async () => model === 'missing' ? null : historical,
+      briefList: async () => [{ date, createdAt: 1, model, linkCheck: '', chars: 40, summary: '旧简报' }],
+      runNow
+    })
+    history.replaceState(null, '', '#timeline')
+    await render()
+    await click(date)
+    expect(host.textContent).toContain('正在回看 ' + date)
+    expect(host.querySelector('h1')?.textContent).toBe('历史简报')
+    if (model === 'missing') {
+      expect(host.textContent).toContain(date + ' 没有简报')
+    } else if (noChange || model === 'incomplete') {
+      expect(host.textContent).not.toMatch(/今天没有|明天再看|请检查来源后重试/)
+      expect(host.textContent).toContain(noChange ? '没有值得改变判断的变化' : '覆盖不全')
+    } else {
+      expect(host.querySelector('header')?.textContent).toContain('2026年12月16日')
+      expect(host.textContent).toContain('抓取不完整')
+    }
+    const buttons = Array.from(host.querySelectorAll('button'), (b) => b.textContent)
+    expect(buttons).not.toContain('重新检查')
+    expect(buttons).not.toContain('更新')
+    expect(buttons).not.toContain('立即采集')
+    await click('回到最新')
+    expect(host.querySelector('h1')?.textContent).toBe('今日简报')
+    await click('重新检查')
+    expect(runNow.mock.calls).toEqual([['a']])
+  })
+
+  it.each(['继续输入', '切换主题后输入', '取消后重新输入'])('旧判断保存完成不清除新草稿（%s）', async (scenario) => {
+    const pending = Promise.withResolvers<void>()
+    api.decisions.save.mockImplementationOnce(async (decision) => {
+      await pending.promise
+      return { ok: true, decision }
+    })
+    await render()
+    await draft()
+    await click('保存判断')
+    if (scenario === '切换主题后输入') {
+      await click('主题b')
+      await click('主题a')
+    }
+    if (scenario === '取消后重新输入') await click('取消')
+    const note = scenario === '取消后重新输入' ? '草稿甲' : '草稿乙'
+    await draft(note)
+    await act(async () => pending.resolve())
+    expect(editor()?.value).toBe(note)
+    await click('主题b')
+    await click('主题a')
+    expect(editor()?.value).toBe(note)
+    await click('取消')
+    await click('主题b')
+    await click('主题a')
+    expect(editor()).toBeNull()
+  })
+
+  it('采集结束时已切换主题，保留旧稿的提示不会出现在新主题', async () => {
+    const pending = Promise.withResolvers<{ ok: boolean; keptExisting: boolean; notice: string }>()
+    Object.assign(api, { runNow: () => pending.promise })
+    await render()
+    await click('更新')
+    await click('主题b')
+    await act(async () => pending.resolve({ ok: true, keptExisting: true, notice: '保留主题甲的简报' }))
+    expect(host.textContent).toContain('文章b1')
+    expect(host.textContent).not.toContain('保留主题甲的简报')
+  })
+
+  it('部分失败时显示覆盖说明和重新检查入口，没有新候选也不报无变化', async () => {
+    const trace = makeTrace({ sourceCount: 10, failedSources: 9 })
+    api.briefLatest.mockResolvedValue({ ...edition(), model: 'incomplete', trace })
+    await render()
+    expect(host.textContent).toContain('9 个抓取失败')
+    expect(host.textContent).toContain('重新检查')
+    expect(host.textContent).not.toContain('没有值得改变判断')
+  })
+
+  it('换题后未返回的旧请求不会把旧简报或分享地址带到新主题', async () => {
+    const share = Promise.withResolvers<{ ok: boolean; url: string }>()
+    const clipboard = { writeText: vi.fn() }
+    vi.stubGlobal('navigator', { userAgent: navigator.userAgent, clipboard })
+    api.share.start = () => share.promise
+    await render()
+    await click('手机阅读')
+    const incoming = Promise.withResolvers<ReturnType<typeof edition>>()
+    api.briefLatest.mockReturnValueOnce(incoming.promise)
+    await click('主题b')
+    expect(host.textContent).not.toContain('文章a1')
+    await click('主题a')
+    await act(async () => {
+      incoming.resolve(edition('b'))
+      share.resolve({ ok: true, url: 'https://example.org/old' })
+    })
+    expect(host.textContent).toContain('文章a1')
+    expect(host.textContent).not.toContain('文章b1')
+    expect(clipboard.writeText).not.toHaveBeenCalled()
+  })
+
+  it('切换同日主题时先卸下旧稿，切回后只能给原条目保存草稿', async () => {
+    await render()
+    await draft()
+    await click('手机阅读')
+    expect(host.textContent).toContain('https://example.org/share')
+    await click('主题b')
+    expect(host.textContent).toContain('文章b1')
+    expect(editor()).toBeNull()
+    expect(host.textContent).not.toContain('https://example.org/share')
+    expect(api.share.stop).toHaveBeenCalled()
+    await click('主题a')
+    expect(editor()?.value).toBe('草稿甲')
+    await click('保存判断')
+    expect(api.decisions.save).toHaveBeenCalledWith({ itemId: 'a1', note: '草稿甲' })
+    await click('主题b')
+    await click('主题a')
+    expect(editor()).toBeNull()
+  })
+
+  it('相同主题重写后，复用同一位置的新条目不会拿到旧草稿、分享地址或核验结果', async () => {
+    await render()
+    await draft()
+    await click('手机阅读')
+    await click('语义核对（模型）')
+    expect(host.textContent).toContain('已核对')
+    api.briefLatest.mockResolvedValue(edition('a', 2))
+    await act(async () => api.emitBriefUpdated())
+    expect(host.textContent).toContain('文章a2')
+    expect(editor()).toBeNull()
+    expect(host.textContent).not.toContain('https://example.org/share')
+    expect(host.textContent).not.toContain('已核对')
+  })
+})
+
+describe('桌面数据读取', () => {
+  it('桌面端未加载 preload 也不能使用预览数据', async () => {
+    vi.stubGlobal('meerkat', undefined)
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron/40')
+    await render()
+    expect(host.textContent).toContain('简报加载失败')
+    await click('事实源')
+    expect(host.textContent).toContain('事实源加载失败')
+  })
+
+  it('独立浏览器预览必须标注样例来源', async () => {
+    vi.stubGlobal('meerkat', undefined)
+    await render()
+    expect(host.textContent).toContain('预览样例')
+    expect(host.textContent).toContain('手机阅读')
+    await click('事实源')
+    expect(host.textContent).toContain('预览样例')
+  })
+
+  it('简报加载失败显示可重试的错误，重试成功展示真实内容', async () => {
+    api.briefLatest.mockRejectedValue(new Error('读取失败'))
+    await render()
+    expect(host.textContent).toContain('简报加载失败')
+    expect(host.textContent).not.toContain('手机阅读')
+    api.briefLatest.mockResolvedValue(edition())
+    await click('重试')
+    expect(host.textContent).toContain('文章a1')
+  })
+
+  it('源列表错误可重试，真实空列表也不会替换成样例', async () => {
+    api.sources.list.mockRejectedValueOnce(new Error('读取失败'))
+    await render()
+    await click('事实源')
+    expect(host.textContent).toContain('事实源加载失败')
+    expect(host.textContent).not.toContain('预览样例')
+    await click('重试')
+    expect(host.textContent).not.toContain('事实源加载失败')
+    expect(host.textContent).not.toContain('预览样例')
+    expect(api.sources.list).toHaveBeenCalledTimes(2)
+  })
+})
+
+it('删除受保护的实体时显示原因，保留原选择', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.stubGlobal('meerkat', {
+    ...api,
+    entities: {
+      list: async () => [{ id: 'bound', name: '甲公司', aliases: [], kind: 'company', count: 1 }],
+      timeline: async () => ({ items: [] }),
+      remove: async () => ({ ok: false, error: '保留原事件判断' })
+    }
+  })
+  history.replaceState(null, '', '#entities')
+  try {
+    await render()
+    await click('删除')
+    expect(host.textContent).toContain('保留原事件判断')
+    expect(host.textContent).toContain('甲公司')
+  } finally {
+    confirm.mockRestore()
+  }
+})
+
+it('从事件详情返回后刷新历史，撤销只发送当前实体的最新记录', async () => {
+  const merged = { id: 'oa-merge', entityId: 'oa' }
+  const other = { id: 'other-merge', entityId: 'other' }
+  const events = {
+    list: async () => ['甲', '乙'].map((key) => ({ key, event: 'product', items: [], earliestAt: 1, title: key })),
+    get: async () => null,
+    merge: async () => ({ ok: true, key: 'manual:merge' }),
+    mergeHistory: vi.fn().mockResolvedValueOnce([other]).mockResolvedValue([other, merged]),
+    undoMerge: vi.fn(async () => ({ ok: false, error: '记录已经失效' }))
+  }
+  vi.stubGlobal('meerkat', {
+    ...api, events,
+    entities: {
+      list: async () => [{ id: 'oa', name: '甲公司', aliases: [], kind: 'company', count: 2 }],
+      timeline: async () => ({ items: [] })
+    }
+  })
+  history.replaceState(null, '', '#entities')
+  await render()
+  expect(host.textContent).not.toContain('撤销上一次')
+  for (const box of host.querySelectorAll<HTMLInputElement>('input[aria-label="选择事件用于合并"]')) {
+    await act(async () => box.click())
+  }
+  await click('合并所选')
+  await click('返回实体')
+  await click('撤销上一次')
+  expect(events.undoMerge).toHaveBeenCalledWith({ entityId: merged.entityId, historyId: merged.id })
+  expect(host.textContent).toContain('记录已经失效')
+})

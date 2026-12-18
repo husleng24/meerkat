@@ -21,7 +21,7 @@ export interface SuggestInput {
   kind?: string
 }
 
-import { overlap, tokenize as tokens } from './text-match'
+import { overlap, tokenize as tokens } from '../core/pipeline/text-match'
 
 /**
  * @param topics 候选主题（当前领域下的）

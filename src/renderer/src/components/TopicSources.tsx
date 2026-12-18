@@ -1,63 +1,57 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BUCKETS, BUCKET_LABEL, type Bucket, type Source } from '../../../core/domain/types'
-import type { SourceRecommendationPayload } from '../lib/ipc-types'
+import type { MeerkatBridge, SourceRecommendationPayload, SourcesBridge } from '../lib/ipc-types'
 
-/**
- * 「本主题的源」。
- *
- * 源是全局的（健康度、失败计数都按源算），但**进不进这个主题**是按主题算的——
- * 同一个 OpenAI 博客可以同时出现在「AI 综合」和「开发者工具」里，
- * 而一个 GPU 资讯源可能只该进「芯片与算力」。
- *
- * 每次勾选立即落库：这里没有"保存"按钮，因为漏点保存导致的"我明明勾了"
- * 是这类界面最典型的投诉。
- */
-export function TopicSources({
-  topicId,
-  topicName,
-  onAddSource
-}: {
+interface Props {
   topicId: string
   topicName: string
   onAddSource?: () => void
+}
+
+/** Each change replaces the full set, so a selection belongs to exactly one topic. */
+export function TopicSources(props: Props): React.JSX.Element {
+  const api = window.meerkat
+  if (!api?.sources || !api.topics) {
+    return <p className="text-[12px] text-ink-3">预览模式下不可用：需要在桌面应用内运行。</p>
+  }
+  if (!props.topicId) return <p className="text-[12px] text-ink-3">请先选择主题。</p>
+  return <SourceSelection key={props.topicId} {...props} catalog={api.sources} topics={api.topics} />
+}
+
+function SourceSelection({
+  topicId, topicName, onAddSource, catalog, topics
+}: Props & {
+  catalog: SourcesBridge
+  topics: NonNullable<MeerkatBridge['topics']>
 }): React.JSX.Element {
   const [sources, setSources] = useState<Source[]>([])
-  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [picked, setPicked] = useState<Set<string> | 'loading' | 'failed'>('loading')
   const [note, setNote] = useState('')
-  const [available, setAvailable] = useState(true)
-  const [recs, setRecs] = useState<SourceRecommendationPayload[]>([])
+  const [saving, setSaving] = useState(false)
+  const [recommendations, setRecommendations] = useState<SourceRecommendationPayload[] | null>([])
   const [query, setQuery] = useState('')
-
-  // 推荐只算"还没进这个主题"的源；加进去之后从列表里移除，避免重复点
-  const loadRecs = useCallback(async (): Promise<void> => {
-    const api = window.meerkat?.sources
-    if (!api?.recommend) return
-    const list = await api.recommend({ topicId, limit: 6 })
-    setRecs(list)
-  }, [topicId])
+  const loading = picked === 'loading'
 
   useEffect(() => {
-    void loadRecs()
-  }, [loadRecs])
-
-  useEffect(() => {
-    const api = window.meerkat
-    if (!api?.sources || !api.topics) {
-      setAvailable(false)
-      return
-    }
     let cancelled = false
-    void Promise.all([api.sources.list(), api.topics.sourceIds(topicId)])
+    void catalog.recommend?.({ topicId, limit: 6 })
+      .then((list) => { if (!cancelled) setRecommendations(list) })
+      .catch(() => { if (!cancelled) setRecommendations(null) })
+    return () => { cancelled = true }
+  }, [catalog, topicId])
+
+  useEffect(() => {
+    if (!loading) return
+    let cancelled = false
+    void Promise.all([catalog.list(), topics.sourceIds(topicId)])
       .then(([all, ids]) => {
         if (cancelled) return
-        setSources(all as Source[])
+        setSources(all)
         setPicked(new Set(ids))
       })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [topicId])
+      .catch(() => { if (!cancelled) setPicked('failed') })
+    return () => { cancelled = true }
+  }, [catalog, topics, topicId, loading])
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -68,21 +62,40 @@ export function TopicSources({
       list.push(s)
       byBucket.set(s.bucketHint, list)
     }
-    // 按简报里的板块顺序排，而不是字典序——用户在简报里已经熟悉这个顺序
+    // Keep the section order readers see in their brief.
     const order = new Map(BUCKETS.map((b, i) => [b as string, i]))
     return [...byBucket.entries()].sort((a, b) => (order.get(a[0]) ?? 99) - (order.get(b[0]) ?? 99))
   }, [sources, query])
 
-  const apply = useCallback(
-    async (next: Set<string>) => {
+  if (loading) return <p role="status" className="text-[12px] text-ink-3">正在加载事实源…</p>
+  if (picked === 'failed') {
+    return (
+      <p role="alert" className="text-[12px] text-ink-3">
+        事实源加载失败
+        <button className="ml-2 text-accent hover:underline" onClick={() => setPicked('loading')}>重试</button>
+      </p>
+    )
+  }
+
+  const recs = recommendations?.filter((r) => !picked.has(r.id)) ?? []
+
+  async function apply(next: Set<string>): Promise<void> {
+    if (saving) return
+    setSaving(true)
+    try {
+      const result = await topics.setSources({ topicId, sourceIds: [...next] })
+      if (!result.ok) {
+        setNote(result.error ?? '保存失败')
+        return
+      }
       setPicked(next)
-      const api = window.meerkat?.topics
-      if (!api) return
-      const res = await api.setSources({ topicId, sourceIds: [...next] })
-      setNote(res.ok ? `已更新：本领域 ${next.size} 个事实源` : (res.error ?? '保存失败'))
-    },
-    [topicId]
-  )
+      setNote(`已更新：本主题 ${next.size} 个事实源`)
+    } catch {
+      setNote('保存失败，请重试')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const toggle = (id: string): void => {
     const next = new Set(picked)
@@ -91,26 +104,8 @@ export function TopicSources({
     void apply(next)
   }
 
-  const addRecommended = (id: string): void => {
-    const next = new Set(picked)
-    next.add(id)
-    setRecs((cur) => cur.filter((r) => r.id !== id))
-    void apply(next)
-  }
-
-  const addAllRecommended = (): void => {
-    const next = new Set(picked)
-    for (const r of recs) next.add(r.id)
-    setRecs([])
-    void apply(next)
-  }
-
-  if (!available) {
-    return <p className="text-[12px] text-ink-3">预览模式下不可用：需要在桌面应用内运行。</p>
-  }
-
   return (
-    <div>
+    <fieldset disabled={saving} aria-busy={saving}>
       <div className="mb-2.5 flex items-center gap-3 text-[11.5px] text-ink-3">
         <span>
           已选 <span className="font-semibold tabular-nums text-ink">{picked.size}</span> / {sources.length}
@@ -135,7 +130,7 @@ export function TopicSources({
             ＋ 新建事实源
           </button>
         )}
-        {note && <span className="ml-auto text-ink-3">{note}</span>}
+        <span role="status" className="ml-auto text-ink-3">{saving ? '保存中…' : note}</span>
       </div>
 
       {sources.length > 0 && picked.size === sources.length && (
@@ -144,13 +139,19 @@ export function TopicSources({
         </p>
       )}
 
+      {recommendations === null && (
+        <p role="status" className="mb-2.5 text-[11px] text-ink-3">推荐加载失败，仍可手动选择事实源。</p>
+      )}
       {recs.length > 0 && (
         <div className="mb-2.5 rounded-lg border border-accent/25 bg-accent-soft/40 px-3 py-2">
           <div className="mb-1 flex items-center gap-2 text-[11px] text-ink-3">
             <span>
               ✨ 按「{topicName}」推荐（{recs.length} 个还没加入）
             </span>
-            <button onClick={addAllRecommended} className="ml-auto text-accent hover:underline">
+            <button
+              onClick={() => void apply(new Set([...picked, ...recs.map((r) => r.id)]))}
+              className="ml-auto text-accent hover:underline"
+            >
               全部加入
             </button>
           </div>
@@ -158,7 +159,7 @@ export function TopicSources({
             {recs.map((r) => (
               <button
                 key={r.id}
-                onClick={() => addRecommended(r.id)}
+                onClick={() => void apply(new Set([...picked, r.id]))}
                 title={r.reason}
                 className="rounded-full border border-accent/30 bg-white px-2 py-0.5 text-[11px] text-accent transition-colors hover:bg-accent-soft"
               >
@@ -198,6 +199,6 @@ export function TopicSources({
           <p className="text-[12px] text-ink-3">没有匹配的事实源；也可以点「＋ 新建事实源」自己加一个。</p>
         )}
       </div>
-    </div>
+    </fieldset>
   )
 }

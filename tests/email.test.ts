@@ -35,9 +35,9 @@ describe('邮件摘要', () => {
   })
 
   it('邮件主题区分有无变化', () => {
-    expect(buildEmailMessage('AI 综合', '2026-11-19', '## 三句话速览\n1. 一条', false).subject).toContain('简报')
-    expect(buildEmailMessage('AI 综合', '2026-11-19', '', true).subject).toContain('无变化')
-    expect(buildEmailMessage('AI 综合', '2026-11-19', '', true).text).toContain('今天没有值得改变判断的变化')
+    expect(buildEmailMessage('AI 综合', '2026-11-19', '## 三句话速览\n1. 一条', { noChange: false }).subject).toContain('简报')
+    expect(buildEmailMessage('AI 综合', '2026-11-19', '', { noChange: true }).subject).toContain('无变化')
+    expect(buildEmailMessage('AI 综合', '2026-11-19', '', { noChange: true }).text).toContain('今天没有值得改变判断的变化')
   })
 
   it('配置存本机 settings，未启用时定时发送直接跳过', async () => {
@@ -47,7 +47,7 @@ describe('邮件摘要', () => {
     expect(readEmailConfig(store)).toMatchObject({ host: 'smtp.example.com', to: 'to@example.com' })
     const disabled = { ...base, enabled: false }
     saveEmailConfig(store, disabled)
-    expect(await deliverBriefEmail(store, 'AI', '2026-11-19', '# x', false)).toEqual({ ok: false, skipped: true })
+    expect(await deliverBriefEmail(store, 'AI', '2026-11-19', '# x', { noChange: false })).toEqual({ ok: false, skipped: true })
     store.close()
   })
 

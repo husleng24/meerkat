@@ -3,23 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Onboarding } from '../src/renderer/src/components/Onboarding'
-import type { RunNowPayload, RunProgressPayload, TopicPayload } from '../src/renderer/src/lib/ipc-types'
-
-function topic(over: Partial<TopicPayload> = {}): TopicPayload {
-  return {
-    id: 'ai',
-    name: 'AI 综合',
-    domainId: 'ai',
-    enabled: true,
-    hour: 8,
-    minute: 30,
-    sourceCount: 35,
-    hasBrief: false,
-    todayCount: 0,
-    unreadCount: 0,
-    ...over
-  }
-}
+import type { RunNowPayload, RunProgressPayload } from '../src/renderer/src/lib/ipc-types'
 
 const okPayload: RunNowPayload = {
   ok: true,
@@ -37,10 +21,10 @@ function baseProps(
 ): React.ComponentProps<typeof Onboarding> {
   return {
     mode: 'first-run',
-    topics: [topic()],
-    topicsAvailable: true,
-    activeDomain: 'ai',
-    createTopic: vi.fn().mockResolvedValue('chip'),
+    sourcePreviews: {
+      ai: { count: 35, examples: ['OpenAI', 'Anthropic'] },
+      chip: { count: 6, examples: ['Ars Technica AI', 'MIT Tech Review'] }
+    },
     onPickTopic: vi.fn(),
     startRun: vi.fn().mockResolvedValue(okPayload),
     complete: vi.fn().mockResolvedValue(true),
@@ -91,46 +75,52 @@ describe('首启引导：选方向', () => {
     const ai = buttonByText(el, 'AI 综合')
     expect(ai.getAttribute('aria-pressed')).toBe('true')
     expect(el.textContent).toContain('35 个源')
-    expect(el.textContent).toContain('推荐约 8 个源')
+    expect(buttonByText(el, '芯片与算力').textContent).toContain('6 个源')
+    expect(buttonByText(el, '芯片与算力').textContent).toContain('Ars Technica AI')
+    expect(buttonByText(el, '芯片与算力').textContent).toContain('MIT Tech Review')
+    expect(el.textContent).not.toContain('推荐约')
     expect(el.textContent).toContain('生成第一份简报')
   })
 
-  it('取消全部方向后主按钮禁用', async () => {
-    const el = await render(<Onboarding {...baseProps()} />)
-    await click(el, 'AI 综合')
+  it('零源时禁用生成，可改选方向或直接跳到添加源', async () => {
+    const props = baseProps({ sourcePreviews: {
+      ai: { count: 0, examples: [] }, chip: { count: 1, examples: ['MIT Tech Review'] }
+    } })
+    const el = await render(<Onboarding {...props} />)
     expect(buttonByText(el, '生成第一份简报').disabled).toBe(true)
+    await click(el, '芯片与算力')
+    expect(buttonByText(el, '生成第一份简报').disabled).toBe(false)
+    await click(el, 'AI 综合')
+    await click(el, '跳过，去添加源')
+    expect(props.startRun).not.toHaveBeenCalled()
+    expect(props.complete).toHaveBeenCalledWith({ skipped: true })
+    expect(props.onDone).toHaveBeenCalledWith('sources')
   })
 
-  it('选芯片时只创建缺失主题，并把首跑切过去', async () => {
+  it('直接改选芯片后只运行该方向，读简报时切到对应主题', async () => {
     const props = baseProps()
     const el = await render(<Onboarding {...props} />)
 
-    // 先取消默认的 AI，只留芯片
-    await click(el, 'AI 综合')
     await click(el, '芯片与算力')
+    expect(buttonByText(el, 'AI 综合').getAttribute('aria-pressed')).toBe('false')
     await click(el, '生成第一份简报')
 
-    expect(props.createTopic).toHaveBeenCalledTimes(1)
-    expect(props.createTopic).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'chip',
-        name: '芯片与算力',
-        domainId: 'ai',
-        editorialFocus: expect.stringContaining('半导体')
-      })
-    )
+    expect(props.startRun).toHaveBeenCalledTimes(1)
     expect(props.onPickTopic).toHaveBeenCalledWith('chip')
     expect(props.startRun).toHaveBeenCalledWith('chip')
     expect(el.textContent).toContain('第一份简报好了')
   })
 
-  it('已有 AI 主题时不会重复创建', async () => {
-    const props = baseProps()
+  it('成功页以主进程的实际说明为准', async () => {
+    const notice = '覆盖不全，请稍后重试'
+    const props = baseProps({
+      startRun: vi.fn().mockResolvedValue({ ...okPayload, degraded: true, noChange: true, notice })
+    })
     const el = await render(<Onboarding {...props} />)
     await click(el, '生成第一份简报')
-
-    expect(props.createTopic).not.toHaveBeenCalled()
-    expect(props.startRun).toHaveBeenCalledWith('ai')
+    expect(el.textContent).toContain(notice)
+    expect(el.textContent).not.toContain('没接模型')
+    expect(el.textContent).not.toContain('没有值得')
   })
 })
 
@@ -201,6 +191,8 @@ describe('首启引导：运行 / 完成 / 失败', () => {
     expect(el.textContent).toContain('网络连接失败')
     expect(el.textContent).toContain('重试')
     expect(el.textContent).toContain('跳过，先进入')
+    await click(el, '改选方向')
+    expect(el.textContent).toContain('先盯哪个方向')
   })
 
   it('取消后回到选方向，并调用 cancelRun', async () => {
@@ -225,7 +217,7 @@ describe('首启引导：运行 / 完成 / 失败', () => {
       resolveRun({ ok: false, error: '已取消' })
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
-    expect(el.textContent).toContain('先盯哪些方向？')
+    expect(el.textContent).toContain('先盯哪个方向？')
   })
 
   it('跳过只写完成标记，不跑采集', async () => {
@@ -248,13 +240,12 @@ describe('首启引导：回看模式', () => {
 
     await click(el, '关闭预览')
     expect(props.onDone).toHaveBeenCalled()
-    expect(props.createTopic).not.toHaveBeenCalled()
     expect(props.startRun).not.toHaveBeenCalled()
     expect(props.complete).not.toHaveBeenCalled()
   })
 
   it('浏览器预览里源数显示示例，不冒充真实数据', async () => {
-    const props = baseProps({ topicsAvailable: false })
+    const props = baseProps({ sourcePreviews: null, mode: 'replay' })
     const el = await render(<Onboarding {...props} />)
     expect(el.textContent).toContain('示例')
     expect(el.textContent).not.toContain('35 个源')

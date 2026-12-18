@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { StoriesPage } from '../src/renderer/src/components/StoriesPage'
 import type { StoryPayload } from '../src/renderer/src/lib/ipc-types'
+import { StoryProvider } from '../src/renderer/src/lib/useStories'
 
 let root: Root | null = null
 let host: HTMLDivElement | null = null
@@ -25,6 +26,8 @@ const story = (over: Partial<StoryPayload>): StoryPayload => ({
   latest: { title: '联署要求复职，签名超 11.5 万', at: Date.now() - 7_200_000 },
   latestEvent: { title: '联署要求复职，签名超 11.5 万', date: '2026-11-15' },
   lastMatchAt: Date.now() - 3_600_000,
+  updates: [],
+  hasEarlier: false,
   ...over
 })
 
@@ -33,7 +36,7 @@ async function render(el: React.ReactElement): Promise<HTMLDivElement> {
   document.body.appendChild(host)
   root = createRoot(host)
   ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-  await act(async () => root!.render(el))
+  await act(async () => root!.render(<StoryProvider>{el}</StoryProvider>))
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0))
   })

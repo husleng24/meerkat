@@ -31,16 +31,15 @@ export const BUCKET_LABEL: Record<Bucket, string> = {
 }
 
 /** 抓取器种类；新增站点优先用声明式（rss/atom），结构特殊才加命令式解析器 */
-export type SourceKind =
-  | 'rss'
-  | 'atom'
-  | 'arxiv'
-  | 'hn'
-  | 'youtube'
-  | 'github-trending'
-  | 'hfpapers'
-  | 'anthropic'
-  | 'html'
+export const SOURCE_KINDS = [
+  'rss', 'atom', 'arxiv', 'hn', 'youtube', 'github-trending', 'hfpapers', 'anthropic', 'html'
+] as const
+export type SourceKind = (typeof SOURCE_KINDS)[number]
+
+/** Both v1 names refer to the Anthropic News page. Keep the original kind on export. */
+export function sourceFormat(kind: SourceKind): SourceKind {
+  return kind === 'anthropic' ? 'html' : kind
+}
 
 /** 来源权重：1=一手官方 2=高质量分析 3=社区信号 */
 export type Tier = 1 | 2 | 3
@@ -139,6 +138,8 @@ export interface BriefTraceEntry {
 
 export interface BriefTrace {
   version: 1
+  /** 旧稿只记录模型名。新稿显式区分已发布的本地聚合与被拒后的临时预览。 */
+  kind?: BriefKind
   cited: BriefTraceEntry[]
   /** 进入成稿候选池的条数 */
   candidates: number
@@ -146,6 +147,8 @@ export interface BriefTrace {
   sourceCount?: number
   /** 这期抓取失败的源数；旧 trace 没有 */
   failedSources?: number
+  /** 本期覆盖范围、简讯或校验降级说明。 */
+  notice?: string
   /** 因为「以前推过」被过滤掉的条数 */
   droppedAsBriefed: number
   /** 候选太少时是否放弃了跨天去重 */
@@ -153,6 +156,9 @@ export interface BriefTrace {
   /** 这是一期「今天没有变化」，不是采访/降级 */
   noChange?: boolean
 }
+
+export const BRIEF_KINDS = ['model', 'aggregate', 'short', 'no-change', 'incomplete', 'preview'] as const
+export type BriefKind = (typeof BRIEF_KINDS)[number]
 
 /** 用户指定的 YouTube 博主 */
 export interface VideoCreator {
@@ -219,10 +225,12 @@ export interface EventNote {
   updatedAt: number
 }
 
-/** 用户手动合并/拆分后的事件；itemIds 覆盖自动聚类 */
+/** 手动整理或已产生个人记录的事件快照。 */
 export interface ManualEvent {
   id: string
   entityId: string
+  /** 个人判断、评论和跟踪共同引用的稳定键，合并和拆分保留它。 */
+  eventKey?: string
   title: string
   event: string
   itemIds: string[]
@@ -292,7 +300,18 @@ export interface PromptProfileVersion {
 }
 
 /** 一次提示词试跑的评测记录 */
+/** 实际试跑所用的输入和预算，保留指纹而不在历史中复制完整提示词。 */
+export interface PromptTrial {
+  fingerprint: string
+  draft: boolean
+  model: string
+  maxTokens: number
+  itemIds: string[]
+}
+
 export interface PromptEvaluation {
+  /** 老版本评分没有试跑快照，无法核验当时的草稿。 */
+  trial?: PromptTrial
   id: string
   topicId: string
   profileId: string
@@ -306,7 +325,63 @@ export interface PromptEvaluation {
   createdAt: number
 }
 
-/** 被 agent 持续跟踪的事件 */
+/** The watch owns preferences. Judgments belong to the item or event. */
+export interface StoryWatch {
+  mode: 'progress' | 'condition' | 'counter' | 'weekly'
+  condition?: string
+}
+
+/** Immutable report as seen by a watch. Publication time may be unknown. */
+export interface StoryEvidence {
+  itemId: string
+  sourceId?: string
+  originSourceId?: string
+  publishedAt?: number
+  observedAt?: number
+  title: string
+  summary: string
+  url: string
+  sourceName: string
+}
+
+/** Opaque revisions only. A reminder must never copy private judgment or condition text. */
+export interface StoryBasis {
+  ruleRevision: number
+  judgmentRevision?: string
+}
+
+/** Resolved comparison dimensions, independent of the preserved source text. */
+export interface StorySubject {
+  version?: string
+  scope?: string
+  action?: 'release' | 'support' | 'completed'
+  object?: string
+}
+
+export interface StoryUpdate {
+  subject?: StorySubject
+  /** Bound member whose prior progress provides the comparison for a new version. */
+  targetId?: string
+  storyId: string
+  basis?: StoryBasis
+  /** The collection cursor identifies replays, even when two batches finish together. */
+  batchId: number
+  at: number
+  kind: 'progress' | 'condition' | 'counter' | 'correction'
+  reason: string
+  previous: string
+  evidence: StoryEvidence
+  /** The original delivery preference survives later edits. */
+  weekly?: boolean
+}
+
+/** Sources confirmed for a member are independent of the report chosen as its baseline. */
+export interface ItemOrigins {
+  itemId: string
+  sourceIds: string[]
+}
+
+/** 持续跟踪的事件 */
 export interface Story {
   id: string
   title: string
@@ -317,11 +392,18 @@ export interface Story {
   topicId: string
   /** 发起跟踪的条目 */
   itemId?: string
+  /** 从实体事件页发起时保留原事件入口。 */
+  eventKey?: string
+  /** Members accepted for this watch. Only explicit event edits can change the set. */
+  members?: ItemOrigins[]
   /** 在哪个评论串里发起的 */
   threadId?: string
+  watch?: StoryWatch
+  coverageWarning?: string
   status: 'active' | 'paused' | 'archived'
   /** 连续多少次采集没有新命中 */
   missCount: number
+  /** 上次处理的采集批次时间，包括空跑。 */
   lastMatchAt?: number
   /** 上次弹窗询问"还要继续吗"的时间 */
   lastPromptAt?: number

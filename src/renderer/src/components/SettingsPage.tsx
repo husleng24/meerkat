@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { describeNext, describeSchedule, type ScheduleConfig } from '../../../app/schedule'
 import type {
   AutoLaunchState,
   ChatProviderPayload,
+  DomainPayload,
   KeyStatusPayload,
   RunProgressPayload,
-  StatsOverviewPayload
+  StatsOverviewPayload,
+  TopicPayload,
+  UpdateCheckPayload
 } from '../lib/ipc-types'
 import { parseBrief } from '../lib/parseBrief'
 import { renderBriefDocument } from '../lib/briefHtml'
 import { TopicSources } from './TopicSources'
+import { TopicSchedule } from './TopicSchedule'
 import { PromptSettings } from './PromptSettings'
 import { SelectionPolicySettings } from './SelectionPolicySettings'
 import { TopicManager } from './TopicManager'
@@ -18,20 +21,16 @@ import { EmailPanel } from './EmailPanel'
 import { AccountPanel } from './AccountPanel'
 import { ChatMarkdown } from './ChatMarkdown'
 import { DomainManager } from './DomainManager'
-import type { DomainPayload, TopicPayload, UpdateCheckPayload } from '../lib/ipc-types'
-import type { SchedulePayload } from '../lib/ipc-types'
 
 const SECONDARY_BTN =
   'rounded-lg border border-cream px-4 py-2 text-[12px] text-ink/80 transition-colors hover:border-accent hover:text-ink'
 
-const DEFAULT: SchedulePayload = { enabled: true, hour: 8, minute: 30, lastRunAt: null }
+interface ManualRun {
+  topicId: string
+  phase: 'running' | 'done' | 'error'
+  message: string
+}
 
-type Phase = 'idle' | 'running' | 'done' | 'error'
-
-/**
- * 设置页。三件事：排程、手动跑一次、导出。
- * 没有"主题""语言"这类装饰性设置——这个应用的设置项应该少到一个屏幕放得下。
- */
 export function SettingsPage({
   topicId,
   topics,
@@ -58,14 +57,13 @@ export function SettingsPage({
   /** 回看首启引导；只展示，不写状态、不建主题 */
   onReplayOnboarding?: () => void
 }): React.JSX.Element {
+  const topicName = topics.find((t) => t.id === topicId)?.name ?? topicId
   const sourcesRef = useRef<HTMLElement | null>(null)
   const focusSources = (topicId: string): void => {
     onPickTopic(topicId)
     sourcesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
-  const [cfg, setCfg] = useState<SchedulePayload>(DEFAULT)
-  const [origin, setOrigin] = useState<'ipc' | 'preview'>('preview')
-  const [phase, setPhase] = useState<Phase>('idle')
+  const [run, setRun] = useState<ManualRun | null>(null)
   const [message, setMessage] = useState('')
   const [runProgress, setRunProgress] = useState<RunProgressPayload | null>(null)
   const [overview, setOverview] = useState<StatsOverviewPayload | null>(null)
@@ -86,101 +84,60 @@ export function SettingsPage({
     }
   }, [])
 
-  useEffect(() => {
-    const api = window.meerkat?.schedule
-    if (!api || !topicId) return
-    let cancelled = false
-    void api
-      .get(topicId)
-      .then((res) => {
-        if (!cancelled) {
-          setCfg(res)
-          setOrigin('ipc')
-        }
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [topicId])
+  const runningTopic = run?.phase === 'running' ? run.topicId : undefined
+  const current = run?.topicId === topicId ? run : null
+  const canStart = !!topicId && !runningTopic
 
-  // 逐源进度：从设置页之外发起的运行也能看到 12/35
   useEffect(() => {
-    setRunProgress(null)
-    const off = window.meerkat?.onRunProgress?.((p) => {
-      if (p.topicId && topicId && p.topicId !== topicId) return
-      setRunProgress(p)
+    if (!runningTopic) return
+    return window.meerkat?.onRunProgress?.((progress) => {
+      if (progress.topicId === runningTopic) setRunProgress(progress)
     })
-    return off
-  }, [topicId])
+  }, [runningTopic])
 
-  const save = useCallback(
-    async (next: ScheduleConfig & { enabled: boolean }) => {
-      setCfg((prev) => ({ ...prev, ...next }))
-      const api = window.meerkat?.schedule
-      if (!api || !topicId) return
-      const res = await api.set({ topicId, ...next })
-      if (!res.ok) setMessage(res.error ?? '保存失败')
-    },
-    [topicId]
-  )
-
-  const runNow = useCallback(async () => {
-    const api = window.meerkat?.runNow
+  async function start(kind: 'collect' | 'compose'): Promise<void> {
+    if (!canStart) return
+    const collect = kind === 'collect'
+    const api = collect ? window.meerkat?.runNow : window.meerkat?.composeNow
+    setMessage('')
     if (!api) {
-      setMessage('预览模式下不可用：需要在桌面应用内运行')
+      setRun({ topicId, phase: 'error', message: '预览模式下不可用：需要在桌面应用内运行' })
       return
     }
     setRunProgress(null)
-    setPhase('running')
-    setMessage('正在采集并生成简报，可能需要 1–2 分钟…')
+    setRun({
+      topicId, phase: 'running',
+      message: collect ? '正在采集并生成简报，可能需要 1–2 分钟…' : '正在用已有素材重新成稿，不重新抓取…'
+    })
     try {
-      const r = await api(topicId || undefined)
-      if (!r.ok) {
-        setPhase('error')
-        setMessage(r.error ?? '运行失败')
+      const result = await api(topicId)
+      if (!result.ok) {
+        setRun({ topicId, phase: 'error', message: result.error ?? (collect ? '运行失败' : '重新成稿失败') })
         return
       }
-      setPhase('done')
-      setMessage(`完成：${r.nOk}/${r.nSources} 源成功，入库 ${r.nKept} 条${r.degraded ? '（简报已降级）' : ''}`)
-      setCfg((prev) => ({ ...prev, lastRunAt: Date.now() }))
+      const summary = collect
+        ? `${result.nOk}/${result.nSources} 源成功，入库 ${result.nKept} 条`
+        : `复用 ${result.nKept} 条素材`
+      const message = result.notice ?? `完成：${summary}${result.degraded ? '（简报已降级）' : ''}`
+      setRun({ topicId, phase: 'done', message })
     } catch (e) {
-      setPhase('error')
-      setMessage(`失败：${e instanceof Error ? e.message : String(e)}`)
+      setRun({ topicId, phase: 'error', message: `失败：${e instanceof Error ? e.message : String(e)}` })
     }
-  }, [])
+  }
 
-  /** 不抓取，直接用库里最近 48 小时的素材重写一版 */
-  const composeAgain = useCallback(async () => {
-    const api = window.meerkat?.composeNow
-    if (!api) {
-      setMessage('预览模式下不可用：需要在桌面应用内运行')
-      return
-    }
-    setRunProgress(null)
-    setPhase('running')
-    setMessage('正在用已有素材重新成稿，不重新抓取…')
-    try {
-      const r = await api(topicId || undefined)
-      if (!r.ok) {
-        setPhase('error')
-        setMessage(r.error ?? '重新成稿失败')
-        return
-      }
-      setPhase('done')
-      setMessage(`完成：复用 ${r.nKept} 条素材${r.degraded ? '（简报已降级）' : ''}`)
-    } catch (e) {
-      setPhase('error')
-      setMessage(`失败：${e instanceof Error ? e.message : String(e)}`)
-    }
-  }, [topicId])
-
-  const cancel = useCallback(async () => {
+  async function cancel(): Promise<void> {
     const api = window.meerkat?.cancelRun
-    if (!api) return
-    const r = await api()
-    setMessage(r.cancelled ? '已请求取消，正在收尾…' : '当前没有在跑的任务')
-  }, [])
+    if (!api || current?.phase !== 'running') return
+    let message: string
+    try {
+      const result = await api()
+      message = result.cancelled ? '已请求取消，正在收尾…' : '当前没有在跑的任务'
+    } catch (e) {
+      message = `取消失败：${e instanceof Error ? e.message : String(e)}`
+    }
+    // The request can finish before the cancellation acknowledgement arrives.
+    setRun((active) => active === current ? { ...current, message } : active)
+  }
 
   /**
    * 导出/复制当前主题的最新一期。
@@ -236,8 +193,6 @@ export function SettingsPage({
     )
   }, [])
 
-  const now = Date.now()
-
   return (
     <div className="mx-auto max-w-[680px] px-10 pb-24 pt-8">
       <section className="mb-8">
@@ -282,7 +237,7 @@ export function SettingsPage({
         <p className="mb-4 text-[12px] text-ink-3">
           每个主题可以绑定自己的提示词；内置模板只读，自定义版本会存本机并保留历史。
         </p>
-        <PromptSettings topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
+        <PromptSettings key={topicId} topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
       </section>
 
       <section className="mb-8">
@@ -296,61 +251,13 @@ export function SettingsPage({
       <section className="mb-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">每日排程</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          到点自动采集并生成简报，完成后弹通知。错过时间点会在 6 小时内补一次。
+          {topicName && `「${topicName}」`}到点自动采集并生成简报，完成后弹通知。错过时间点会在 6 小时内补一次。
         </p>
 
         <div className="card px-5 py-4">
           <AutoLaunchRow />
 
-          <div className="mt-4 flex items-center justify-between border-t border-cream pt-4">
-            <span className="text-[13px] text-ink">启用定时</span>
-            <button
-              onClick={() => void save({ ...cfg, enabled: !cfg.enabled })}
-              className={[
-                'relative h-6 w-11 rounded-full transition-colors',
-                cfg.enabled ? 'bg-ink' : 'bg-cream'
-              ].join(' ')}
-              aria-pressed={cfg.enabled}
-            >
-              <span
-                className={[
-                  'absolute top-0.5 h-5 w-5 rounded-full bg-paper transition-all',
-                  cfg.enabled ? 'left-[22px]' : 'left-0.5'
-                ].join(' ')}
-              />
-            </button>
-          </div>
-
-          <div className="mt-4 flex items-center gap-2">
-            <TimeField
-              label="时"
-              value={cfg.hour}
-              max={23}
-              disabled={!cfg.enabled}
-              onChange={(v) => void save({ ...cfg, hour: v })}
-            />
-            <span className="text-[13px] text-ink-3">:</span>
-            <TimeField
-              label="分"
-              value={cfg.minute}
-              max={59}
-              disabled={!cfg.enabled}
-              onChange={(v) => void save({ ...cfg, minute: v })}
-            />
-            <div className="ml-auto text-right">
-              <div className="text-[12px] font-medium text-ink">{describeSchedule(cfg)}</div>
-              <div className="text-[11px] text-ink-3">
-                {cfg.enabled ? `下次 ${describeNext(now, cfg)}` : '不会自动运行'}
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 flex items-center gap-2 border-t border-cream pt-3 text-[11px] text-ink-3">
-            <span>
-              上次运行：
-              {cfg.lastRunAt ? new Date(cfg.lastRunAt).toLocaleString('zh-CN', { hour12: false }) : '从未运行'}
-            </span>
-          </div>
+          <TopicSchedule topicId={topicId} />
         </div>
       </section>
 
@@ -368,11 +275,11 @@ export function SettingsPage({
       <section ref={sourcesRef} className="mb-8 scroll-mt-6">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">本主题的事实源</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          只有勾选的事实源会参与这个领域的采集。不同领域可以各选各的，事实源的健康度仍然全局共享。
+          {topicName && `「${topicName}」`}只采集勾选的事实源。各主题独立选择，事实源的健康度全局共享。
         </p>
         <TopicSources
           topicId={topicId}
-          topicName={topics.find((t) => t.id === topicId)?.name ?? '这个主题'}
+          topicName={topicName}
           {...(onAddSource ? { onAddSource } : {})}
         />
       </section>
@@ -380,13 +287,13 @@ export function SettingsPage({
       <section className="mb-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">手动运行</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          立即采集：抓取本领域的事实源并生成简报。重新成稿：不联网，用最近 48 小时的素材重写一版
-          （换了提示词或想换个说法时用）。导出文件落在「文档/Meerkat/」。
+          {topicName ? `立即采集会抓取「${topicName}」的事实源并生成简报。重新成稿只用已有素材。` : '请先选择主题。'}
+          导出文件保存在「文档/Meerkat/」。
         </p>
         <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="w-7 shrink-0 text-[11px] text-ink-3">运行</span>
-            {phase === 'running' ? (
+            {current?.phase === 'running' ? (
               <>
                 <button
                   disabled
@@ -404,12 +311,17 @@ export function SettingsPage({
             ) : (
               <>
                 <button
-                  onClick={() => void runNow()}
-                  className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90"
+                  disabled={!canStart}
+                  onClick={() => void start('collect')}
+                  className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
                   立即采集
                 </button>
-                <button onClick={() => void composeAgain()} className={SECONDARY_BTN}>
+                <button
+                  disabled={!canStart}
+                  onClick={() => void start('compose')}
+                  className={SECONDARY_BTN + ' disabled:opacity-40'}
+                >
                   重新成稿
                 </button>
               </>
@@ -431,23 +343,29 @@ export function SettingsPage({
             </button>
           </div>
         </div>
-        {phase === 'running' && runProgress && (
+        {runningTopic && runningTopic !== topicId && (
+          <p className="mt-2 text-[11px] text-ink-3">
+            「{topics.find((t) => t.id === runningTopic)?.name ?? runningTopic}」正在运行，完成后即可开始。
+          </p>
+        )}
+        {current?.phase === 'running' && runProgress && (
           <p className="mt-2 text-[11px] leading-5 text-ink-3">
             {runProgress.done >= runProgress.total
               ? '源抓取完成，正在写成简报…'
               : `采集 ${runProgress.done}/${runProgress.total} · ${runProgress.name}`}
           </p>
         )}
-        {message && (
+        {current && (
           <p
             className={[
               'mt-3 rounded-lg px-3 py-2 text-[11.5px]',
-              phase === 'error' ? 'bg-alert/10 text-alert' : 'bg-cream/60 text-ink/70'
+              current.phase === 'error' ? 'bg-alert/10 text-alert' : 'bg-cream/60 text-ink/70'
             ].join(' ')}
           >
-            {message}
+            {current.message}
           </p>
         )}
+        {message && <p className="mt-3 text-[11.5px] text-ink-2">{message}</p>}
       </section>
 
       <section id="model-keys" className="scroll-mt-6">
@@ -522,43 +440,7 @@ export function SettingsPage({
           )}
         </div>
       </section>
-
-      {origin === 'preview' && (
-        <p className="mt-6 text-[11px] text-ink-3/70">预览模式：显示默认值，按钮需在桌面应用内生效。</p>
-      )}
     </div>
-  )
-}
-
-function TimeField({
-  label,
-  value,
-  max,
-  disabled,
-  onChange
-}: {
-  label: string
-  value: number
-  max: number
-  disabled?: boolean
-  onChange: (v: number) => void
-}): React.JSX.Element {
-  return (
-    <label className="flex flex-col items-center gap-1">
-      <input
-        type="number"
-        min={0}
-        max={max}
-        value={value}
-        disabled={disabled}
-        onChange={(e) => {
-          const n = Number(e.target.value)
-          if (Number.isFinite(n) && n >= 0 && n <= max) onChange(n)
-        }}
-        className="w-16 rounded-lg border border-cream bg-white px-2 py-1.5 text-center text-[13px] tabular-nums text-ink outline-none focus:border-accent disabled:opacity-40"
-      />
-      <span className="text-[10px] text-ink-3/70">{label}</span>
-    </label>
   )
 }
 

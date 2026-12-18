@@ -56,6 +56,9 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
   const [timeline, setTimeline] = useState<EntityTimelinePayload | null>(null)
   const [events, setEvents] = useState<EventClusterPayload[]>([])
   const [mergeHistory, setMergeHistory] = useState<MergeHistoryPayload[]>([])
+  const [revision, setRevision] = useState(0)
+  const [actionError, setActionError] = useState('')
+  const [saving, setSaving] = useState(false)
   const [eventKey, setEventKey] = useState('')
   const [selectedEvents, setSelectedEvents] = useState<string[]>([])
   const [query, setQuery] = useState('')
@@ -80,9 +83,10 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
   }, [])
 
   useEffect(() => {
+    setMergeHistory([])
+    setEvents([])
     if (!selected) {
       setTimeline(null)
-      setEvents([])
       return
     }
     let cancelled = false
@@ -117,7 +121,7 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
     return () => {
       cancelled = true
     }
-  }, [selected])
+  }, [selected, revision])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -167,29 +171,32 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
   const removeEntity = async (): Promise<void> => {
     if (!current || !window.confirm(`删除实体「${current.name}」？相关判断仍会保留。`)) return
     const r = await window.meerkat?.entities?.remove(current.id)
-    if (!r?.ok) return
+    if (!r?.ok) return setActionError(r?.error ?? '删除失败')
     setSelected('')
     await load()
   }
 
-  const mergeEvents = async (): Promise<void> => {
-    if (selectedEvents.length < 2) return
-    const r = await window.meerkat?.events?.merge({ entityId: selected, keys: selectedEvents })
-    if (!r?.ok || !r.key) return
-    setSelectedEvents([])
-    setEventKey(r.key)
-  }
-
-  const undoMerge = async (): Promise<void> => {
-    const r = await window.meerkat?.events?.undoMerge()
-    if (r?.ok) {
-      setEventKey('')
-      const [nextEvents, nextHistory] = await Promise.all([
-        window.meerkat?.events?.list({ entityId: selected }),
-        window.meerkat?.events?.mergeHistory()
-      ])
-      setEvents(nextEvents ?? [])
-      setMergeHistory((nextHistory ?? []).filter((h) => h.entityId === selected))
+  const changeMerge = async (action: 'merge' | 'undo'): Promise<void> => {
+    const api = window.meerkat?.events
+    if (!api || saving) return
+    setSaving(true)
+    setActionError('')
+    try {
+      if (action === 'merge') {
+        const result = await api.merge({ entityId: selected, keys: selectedEvents })
+        if (result.ok && result.key) return setEventKey(result.key)
+        setActionError(result.error ?? '合并失败，请重试')
+      } else {
+        const previous = mergeHistory[0]
+        if (previous?.entityId !== selected) return
+        const result = await api.undoMerge({ entityId: selected, historyId: previous.id })
+        if (!result.ok) setActionError(result.error ?? '撤销失败，请重试')
+      }
+      setRevision((n) => n + 1)
+    } catch {
+      setActionError('事件更新失败，请重试')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -201,7 +208,7 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
         topicId={topicId}
         onBack={() => {
           setEventKey('')
-          void window.meerkat?.events?.list({ entityId: selected }).then((rows) => setEvents(rows ?? []))
+          setRevision((n) => n + 1)
         }}
       />
     )
@@ -239,7 +246,11 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
           {filtered.map((e) => (
             <button
               key={e.id}
-              onClick={() => setSelected(e.id)}
+              disabled={saving}
+              onClick={() => {
+                setActionError('')
+                setSelected(e.id)
+              }}
               className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors ${
                 e.id === selected ? 'bg-accent-soft text-ink' : 'text-ink-2 hover:bg-cream/60'
               }`}
@@ -309,6 +320,7 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
               </div>
             )}
 
+            {actionError && <p role="alert" className="mb-2 text-[12px] text-red-700">{actionError}</p>}
             {events.length > 0 && (
               <section className="mb-4">
                 <div className="mb-2 flex items-center gap-2">
@@ -316,14 +328,15 @@ export function EntitiesPage({ topicId }: { topicId?: string }): React.JSX.Eleme
                   {mergeHistory.length > 0 && (
                     <span className="text-[10px] text-ink-3">
                       最近合并 {mergeHistory.length} 次
-                      <button onClick={() => void undoMerge()} className="ml-2 text-accent hover:underline">
+                      <button disabled={saving} onClick={() => void changeMerge('undo')} className="ml-2 text-accent hover:underline">
                         撤销上一次
                       </button>
                     </span>
                   )}
                   {selectedEvents.length >= 2 && (
                     <button
-                      onClick={() => void mergeEvents()}
+                      disabled={saving}
+                      onClick={() => void changeMerge('merge')}
                       className="rounded-full bg-ink px-2.5 py-1 text-[10px] text-paper"
                     >
                       合并所选 {selectedEvents.length} 个

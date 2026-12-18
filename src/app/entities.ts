@@ -10,6 +10,7 @@ import type { Entity, EntityKind, Item } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 
 const SEEDED_KEY = 'entities.seeded.v1'
+const INDEXED_KEY = 'entities.fullIndex.v1'
 
 interface SeedEntity {
   id: string
@@ -65,22 +66,28 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** 纯函数：一段标题/摘要命中哪些实体。ASCII 别名要求词边界，中文按子串。 */
-export function matchEntityIds(text: string, entities: Entity[]): string[] {
-  const hay = text ?? ''
-  const out: string[] = []
-  for (const entity of entities) {
-    const hit = entity.aliases.some((alias) => {
-      const a = alias.trim()
-      if (!a) return false
-      const ascii = /^[A-Za-z0-9 .+-]+$/.test(a)
-      if (!ascii) return hay.includes(a)
-      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRe(a)}(?![A-Za-z0-9])`, 'i')
-      return re.test(hay)
-    })
-    if (hit) out.push(entity.id)
+/** Entity indexing and watch targets share the same ASCII word boundaries. */
+export function entityAliasPatterns(aliases: string[]): RegExp[] {
+  return aliases.map((a) => a.trim()).filter(Boolean).map((alias) =>
+    /^[A-Za-z0-9 .+-]+$/.test(alias)
+      ? new RegExp(`(?<![A-Za-z0-9])${escapeRe(alias)}(?![A-Za-z0-9])`, 'i')
+      : new RegExp(escapeRe(alias))
+  )
+}
+
+function matcher(entities: Entity[]) {
+  const rules = entities.map(({ id, aliases }) => ({ id, aliases: entityAliasPatterns(aliases) }))
+  return (text: string): string[] => {
+    const ids: string[] = []
+    for (const rule of rules) {
+      if (rule.aliases.some((a) => a.test(text))) ids.push(rule.id)
+    }
+    return ids
   }
-  return out
+}
+
+export function matchEntityIds(text: string, entities: Entity[]): string[] {
+  return matcher(entities)(text)
 }
 
 export function seedEntities(store: Store): number {
@@ -100,35 +107,59 @@ export function seedEntities(store: Store): number {
   return SEED_ENTITIES.length
 }
 
-/** 给一批条目建倒排；不传 ids 则全量。返回新建的关系数。 */
-export function indexEntityItems(store: Store, itemIds?: string[]): number {
-  const entities = store.entities.list()
+function indexBatches(
+  store: Store,
+  entities: Entity[],
+  batches: Iterable<Array<Pick<Item, 'id' | 'title' | 'summary'>>>
+): number {
   if (entities.length === 0) return 0
-  const items = itemIds
-    ? itemIds.map((id) => store.items.get(id)).filter((x): x is Item => Boolean(x))
-    : store.items.all()
+  const match = matcher(entities)
   let linked = 0
-  for (const item of items) {
-    const ids = matchEntityIds(`${item.title}\n${item.summary}`, entities)
-    if (ids.length === 0) continue
-    for (const id of ids) {
-      store.entities.link(id, [item.id])
-      linked++
+  for (const batch of batches) {
+    const groups = new Map<string, string[]>()
+    for (const item of batch) {
+      for (const id of match(`${item.title}\n${item.summary}`)) {
+        const ids = groups.get(id) ?? []
+        ids.push(item.id)
+        groups.set(id, ids)
+      }
+    }
+    for (const [entityId, ids] of groups) {
+      store.entities.link(entityId, ids)
+      linked += ids.length
     }
   }
   return linked
 }
 
-export function rebuildEntityIndex(store: Store): number {
-  store.entities.clearLinks()
-  return indexEntityItems(store)
+/** 增量补充本轮采集的条目。 */
+export function indexEntityItems(store: Store, itemIds: string[]): number {
+  const items = itemIds.map((id) => store.items.get(id)).filter((x): x is Item => Boolean(x))
+  return indexBatches(store, store.entities.list(), [items])
 }
 
-/** 启动时：首次建词表 + 已有条目回填；已有倒排就不重复扫全库。 */
+export function rebuildEntityIndex(store: Store): number {
+  return store.transaction(() => {
+    store.entities.clearLinks()
+    const linked = indexBatches(store, store.entities.list(), store.items.textBatches())
+    store.settings.set(INDEXED_KEY, true)
+    return linked
+  })
+}
+
+/** 旧库即使已有倒排也可能只覆盖最近 5000 条，升级后只补一次。 */
 export function bootstrapEntities(store: Store): number {
   const added = seedEntities(store)
-  if (added > 0 || store.entities.linkCount() === 0) rebuildEntityIndex(store)
+  if (added > 0 || !store.settings.get<boolean>(INDEXED_KEY)) rebuildEntityIndex(store)
   return added
+}
+
+function saveEntity(store: Store, entity: Entity): void {
+  store.transaction(() => {
+    store.entities.upsert(entity)
+    store.entities.clearLinks(entity.id)
+    indexBatches(store, [entity], store.items.textBatches())
+  })
 }
 
 export interface EntityInput {
@@ -168,8 +199,7 @@ export function createEntity(store: Store, input: EntityInput): { ok: boolean; e
     createdAt: now,
     updatedAt: now
   }
-  store.entities.upsert(entity)
-  rebuildEntityIndex(store)
+  saveEntity(store, entity)
   return { ok: true, entity }
 }
 
@@ -188,8 +218,7 @@ export function updateEntity(store: Store, id: string, input: EntityInput): { ok
     aliases: cleanAliases(name, input.aliases),
     updatedAt: Date.now()
   }
-  store.entities.upsert(entity)
-  rebuildEntityIndex(store)
+  saveEntity(store, entity)
   return { ok: true, entity }
 }
 

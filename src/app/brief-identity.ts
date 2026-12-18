@@ -1,17 +1,23 @@
-/**
- * 简报身份：标题与导出文件名都只由「主题 + 日期」决定。
- *
- * 多主题模型里最容易被写死成「AI 简报」的地方就是这里，所以集中成两个纯函数：
- * 界面标题、通知标题、markdown 的 H1、以及 md/html/pdf 的文件名共用同一套规则。
- * 模型只负责正文——归属是数据，不是生成内容。
- */
+const BEIJING_OFFSET = 8 * 3_600_000
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
-/** 例如：briefTitle('芯片与算力', '2026-11-12', '周四') → 芯片与算力 简报 · 2026-11-12（周四） */
+/** Editions use Beijing time (UTC+8) independently of the machine's local schedule. */
+export function briefDay(ms: number) {
+  const beijing = new Date(ms + BEIJING_OFFSET)
+  const iso = beijing.toISOString()
+  return {
+    date: iso.slice(0, 10),
+    time: iso.slice(11, 16),
+    weekday: WEEKDAYS[beijing.getUTCDay()]!,
+    start: beijing.setUTCHours(0, 0, 0, 0) - BEIJING_OFFSET
+  }
+}
+
+/** The topic and edition determine both the H1 and notification title. */
 export function briefTitle(topicName: string, dateLabel: string, weekday: string): string {
   return `${topicName} 简报 · ${dateLabel}（${weekday}）`
 }
 
-/** 只留文件名安全字符；空白直接去掉（「AI 综合」→「AI综合」），中文保留 */
 function safePart(s: string): string {
   return (s ?? '')
     .trim()
@@ -21,7 +27,6 @@ function safePart(s: string): string {
     .replace(/^\.+|\.+$/g, '')
 }
 
-/** 例如：briefFileName('芯片与算力', '2026-11-12', 'md') → 芯片与算力-简报-2026-11-12.md */
 export function briefFileName(topicName: string, dateLabel: string, ext: string): string {
   const topic = safePart(topicName)
   const date = safePart(dateLabel) || 'brief'

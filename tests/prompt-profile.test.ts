@@ -62,6 +62,13 @@ describe('版本历史', () => {
 })
 
 describe('变量与提示', () => {
+  it('预览只渲染原模板中的公共变量，保留替换语法、嵌套变量和未知占位符', () => {
+    const rendered = renderPromptTemplate('{topic} {topic} {date} {editorialFocus} {targetMin} {unknown} {constructor}', {
+      topic: 'R$&D {date}', date: '2026-10-01', weekday: '周四', editorialFocus: '  $$ {weekday}  '
+    })
+    expect(rendered).toBe('R$&D {date} R$&D {date} 2026-10-01 $$ {weekday} {targetMin} {unknown} {constructor}')
+  })
+
   it('渲染四个变量', () => {
     const out = renderPromptTemplate('{topic} {date} {weekday} {editorialFocus}', {
       topic: '时装',

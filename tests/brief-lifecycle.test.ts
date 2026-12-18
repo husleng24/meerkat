@@ -5,7 +5,8 @@ import {
   extractUrls,
   filterAlreadyBriefed
 } from '../src/app/brief-selection'
-import { decideSave, isDegradedBrief } from '../src/app/brief-save'
+import { decideSave } from '../src/app/brief-save'
+import { briefKind } from '../src/app/brief-trace'
 import type { DedupedItem } from '../src/core/pipeline/dedupe'
 import type { Brief } from '../src/core/domain/types'
 
@@ -35,19 +36,19 @@ describe('citedItemIds', () => {
   const items = [item('a'), item('b'), item('c')]
 
   it('只把成稿里引用的条目标为已推送', () => {
-    const md = '## 板块\n- **[源](https://e.com/a)**\n- **[源](https://e.com/c)**'
-    expect(citedItemIds(md, items).sort()).toEqual(['a', 'c'])
+    const md = '## 板块\n- **甲** [源](https://e.com/a)\n- **丙** [源](https://e.com/c)'
+    expect(citedItemIds(new Set(extractUrls(md)), items).sort()).toEqual(['a', 'c'])
   })
 
   it('模型看过但没选的条目不会被标记（留给明天）', () => {
-    const md = '只有 https://e.com/a'
-    const cited = citedItemIds(md, items)
+    const md = '- **甲** [源](https://e.com/a)'
+    const cited = citedItemIds(new Set(extractUrls(md)), items)
     expect(cited).toEqual(['a'])
     expect(cited).not.toContain('b')
   })
 
   it('成稿里没有链接时返回空', () => {
-    expect(citedItemIds('没有任何链接', items)).toEqual([])
+    expect(citedItemIds(new Set(extractUrls('没有任何链接')), items)).toEqual([])
   })
 })
 
@@ -96,67 +97,43 @@ describe('filterAlreadyBriefed', () => {
   })
 })
 
-describe('decideSave：降级版不得覆盖完整版', () => {
-  const good: Brief = {
-    id: '2026-10-31',
-    date: '2026-10-31',
-    topicId: 'default',
-    markdown: '# 好版本',
-    model: 'deepseek-flash',
-    tokensIn: 1,
-    tokensOut: 1,
-    createdAt: 1
-  }
-  const bad: Brief = { ...good, markdown: '# 降级版', model: 'none' }
-
-  it('当天第一次：写入', () => {
-    expect(decideSave(undefined, { degraded: false }).reason).toBe('first')
+describe('发布决策：主动重写与首稿重试', () => {
+  it.each([
+    [undefined, 'model', 'first'],
+    ['model', 'aggregate', 'kept-existing'],
+    ['model', 'short', 'kept-existing'],
+    ['model', 'no-change', 'kept-existing'],
+    ['model', 'model', 'replaced'],
+    ['aggregate', 'model', 'upgraded'],
+    ['aggregate', 'aggregate', 'replaced'],
+    ['short', 'aggregate', 'upgraded'],
+    ['no-change', 'model', 'upgraded'],
+    ['no-change', 'aggregate', 'upgraded'],
+    ['no-change', 'incomplete', 'kept-existing'],
+    ['incomplete', 'no-change', 'upgraded'],
+    ['preview', 'aggregate', 'upgraded']
+  ] as const)('%s 遇到 %s 应为 %s', (existing, kind, reason) => {
+    const decision = decideSave(existing, { kind })
+    expect(decision.reason).toBe(reason)
+    expect(decision.write).toBe(reason !== 'kept-existing')
+    if (!decision.write) expect(decision.detail).toContain('保留')
   })
 
-  it('新版本降级、旧版本正常：拒绝写入', () => {
-    const d = decideSave(good, { degraded: true })
-    expect(d.write).toBe(false)
-    expect(d.reason).toBe('kept-existing')
-    expect(d.detail).toContain('保留')
+  it('校验被拒时保留好稿并告知原因', () => {
+    const result = decideSave('model', { kind: 'preview', rejection: '缺少来源' })
+    expect(result.write).toBe(false)
+    expect(result.detail).toContain('缺少来源')
   })
 
-  it('新版本正常、旧版本降级：写入并标记升级', () => {
-    const d = decideSave(bad, { degraded: false })
-    expect(d.write).toBe(true)
-    expect(d.reason).toBe('upgraded')
-  })
-
-  it('两份都正常：覆盖', () => {
-    expect(decideSave(good, { degraded: false }).reason).toBe('replaced')
-  })
-
-  it('两份都降级：覆盖（没有更好的可保）', () => {
-    expect(decideSave(bad, { degraded: true }).write).toBe(true)
-  })
-
-  it('正常简报不能被「今天没有变化」覆盖', () => {
-    const d = decideSave(good, { degraded: false, noChange: true })
-    expect(d.write).toBe(false)
-    expect(d.reason).toBe('kept-existing')
-    expect(d.detail).toContain('无变化')
-  })
-
-  it('正常简报可以替换已有的无变化版', () => {
-    const empty: Brief = { ...good, model: 'no-change', markdown: '# 无变化' }
-    const d = decideSave(empty, { degraded: false })
-    expect(d.write).toBe(true)
-    expect(d.reason).toBe('upgraded')
-  })
-
-  it('降级版不能覆盖已有的无变化版', () => {
-    const empty: Brief = { ...good, model: 'no-change', markdown: '# 无变化' }
-    const d = decideSave(empty, { degraded: true })
-    expect(d.write).toBe(false)
-    expect(d.reason).toBe('kept-existing')
-  })
-
-  it('isDegradedBrief 以 model === none 判定', () => {
-    expect(isDegradedBrief(good)).toBe(false)
-    expect(isDegradedBrief(bad)).toBe(true)
+  it('旧稿兼容历史模型名，新稿按实际成稿方式判定', () => {
+    const old: Brief = {
+      id: 'b', topicId: 'ai', date: '2026-11-01', markdown: '', createdAt: 0,
+      model: 'none', tokensIn: 0, tokensOut: 0
+    }
+    expect(briefKind(old)).toBe('aggregate')
+    expect(briefKind({ ...old, model: 'short' })).toBe('short')
+    expect(briefKind({ ...old, model: 'test' })).toBe('model')
+    const irJson = JSON.stringify({ version: 1, cited: [], kind: 'preview' })
+    expect(briefKind({ ...old, irJson })).toBe('preview')
   })
 })

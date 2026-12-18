@@ -5,6 +5,7 @@
  * 与 runDaily 的区别：那边是"定时跑一整条流水线"，这边是"按需回一句话"，
  * 所以不复用 DailyOutcome 那套结构。
  */
+import { randomUUID } from 'node:crypto'
 import { actionPrompt, CHAT_SYSTEM_PROMPT, type ChatActionId } from '../core/chat/actions'
 import { PROVIDERS, providerMeta, type ProviderId } from '../core/chat/providers'
 import {
@@ -15,16 +16,19 @@ import {
   type ProviderKeys
 } from './providers'
 import { buildChatContext, estimateTokens, type ChatContextSource } from '../core/chat/context'
+import { sameStoryTarget } from '../core/domain/story'
 import { chatLatch } from './run-control'
-import { composeItemTimeline } from './item-timeline'
+import { composeItemTimeline, type TimelineOutcome } from './item-timeline'
 import { collectRelatedItems } from '../app/event-timeline'
-import { classifyIntent, hasAgentMention, stripMention } from '../app/agent-intent'
-import { createStoryFromItem, setStoryStatus } from '../app/story-tracking'
+import { bindEvent, findEvent } from '../app/event-identity'
+import { classifyIntent, hasAgentMention, stripMention, type AgentIntent } from '../app/agent-intent'
+import { watchTopicError } from '../app/story-coverage'
+import { currentStory, setStoryStatus, startWatch } from '../app/story-tracking'
 import { expandAliases } from './alias-expander'
 import { log } from './log'
 import type { Store } from '../core/ports/store'
 import type { ChatModelInfo, ChatMessage } from '../core/ports/chat'
-import type { ChatStoredMessage, ChatThread } from '../core/domain/types'
+import type { ChatStoredMessage, ChatThread, Item } from '../core/domain/types'
 
 export interface ChatDeps {
   /** 已配置 key 的供应商；聊天只在这些里面选模型 */
@@ -80,17 +84,22 @@ function resolveBrief(store: Store, thread: ChatThread) {
 }
 
 export function threadContextSources(store: Store, thread: ChatThread, includePrevious: boolean): ChatContextSource[] {
-  // 事件评论串：以锚点条目搜集同事件报道，并把事件级判断一起带给模型。
-  if (thread.scope === 'event' && thread.itemId) {
-    const item = store.items.get(thread.itemId)
-    if (!item) return []
-    const related = collectRelatedItems(store, { itemId: item.id })
-    const sources: ChatContextSource[] = related.items.slice(0, 12).map((it) => ({
-      kind: 'items' as const,
-      label: it.title,
-      text: `标题：${it.title}\n摘要：${it.summary}\n链接：${it.url}`
-    }))
-    const note = thread.eventKey ? store.eventNotes.get(thread.eventKey) : undefined
+  if (thread.scope !== 'brief') {
+    const event = thread.eventKey ? findEvent(store, thread.eventKey) : undefined
+    const itemId = event?.items[0]?.id ?? thread.itemId
+    if (!itemId || (thread.scope === 'event' && !event)) return []
+    const { items } = collectRelatedItems(store, {
+      itemId, topicId: thread.topicId, memberIds: event?.items.map(item => item.id), limit: 12
+    })
+    const sources: ChatContextSource[] = items.map((it) => {
+      const source = store.sources.get(it.sourceId)?.name ?? it.sourceId
+      return {
+        kind: 'items',
+        label: `${source} · ${it.title}`,
+        text: `标题：${it.title}\n来源：${source}\n摘要：${it.summary}\n链接：${it.url}`
+      }
+    })
+    const note = event && store.eventNotes.get(event.key)
     if (note?.note) {
       sources.unshift({
         kind: 'items',
@@ -99,17 +108,6 @@ export function threadContextSources(store: Store, thread: ChatThread, includePr
       })
     }
     return sources
-  }
-  // 条目评论串：上下文是这条新闻与同一事件的其他报道，而不是某一天的简报
-  if (thread.scope === 'item' && thread.itemId) {
-    const item = store.items.get(thread.itemId)
-    if (!item) return []
-    const related = collectRelatedItems(store, { itemId: item.id })
-    return related.items.slice(0, 12).map((it) => ({
-      kind: 'items' as const,
-      label: it.title,
-      text: `标题：${it.title}\n摘要：${it.summary}\n链接：${it.url}`
-    }))
   }
   const brief = resolveBrief(store, thread)
   if (!brief) return []
@@ -125,6 +123,107 @@ export function threadContextSources(store: Store, thread: ChatThread, includePr
   return sources
 }
 
+/** Looking for an active watch alone misses a start followed by a stop during model work. */
+function watchEndGuard(store: Store, thread: ChatThread) {
+  const ended = () => store.stories.list('archived').filter(s => sameStoryTarget(s, thread))
+  const previous = new Map(ended().map(s => [s.id, s.updatedAt]))
+  return () => ended().some(s => previous.get(s.id) !== s.updatedAt)
+}
+
+/** A re-fetch with the same text and attribution is harmless while the model runs. */
+function sameReports(before: Map<string, Item>, after: Map<string, Item>): boolean {
+  if (before.size !== after.size) return false
+  for (const [id, item] of before) {
+    const next = after.get(id)
+    if (!next || next.sourceId !== item.sourceId || next.title !== item.title || next.summary !== item.summary ||
+      next.url !== item.url || next.publishedAt !== item.publishedAt) return false
+  }
+  return true
+}
+
+/** Commit a comment command and its visible reply together, after all model work. */
+async function sendCommentCommand(
+  store: Store, deps: ChatDeps, thread: ChatThread, intent: Exclude<AgentIntent, 'ask'>,
+  text: string, model: string, signal: AbortSignal
+): Promise<SendResult> {
+  const event = thread.eventKey ? findEvent(store, thread.eventKey) : undefined
+  const itemId = event?.items[0]?.id ?? thread.itemId
+  if (!itemId || (thread.eventKey && !event && intent !== 'untrack')) {
+    return { ok: false, error: '事件已变化，请重新打开事件页' }
+  }
+  const existing = currentStory(store, thread)
+  const reply = (content: string, storyId?: string, outcome?: TimelineOutcome): SendResult => {
+    const now = Date.now()
+    const user: ChatStoredMessage = {
+      id: `cm-${randomUUID()}`, threadId: thread.id, role: 'user', content: text, createdAt: now,
+      contextJson: JSON.stringify({ itemId, intent })
+    }
+    const assistant: ChatStoredMessage = {
+      id: `cm-${randomUUID()}`, threadId: thread.id, role: 'assistant', content, createdAt: now,
+      contextJson: JSON.stringify({ storyId, timeline: outcome?.timeline }), model: outcome?.model
+    }
+    store.chat.addMessage(user)
+    store.chat.addMessage(assistant)
+    const title = outcome?.timeline.title
+    store.chat.update(thread.id, { ...(title ? { title: title.slice(0, 20) } : {}), updatedAt: now })
+    return { ok: true, user, assistant, estimatedTokens: 0, model: outcome?.model }
+  }
+
+  if (intent === 'untrack') {
+    return store.transaction(() => {
+      if (!existing) return reply('这个评论串目前没有在跟踪的事件。')
+      setStoryStatus(store, existing.id, 'archived')
+      return reply(`已停止跟踪「${existing.title}」。之后不会再检查新进展。`, existing.id)
+    })
+  }
+
+  const target = { itemId, topicId: thread.topicId }
+  const starting = intent === 'track' && !existing
+  const endedSinceRequest = starting ? watchEndGuard(store, thread) : undefined
+  const memberIds = event?.items.map((item) => item.id)
+  const selected = () => store.items.representatives(memberIds ?? [itemId], thread.topicId)
+  const initial = starting ? selected() : undefined
+  let aliases: string[] | undefined
+  if (initial) {
+    const error = watchTopicError(store, { ...target, event })
+    if (error) return { ok: false, error }
+    const item = initial.get(itemId)
+    if (item) aliases = await expandAliases(deps, item, { model, signal })
+    if (signal.aborted) return { ok: false, error: '已取消' }
+  }
+  const outcome = await composeItemTimeline(store, deps, { ...target, memberIds, text, aliases, model, signal })
+  if (signal.aborted) return { ok: false, error: '已取消' }
+  if (!outcome) return { ok: false, error: '找不到这条新闻，无法整理时间线' }
+
+  return store.transaction(() => {
+    if (!store.chat.get(thread.id)) return { ok: false, error: '会话已重置，请重新打开评论' }
+    const currentEvent = event && findEvent(store, event.key, event.entityId)
+    if (memberIds) {
+      const currentIds = new Set(currentEvent?.items.map((item) => item.id))
+      if (currentIds.size !== memberIds.length || memberIds.some(id => !currentIds.has(id))) {
+        return { ok: false, error: '事件成员已变化，请重新打开事件页' }
+      }
+    }
+    if (endedSinceRequest?.()) return { ok: false, error: '处理期间跟踪已结束，如需重新开启请重试' }
+    // A pause or stop while the model was working must survive the late reply.
+    let story = existing && store.stories.get(existing.id)
+    const { timeline } = outcome
+    if (initial) {
+      if (!sameReports(initial, selected())) return { ok: false, error: '报道内容或来源已变化，请重新整理时间线' }
+      const result = startWatch(store, { ...target, event: currentEvent, threadId: thread.id, watch: { mode: 'progress' } })
+      if (!result.ok || !result.storyId) return { ok: false, error: result.error ?? '未能启动跟踪' }
+      story = store.stories.get(result.storyId)
+    }
+    let content = timeline.summary ?? `已整理「${timeline.title}」的时间线，共 ${timeline.phases.length} 个节点。`
+    if (intent === 'track' && story?.status === 'active') {
+      content += story.watch?.mode === 'weekly'
+        ? ' 已在跟踪，进展会汇入周回顾。'
+        : ' 已在跟踪，符合条件的进展会追加到这个评论串。'
+    }
+    return reply(content, story?.id, outcome)
+  })
+}
+
 export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendInput): Promise<SendResult> {
   const thread = store.chat.get(input.threadId)
   if (!thread) return { ok: false, error: '会话不存在' }
@@ -136,109 +235,15 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
     let text = input.text.trim() || (input.actionId ? actionPrompt(input.actionId) : '')
     if (!text) return { ok: false, error: '消息是空的' }
 
-    // 条目评论里 @agent：先分意图，再决定是问答 / 一次性时间线 / 持续跟踪
-    if ((thread.scope === 'item' || thread.scope === 'event') && thread.itemId && hasAgentMention(text)) {
-      const intent = classifyIntent(text)
-
-      // 只是提问：剥掉 mention，走普通问答，不落 story
-      if (intent === 'ask') {
-        text = stripMention(text)
-        if (!text) return { ok: false, error: '想问什么？' }
-      } else {
-        const now0 = Date.now()
-        const userMessage: ChatStoredMessage = {
-          id: `cm-${now0}-u`,
-          threadId: thread.id,
-          role: 'user',
-          content: text,
-          contextJson: JSON.stringify({ itemId: thread.itemId, intent }),
-          createdAt: now0
-        }
-        store.chat.addMessage(userMessage)
-
-        if (intent === 'untrack') {
-          const story = store.stories.byThread(thread.id)
-          if (story) setStoryStatus(store, story.id, 'archived')
-          const stopped: ChatStoredMessage = {
-            id: `cm-${Date.now()}-a`,
-            threadId: thread.id,
-            role: 'assistant',
-            content: story ? `已停止跟踪「${story.title}」。之后不会再检查新进展。` : '这个评论串目前没有在跟踪的事件。',
-            contextJson: JSON.stringify({ tracking: 'stopped', ...(story ? { storyId: story.id } : {}) }),
-            createdAt: Date.now()
-          }
-          store.chat.addMessage(stopped)
-          return { ok: true, user: userMessage, assistant: stopped, estimatedTokens: 0 }
-        }
-
-        // track：没有就建；已有就复用，顺带刷新一次时间线
-        let story = store.stories.byThread(thread.id)
-        let aliases: string[] | undefined
-        if (intent === 'track' && !story) {
-          const item = store.items.get(thread.itemId)
-          // 一次小模型调用换中英文/换说法别名；失败会退回标题实体，不阻断跟踪
-          if (item) {
-            aliases = await expandAliases(deps, item, {
-              model: input.model ?? thread.model,
-              ...(handle.controller.signal ? { signal: handle.controller.signal } : {})
-            })
-          }
-          const created = createStoryFromItem(store, {
-            itemId: thread.itemId,
-            threadId: thread.id,
-            topicId: thread.topicId,
-            text,
-            ...(aliases ? { aliases } : {})
-          })
-          if (created) {
-            store.stories.create(created)
-            store.stories.addItems(created.id, [thread.itemId], now0)
-            story = store.stories.get(created.id)
-          }
-        }
-
-        const outcome = await composeItemTimeline(store, deps, {
-          itemId: thread.itemId,
-          text,
-          ...(aliases ? { aliases } : {}),
-          model: input.model ?? thread.model,
-          ...(handle.controller.signal ? { signal: handle.controller.signal } : {})
-        })
-        if (!outcome) return { ok: false, error: '找不到这条新闻，无法整理时间线' }
-
-        const now = Date.now()
-        const tracking = intent === 'track' && story ? 'active' : undefined
-        if (tracking && story) {
-          const title = outcome.timeline.title?.trim()
-          if (title) store.stories.update(story.id, { title: title.slice(0, 60) })
-          // 只挂时间线真正引用的条目；检索到但没用上的不算"素材"
-          const ids = [...new Set(outcome.timeline.phases.flatMap((p) => p.sourceItemIds))]
-          if (ids.length > 0) store.stories.addItems(story.id, ids, now)
-        }
-        const content =
-          (outcome.timeline.summary ??
-            `已整理「${outcome.timeline.title}」的时间线，共 ${outcome.timeline.phases.length} 个节点。`) +
-          (tracking ? ' 已开始跟踪这件事，有新进展会追加到这个评论串。' : '')
-        const assistant: ChatStoredMessage = {
-          id: `cm-${now}-a`,
-          threadId: thread.id,
-          role: 'assistant',
-          content,
-          ...(outcome.model ? { model: outcome.model } : {}),
-          contextJson: JSON.stringify({
-            timeline: outcome.timeline,
-            ...(story ? { storyId: story.id } : {}),
-            ...(tracking ? { tracking } : {})
-          }),
-          createdAt: now
-        }
-        store.chat.addMessage(assistant)
-        store.chat.update(thread.id, {
-          ...(outcome.timeline.title ? { title: outcome.timeline.title.slice(0, 20) } : {}),
-          updatedAt: now
-        })
-        return { ok: true, user: userMessage, assistant, estimatedTokens: 0, ...(outcome.model ? { model: outcome.model } : {}) }
+    if (thread.scope !== 'brief' && thread.itemId && hasAgentMention(text)) {
+      const intent = classifyIntent(text, () => thread.eventKey
+        ? findEvent(store, thread.eventKey)?.title
+        : store.items.get(thread.itemId!, thread.topicId)?.title)
+      if (intent !== 'ask') {
+        return await sendCommentCommand(store, deps, thread, intent, text, input.model ?? thread.model, handle.controller.signal)
       }
+      text = stripMention(text)
+      if (!text) return { ok: false, error: '想问什么？' }
     }
 
     const brief = resolveBrief(store, thread)
@@ -252,7 +257,7 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
     const model = input.model ?? thread.model ?? defaultChatModel(deps)
     const now = Date.now()
     const userMessage: ChatStoredMessage = {
-      id: `cm-${now}-u`,
+      id: `cm-${randomUUID()}`,
       threadId: thread.id,
       role: 'user',
       content: text,
@@ -314,7 +319,7 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
     }
 
     const assistant: ChatStoredMessage = {
-      id: `cm-${Date.now()}-a`,
+      id: `cm-${randomUUID()}`,
       threadId: thread.id,
       role: 'assistant',
       content: result.text,
@@ -375,20 +380,23 @@ export function ensureThread(
   return thread
 }
 
-/**
- * 某条新闻的评论串。一个条目一段，和当天的简报对话分开。
- * 没有条目就直接返回 null——评论必须挂在真实条目上。
- */
+/** A comment can be opened before or after a watch, including after a reset. */
+function linkComment(store: Store, thread: ChatThread): ChatThread {
+  const story = currentStory(store, thread)
+  if (story && story.threadId !== thread.id) store.stories.update(story.id, { threadId: thread.id })
+  return thread
+}
+
 export function ensureItemThread(
   store: Store,
   input: { topicId: string; itemId: string; model?: string }
 ): ChatThread | null {
   const topic = store.topics.get(input.topicId)
-  const item = store.items.get(input.itemId)
+  const item = store.items.get(input.itemId, input.topicId)
   if (!topic || !item) return null
 
   const existing = store.chat.findByItem(topic.id, item.id)
-  if (existing) return existing
+  if (existing) return linkComment(store, existing)
 
   const now = Date.now()
   const thread: ChatThread = {
@@ -402,11 +410,13 @@ export function ensureItemThread(
     updatedAt: now,
     archived: false
   }
-  store.chat.create(thread)
-  return thread
+  return store.transaction(() => {
+    store.chat.create(thread)
+    return linkComment(store, thread)
+  })
 }
 
-/** 事件页的评论串：复用消息/意图/跟踪链路，但以事件为身份。 */
+/** The event key identifies this thread even when its anchor changes. */
 export function ensureEventThread(
   store: Store,
   input: { topicId: string; eventKey: string; title: string; itemId?: string; model?: string }
@@ -414,7 +424,9 @@ export function ensureEventThread(
   const topic = store.topics.get(input.topicId)
   if (!topic) return null
   const existing = store.chat.findByEvent(topic.id, input.eventKey)
-  if (existing) return existing
+  if (existing) return linkComment(store, existing)
+  const event = findEvent(store, input.eventKey)
+  if (!event || (input.itemId && !event.items.some((i) => i.id === input.itemId))) return null
   const now = Date.now()
   const thread: ChatThread = {
     id: `ct-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -422,14 +434,17 @@ export function ensureEventThread(
     topicId: topic.id,
     scope: 'event',
     eventKey: input.eventKey,
-    ...(input.itemId ? { itemId: input.itemId } : {}),
+    itemId: input.itemId ?? event.items[0]!.id,
     model: input.model ?? defaultChatModel({ keys: {} }),
     createdAt: now,
     updatedAt: now,
     archived: false
   }
-  store.chat.create(thread)
-  return thread
+  return store.transaction(() => {
+    bindEvent(store, event.entityId, event)
+    store.chat.create(thread)
+    return linkComment(store, thread)
+  })
 }
 
 /**

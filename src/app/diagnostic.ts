@@ -7,7 +7,9 @@
  * 这份逻辑做成纯函数，就是为了能用测试穷举泄露场景——
  * 一旦泄露一次，这个功能就永久失去信任。
  */
-import type { Source } from '../core/domain/types'
+import type { ProviderId } from '../core/chat/providers'
+import type { Brief, BriefKind, Source } from '../core/domain/types'
+import { briefKind } from './brief-trace'
 
 export interface RunSummary {
   startedAt: number
@@ -28,10 +30,10 @@ export interface DiagnosticInput {
   dbPath: string
   schemaVersion: number
   homeDir: string
-  userDataDir: string
   schedule: { enabled: boolean; hour: number; minute: number }
   lastRunAt?: number
-  model: string
+  configuredModel: { provider: ProviderId; model: string } | null
+  latestBrief: Pick<Brief, 'model' | 'irJson'> | undefined
   runs: RunSummary[]
   sources: Source[]
   logTail: string[]
@@ -43,7 +45,10 @@ export interface DiagnosticBundle {
   app: Record<string, string>
   db: { path: string; schemaVersion: number; itemCount?: number }
   schedule: Record<string, unknown>
-  model: string
+  model: {
+    configured: DiagnosticInput['configuredModel']
+    latestBrief: { kind: BriefKind; model: string | null } | null
+  }
   runs: Array<Record<string, unknown>>
   sources: {
     total: number
@@ -79,12 +84,16 @@ export function redactPath(p: string, homeDir: string): string {
   const normalizedHome = homeDir.replace(/\\/g, '/').replace(/\/$/, '')
   const normalized = p.replace(/\\/g, '/')
   if (normalized.toLowerCase().startsWith(normalizedHome.toLowerCase())) {
-    return '~' + normalized.slice(normalizedHome.length)
+    return redact('~' + normalized.slice(normalizedHome.length))
   }
   return redact(p)
 }
 
 export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
+  const sanitize = (text: string) => redactPath(text, input.homeDir)
+  const { configuredModel, latestBrief } = input
+  const kind = latestBrief && briefKind(latestBrief)
+  const model = kind === 'model' ? latestBrief?.model.trim() : undefined
   const failing = input.sources.filter((s) => s.failStreak >= 3)
   const degraded = input.sources.filter((s) => s.failStreak > 0 && s.failStreak < 3)
   const ok = input.sources.filter((s) => s.failStreak === 0 && s.lastOkAt !== undefined)
@@ -99,7 +108,7 @@ export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
       platform: `${input.platform} ${input.arch}`
     },
     db: {
-      path: redactPath(input.dbPath, input.homeDir),
+      path: sanitize(input.dbPath),
       schemaVersion: input.schemaVersion
     },
     schedule: {
@@ -107,14 +116,19 @@ export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
       at: `${String(input.schedule.hour).padStart(2, '0')}:${String(input.schedule.minute).padStart(2, '0')}`,
       lastRunAt: input.lastRunAt ? new Date(input.lastRunAt).toISOString() : null
     },
-    model: input.model,
+    model: {
+      configured: configuredModel
+        ? { provider: configuredModel.provider, model: sanitize(configuredModel.model) }
+        : null,
+      latestBrief: kind ? { kind, model: model ? sanitize(model) : null } : null
+    },
     runs: input.runs.map((r) => ({
       startedAt: new Date(r.startedAt).toISOString(),
       durationMs: r.finishedAt ? r.finishedAt - r.startedAt : null,
       nSources: r.nSources,
       nRaw: r.nRaw,
       nKept: r.nKept,
-      errors: r.errors ? redact(r.errors).slice(0, 500) : undefined
+      errors: r.errors ? sanitize(r.errors).slice(0, 500) : undefined
     })),
     sources: {
       total: input.sources.length,
@@ -122,13 +136,13 @@ export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
       degraded: degraded.length,
       failing: failing.length,
       failing_list: failing.map((s) => ({
-        name: s.name,
+        name: sanitize(s.name),
         kind: s.kind,
-        ...(s.lastError ? { lastError: redact(s.lastError).slice(0, 200) } : {})
+        ...(s.lastError ? { lastError: sanitize(s.lastError).slice(0, 200) } : {})
       }))
     },
     // 日志尾部是泄露重灾区：整段脱敏后再截断
-    logTail: input.logTail.slice(-300).map((line) => redact(line))
+    logTail: input.logTail.slice(-300).map(sanitize)
   }
 }
 

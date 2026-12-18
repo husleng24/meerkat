@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ParsedBrief } from '../lib/parseBrief'
 import type { BriefComparison } from '../lib/compareBriefs'
 import type { FlagsApi } from '../lib/useFlags'
-import { useDecisions } from '../lib/useDecisions'
+import { evidenceByUrl } from '../lib/itemIds'
+import { useDecisions, type useDecisionDrafts } from '../lib/useDecisions'
 import type { BriefPayload, BriefTraceEntryPayload } from '../lib/ipc-types'
 import { ItemCard } from './ItemCard'
 import { CompareStrip } from './CompareStrip'
@@ -13,16 +14,19 @@ import type { SemanticBindingPayload } from '../lib/ipc-types'
 interface Props {
   brief: ParsedBrief
   flags: FlagsApi
+  drafts?: ReturnType<typeof useDecisionDrafts>
   /** 这期引用的条目证据；旧简报没有 */
   trace?: BriefPayload['trace']
   /** 与上一期的对比；没有上一期时为 null */
   comparison: BriefComparison | null
   previousDate: string
+  historyDate?: string
   /** 立即采集并重新生成；入口在报头右侧，不藏在设置里 */
   onRefresh?: () => void
   refreshing?: boolean
   /** 当前领域名：显示在标题上方，说明这一页属于哪个作用域 */
   topicName?: string
+  topicId?: string
   /** 原始 Markdown：无变化简报解析后没有条目，手机分享要拿原文兜底 */
   rawMarkdown?: string
 }
@@ -58,38 +62,32 @@ function dateLine(raw: string | undefined): string {
 export function BriefView({
   brief,
   flags,
+  drafts,
   trace,
   comparison,
   previousDate,
+  historyDate,
   onRefresh,
   refreshing = false,
   topicName,
+  topicId,
   rawMarkdown = ''
 }: Props): React.JSX.Element {
   const allItems = useMemo(() => brief.sections.flatMap((s) => s.items), [brief])
+  const { idOf } = flags
   const decisionIds = useMemo(
-    () => [...new Set(allItems.map((item) => flags.idOf(item.key)).filter((x): x is string => Boolean(x)))],
-    [allItems, flags]
+    () => [...new Set(allItems.map((item) => idOf(item.key)).filter((x): x is string => Boolean(x)))],
+    [allItems, idOf]
   )
   const decisions = useDecisions(decisionIds)
-  const traceByUrl = useMemo(
-    () =>
-      new Map(
-        (trace?.cited ?? []).flatMap((entry) =>
-          entry.urls.map((url) => [url, entry] as const)
-        )
-      ),
-    [trace]
-  )
+  const evidence = useMemo(() => evidenceByUrl(trace), [trace])
   const traceFor = useCallback(
     (item: (typeof allItems)[number]): BriefTraceEntryPayload | undefined => {
-      for (const link of item.links) {
-        const hit = traceByUrl.get(link.url)
-        if (hit) return hit
-      }
-      return undefined
+      const entries = item.links.flatMap(({ url }) => evidence.get(url) ?? [])
+      const id = idOf(item.key)
+      return entries.find((entry) => entry.itemId === id) ?? entries[0]
     },
-    [traceByUrl]
+    [evidence, idOf]
   )
   const [cursor, setCursor] = useState(0)
   const trust = useMemo(() => {
@@ -155,6 +153,7 @@ export function BriefView({
   const [semanticBusy, setSemanticBusy] = useState(false)
   const [semanticMsg, setSemanticMsg] = useState('')
   const listRef = useRef<HTMLDivElement>(null)
+  const active = useRef(false)
 
   const startShare = async (): Promise<void> => {
     const api = window.meerkat?.share
@@ -167,6 +166,7 @@ export function BriefView({
     try {
       const doc = renderBriefDocument(brief, dateLine(brief.title), rawMarkdown)
       const r = await api.start({ title: brief.title, html: doc.html })
+      if (!active.current) return
       if (!r.ok || !r.url) {
         setShareMsg(r.error ?? '分享失败')
         return
@@ -190,14 +190,19 @@ export function BriefView({
   }
 
   useEffect(() => {
+    active.current = true
     return () => {
+      active.current = false
       void window.meerkat?.share?.stop()
     }
   }, [])
 
-  const scrollTo = useCallback((key: string) => {
-    document.getElementById(`item-${key}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }, [])
+  const jumpTo = useCallback((index: number) => {
+    const item = allItems[index]
+    if (!item) return
+    setCursor(index)
+    document.getElementById(`card-${item.key}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [allItems])
 
   const openFirstLink = useCallback(
     (key: string) => {
@@ -212,32 +217,26 @@ export function BriefView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       const current = allItems[cursor]
       if (!current) return
 
       switch (e.key) {
         case 'j': {
           e.preventDefault()
-          const n = Math.min(cursor + 1, allItems.length - 1)
-          setCursor(n)
-          scrollTo(allItems[n]!.key)
+          jumpTo(Math.min(cursor + 1, allItems.length - 1))
           break
         }
         case 'k': {
           e.preventDefault()
-          const n = Math.max(cursor - 1, 0)
-          setCursor(n)
-          scrollTo(allItems[n]!.key)
+          jumpTo(Math.max(cursor - 1, 0))
           break
         }
         case 'g':
-          setCursor(0)
-          scrollTo(allItems[0]!.key)
+          jumpTo(0)
           break
         case 'G':
-          setCursor(allItems.length - 1)
-          scrollTo(allItems[allItems.length - 1]!.key)
+          jumpTo(allItems.length - 1)
           break
         case 's':
           flags.toggle(flags.idOf(current.key), 'isSaved')
@@ -257,7 +256,7 @@ export function BriefView({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [allItems, cursor, scrollTo, flags, openFirstLink])
+  }, [allItems, cursor, jumpTo, flags, openFirstLink])
 
   const meta = readMeta(brief.meta)
 
@@ -270,9 +269,11 @@ export function BriefView({
               {topicName}
             </span>
           )}
-          <h1 className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink">今日简报</h1>
+          <h1 className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink">
+            {historyDate ? '历史简报' : '今日简报'}
+          </h1>
           <p className="mt-1.5 text-[11.5px] text-ink-3">
-            {dateLine(brief.title)}
+            {dateLine(historyDate ?? brief.title)}
             {meta.windowHours ? ` · 覆盖最近 ${meta.windowHours} 小时` : ''}
           </p>
         </div>
@@ -304,6 +305,19 @@ export function BriefView({
           )}
         </div>
       </header>
+      {flags.error && (
+        <p role="alert" className="mb-3 rounded-lg bg-alert/10 px-4 py-3 text-[12px] text-alert">{flags.error}</p>
+      )}
+      {trace?.notice && (
+        <div role="status" className="mb-5 flex items-center gap-3 rounded-lg bg-cream px-4 py-3 text-[13px] leading-6 text-ink">
+          <span>{trace.notice}</span>
+          {!!trace.failedSources && onRefresh && (
+            <button className="ml-auto shrink-0 text-accent hover:underline" onClick={onRefresh} disabled={refreshing}>
+              {refreshing ? '检查中…' : '重新检查'}
+            </button>
+          )}
+        </div>
+      )}
 
       {shareUrl && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[11px] text-ink-2">
@@ -409,7 +423,11 @@ export function BriefView({
       </details>
 
       {comparison && (
-        <CompareStrip comparison={comparison} previousDate={previousDate} onJump={(key) => scrollTo(key)} />
+        <CompareStrip
+          comparison={comparison}
+          previousDate={previousDate}
+          onJump={(key) => jumpTo(allItems.findIndex((item) => item.key === key))}
+        />
       )}
 
       {brief.highlights.length > 0 && (
@@ -440,40 +458,35 @@ export function BriefView({
                 const f = flags.of(id)
                 return (
                   <div
-                    key={item.key}
+                    key={id ? `${id}:${item.key}` : item.key}
+                    id={`card-${item.key}`}
                     className="rise"
-                    data-item-id={id || undefined}
-                    data-item-title={item.title}
                     style={{ animationDelay: `${Math.min(globalIndex, 12) * 40}ms` }}
                   >
                     <ItemCard
                       item={item}
                       trace={traceFor(item)}
-                      decision={decisions.of(flags.idOf(item.key))}
-                      onSaveDecision={async (note) => {
-                        const id = flags.idOf(item.key)
-                        if (!id) return { ok: false, error: '这条内容无法映射到来源条目' }
-                        return decisions.save(id, note)
-                      }}
-                      onRemoveDecision={async () => {
-                        const id = flags.idOf(item.key)
-                        if (id) await decisions.remove(id)
-                      }}
+                      decision={decisions.of(id)}
                       selected={globalIndex === cursor}
                       saved={f.isSaved}
                       hidden={f.isHidden}
                       read={f.isRead}
                       lead={idx === 0}
                       onSelect={() => setCursor(globalIndex)}
-                      onToggleSave={() => flags.toggle(id, 'isSaved')}
-                      onToggleHide={() => flags.toggle(id, 'isHidden')}
                       onOpen={() => openFirstLink(item.key)}
                       {...(id
                         ? {
-                            onComment: () =>
+                            ...drafts?.(id),
+                            tracking: topicId ? { topicId, itemId: id } : undefined,
+                            onSaveDecision: (note: string) => decisions.save(id, note),
+                            onRemoveDecision: () => decisions.remove(id),
+                            onToggleSave: () => flags.toggle(id, 'isSaved'),
+                            onToggleHide: () => flags.toggle(id, 'isHidden'),
+                            onRead: () => flags.markRead(id),
+                            onComment: (selectedTopicId?: string) =>
                               window.dispatchEvent(
                                 new CustomEvent('meerkat:comment-item', {
-                                  detail: { itemId: id, title: item.title }
+                                  detail: { itemId: id, title: item.title, topicId: selectedTopicId }
                                 })
                               )
                           }
@@ -502,9 +515,11 @@ export function BriefView({
       <div className="mt-5 flex items-center gap-2 text-[11px] text-ink-3">
         <Kbd>?</Kbd>
         <span>查看全部快捷键</span>
-        <span className="ml-auto tabular-nums">
-          已读 {flags.counts.read} / {allItems.length} · 收藏 {flags.counts.saved}
-        </span>
+        {flags.counts.total > 0 && (
+          <span className="ml-auto tabular-nums">
+            已读 {flags.counts.read} / {flags.counts.total} · 收藏 {flags.counts.saved}
+          </span>
+        )}
       </div>
     </div>
   )

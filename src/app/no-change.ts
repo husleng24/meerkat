@@ -1,14 +1,17 @@
-/**
- * 「今天没有变化」也是简报的一种结论。
- *
- * 以前候选不足时仍然逼模型写 15–24 条，结果是把同一天的旧闻、
- * 低信号内容重新排版一遍。宁可明确告诉用户「今天没有值得改变判断的变化」，
- * 也不要制造一份看起来完整、实际没有信息增量的日报。
- */
+/** 模型调用阈值、采集覆盖范围和新增条数分别判断。 */
 import { briefTitle } from './brief-identity'
+import { renderAggregationBrief, type BriefItem, type BriefOutcome, type ComposeBriefContext } from './compose-brief'
 
-/** 少于这个条数就不调用模型，直接出「无变化」 */
+export interface BriefStatus {
+  noChange: boolean
+  notice?: string
+}
+
 export const NO_CHANGE_MIN_ITEMS = 3
+
+export function coverageWarning(failedSources: number, sourceCount: number): string {
+  return failedSources ? `覆盖不全，共 ${sourceCount} 个源，${failedSources} 个信息源抓取失败` : ''
+}
 
 export interface NoChangeContext {
   topicName: string
@@ -18,7 +21,6 @@ export interface NoChangeContext {
   sourceCount: number
   /** 这轮抓取失败的源数量；0 表示全部成功 */
   failedSources: number
-  candidates: number
   droppedAsBriefed: number
 }
 
@@ -27,19 +29,41 @@ export function allSourcesFailed(sourceStats: Array<{ ok: boolean }>): boolean {
   return sourceStats.length > 0 && sourceStats.every((s) => !s.ok)
 }
 
-/** 少于这个条数就不调用模型，直接出「无变化」 */
-
+/** 只决定是否调用模型。 */
 export function shouldSkipBrief(items: { length: number }): boolean {
   return items.length < NO_CHANGE_MIN_ITEMS
 }
 
+export function shortLabel(count: number): string {
+  return `简讯 · 新增 ${count} 条`
+}
+
+/** 只有确实需要模型时才返回空，避免调用方把“不调模型”理解成“没有变化”。 */
+export function localBrief(
+  items: BriefItem[],
+  ctx: ComposeBriefContext & NoChangeContext
+): BriefOutcome | undefined {
+  if (!shouldSkipBrief(items)) return undefined
+  const short = items.length > 0
+  const kind = short ? 'short' : ctx.failedSources ? 'incomplete' : 'no-change'
+  return {
+    kind,
+    markdown: short ? renderAggregationBrief(items, ctx, shortLabel(items.length)) : renderNoChangeBrief(ctx),
+    citedIds: items.map((item) => item.id),
+    model: kind,
+    degraded: false,
+    linkCheck: { good: 0, total: 0, rate: 0, bad: [], passed: false },
+    usage: { input: 0, output: 0 },
+    nItems: items.length,
+    truncated: false,
+    issues: []
+  }
+}
+
 /** 给用户看的版本：不装成一篇正常日报，也不留空文件 */
 export function renderNoChangeBrief(ctx: NoChangeContext): string {
-  const heading = ctx.failedSources > 0 ? '今天没有足够的新变化' : '今天没有值得改变判断的变化'
-  const failure =
-    ctx.failedSources > 0
-      ? `其中 ${ctx.failedSources} 个信息源抓取失败，不能完全排除是抓取问题；请先打开「来源」确认。`
-      : ''
+  const failure = coverageWarning(ctx.failedSources, ctx.sourceCount)
+  const heading = failure ? '覆盖不全，暂时无法判断是否有变化' : '今天没有值得改变判断的变化'
   const dropped =
     ctx.droppedAsBriefed > 0
       ? `另有 ${ctx.droppedAsBriefed} 条此前已经推送过，没有重复计入。`
@@ -51,8 +75,7 @@ export function renderNoChangeBrief(ctx: NoChangeContext): string {
     '',
     `## ${heading}`,
     '',
-    `本期检查了 ${ctx.sourceCount} 个信息源；去重后有 ${ctx.candidates} 条新候选，` +
-      `不足 ${NO_CHANGE_MIN_ITEMS} 条值得展开的内容。`,
+    `本期检查了 ${ctx.sourceCount} 个信息源，去重后有 0 条新候选。`,
     '',
     failure || dropped || '这不是抓取失败，只是今天没有出现足以改变判断的新事实。',
     ...(failure && dropped ? ['', dropped] : []),

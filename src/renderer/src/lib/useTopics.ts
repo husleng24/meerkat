@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { TopicPayload } from './ipc-types'
+
+export const TopicNames = createContext<ReadonlyArray<Pick<TopicPayload, 'id' | 'name'>>>([])
+
+/** Use the current name after a rename, retaining the identity of a removed topic. */
+export function TopicName({ id, fallback }: { id: string; fallback?: string }) {
+  return useContext(TopicNames).find(topic => topic.id === id)?.name ?? fallback ?? id
+}
 
 export interface TopicsState {
   topics: TopicPayload[]
@@ -40,6 +47,7 @@ export function useTopics(): TopicsState {
   const [loading, setLoading] = useState(true)
 
   const reload = useCallback(() => setTick((n) => n + 1), [])
+  useEffect(() => window.meerkat?.onBriefUpdated?.(reload), [reload])
 
   useEffect(() => {
     setLoading(true)
@@ -72,10 +80,8 @@ export function useTopics(): TopicsState {
         setLoading(false)
       })
       .catch(() => {
-        if (!cancelled) {
-          setTopics([])
-          setLoading(false)
-        }
+        // 后台刷新失败时沿用上次列表，避免再次进入首启加载页、卸载当前编辑器。
+        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true

@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { StoryPayload } from '../lib/ipc-types'
+import { useStories } from '../lib/useStories'
+import { StoryUpdateView } from './StoryUpdateView'
+import { storyUpdateKey } from '../../../core/domain/story'
+import { WatchControl } from './WatchControl'
+import { TopicName } from '../lib/useTopics'
 
 interface Props {
   /** 打开发起跟踪的那条评论串 */
   onOpen: (story: StoryPayload) => void
+  focusStory?: { id: string }
 }
 
 const DAY = 86_400_000
@@ -16,58 +22,62 @@ function ago(ts: number | undefined): string {
   return `${Math.floor(diff / DAY)} 天前`
 }
 
-/**
- * 跟踪总览：所有被 agent 持续盯着的事件。
- *
- * 评论串是发起和看进展的地方；这里回答"我到底在跟哪些事、哪些已经很久没动静"。
- */
-export function StoriesPage({ onOpen }: Props): React.JSX.Element {
-  const [stories, setStories] = useState<StoryPayload[]>([])
-  const [tab, setTab] = useState<'active' | 'paused' | 'archived'>('active')
-  const [loading, setLoading] = useState(true)
+function EarlierUpdates({ id }: { id: string }): React.JSX.Element {
+  const { revision } = useStories()
+  const [expanded, setExpanded] = useState(false)
+  const [updates, setUpdates] = useState<StoryPayload['updates'] | 'loading' | 'failed'>('loading')
+
+  useEffect(() => {
+    if (!expanded) return
+    let active = true
+    setUpdates('loading')
+    void window.meerkat?.stories?.history({ id })
+      .then((rows) => { if (active) setUpdates(rows) })
+      .catch(() => { if (active) setUpdates('failed') })
+    return () => { active = false }
+  }, [expanded, id, revision])
+
+  return (
+    <div>
+      <button className="hover:text-accent" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起进展' : '更早的进展'}
+      </button>
+      {expanded && updates === 'loading' && <p>正在读取…</p>}
+      {expanded && updates === 'failed' && <p role="alert">读取失败，请收起后重试。</p>}
+      {expanded && Array.isArray(updates) && updates.map((update) => (
+        <StoryUpdateView key={storyUpdateKey(update)} update={update} />
+      ))}
+    </div>
+  )
+}
+
+export function StoriesPage({ onOpen, focusStory }: Props): React.JSX.Element {
+  const { stories, tab, setTab, tabs, loading, failed, retry } = useStories()
+  const [statusError, setStatusError] = useState('')
   const api = window.meerkat?.stories
 
-  const load = useCallback(async (): Promise<void> => {
-    if (!api) return
-    const list = await api.list().catch(() => [])
-    setStories(list)
-    setLoading(false)
-  }, [api])
-
+  // 同一条通知只定位一次。后续刷新和手动切换分组不应抢走焦点。
+  const handled = useRef<Props['focusStory']>(undefined)
   useEffect(() => {
-    void load()
-    const offBrief = window.meerkat?.onBriefUpdated?.(() => void load())
-    const offReview = api?.onReview?.(() => void load())
-    return () => {
-      offBrief?.()
-      offReview?.()
+    if (!focusStory || handled.current === focusStory) return
+    const story = stories.find((s) => s.id === focusStory.id)
+    if (!story) return
+    if (story.status !== tab) {
+      setTab(story.status)
+      return
     }
-  }, [api, load])
+    const row = document.getElementById('story-' + story.id)
+    row?.focus()
+    row?.scrollIntoView?.({ block: 'center' })
+    handled.current = focusStory
+  }, [focusStory, stories, tab, setTab])
 
-  // 侧栏筛选和内容区共用一套状态
-  useEffect(() => {
-    const onTab = (e: Event): void => {
-      const tab = (e as CustomEvent<{ tab?: 'active' | 'paused' | 'archived' }>).detail?.tab
-      if (tab === 'active' || tab === 'paused' || tab === 'archived') setTab(tab)
-    }
-    const onUpdated = (): void => void load()
-    window.addEventListener('meerkat:tracking-tab', onTab)
-    window.addEventListener('brief:updated', onUpdated)
-    return () => {
-      window.removeEventListener('meerkat:tracking-tab', onTab)
-      window.removeEventListener('brief:updated', onUpdated)
-    }
-  }, [load])
-
-  // 页面重新挂载时把默认 tab 同步回侧栏，避免侧栏停留在上次的 paused/archived
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent('meerkat:tracking-tab-sync', { detail: { tab } }))
-  }, [tab])
+  useEffect(() => () => setTab('active'), [setTab])
 
   const setStatus = async (id: string, status: StoryPayload['status']): Promise<void> => {
-    await api?.setStatus({ id, status })
-    await load()
-    window.dispatchEvent(new CustomEvent('meerkat:tracking-updated'))
+    setStatusError('')
+    const updated = await api?.setStatus({ id, status }).catch(() => null)
+    if (!updated) setStatusError('跟踪状态未更新，请重试。')
   }
 
   const openTimeline = async (story: StoryPayload): Promise<void> => {
@@ -79,42 +89,42 @@ export function StoriesPage({ onOpen }: Props): React.JSX.Element {
     window.dispatchEvent(new CustomEvent('meerkat:open-timeline', { detail: data }))
   }
 
-  const active = stories.filter((s) => s.status === 'active')
-  const paused = stories.filter((s) => s.status === 'paused')
-  const archived = stories.filter((s) => s.status === 'archived')
-  const shown = tab === 'active' ? active : tab === 'paused' ? paused : archived
-  const quiet = active.filter((s) => s.missCount >= 3).length
-  const tabLabel = tab === 'active' ? '跟踪中' : tab === 'paused' ? '已暂停' : '已放弃'
+  const shown = stories.filter((s) => s.status === tab)
 
   return (
     <div className="mx-auto max-w-[820px] px-10 pb-24 pt-4">
-      <div className="flex items-baseline gap-3">
-        <h2 className="text-[15px] font-bold text-ink">事件跟踪</h2>
-        <span className="text-[11px] text-ink-3">
-          {tabLabel} · {shown.length}
-          {quiet > 0 ? ` · ${quiet} 个很久没新进展` : ''}
-        </span>
+      <div className="mb-3 flex gap-4 text-[11.5px] text-ink-2 min-[901px]:hidden">
+        {tabs.map(({ id, label, count }) => (
+          <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)} className="aria-pressed:text-accent">
+            {label} · {count}
+          </button>
+        ))}
       </div>
-
       {loading && <div className="mt-8 text-[12px] text-ink-3">加载中…</div>}
+      {failed && (
+        <p role="alert" className="mt-3 text-[12px] text-alert">
+          跟踪列表加载失败 <button onClick={retry} className="text-accent hover:underline">重试</button>
+        </p>
+      )}
+      {statusError && <p role="alert" className="mt-3 text-[12px] text-alert">{statusError}</p>}
 
-      {!loading && shown.length === 0 && (
+      {!loading && !failed && shown.length === 0 && (
         <div className="mt-8 rounded-xl border border-dashed border-rule px-5 py-10 text-center">
           <p className="text-[12.5px] text-ink-2">
-            {tab === 'active' ? '还没有在跟踪的事件。' : tab === 'paused' ? '没有暂停的跟踪。' : '没有放弃的跟踪。'}
+            {tab === 'active' ? '还没有在跟踪的事件。' : tab === 'paused' ? '没有暂停的跟踪。' : '没有已结束的跟踪。'}
           </p>
           <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
-            在任意新闻下点 💬 评论，输入 <code className="text-accent">@agent 帮我盯着这件事</code>，
-            它就会出现在这里；有新报道会追加到同一条评论串。
+            在简报或事件详情中选择「有实质进展再告诉我」，也可以在评论中请 @agent 跟踪。
           </p>
         </div>
       )}
 
-      <ul className="mt-4 space-y-2">
+      <ul className="space-y-2">
         {shown.map((s) => {
           const latest = s.latest
+          const recent = s.updates?.[0]
           return (
-          <li key={s.id} className="rounded-xl border border-rule bg-white px-4 py-3">
+          <li key={s.id} id={'story-' + s.id} tabIndex={-1} className="rounded-xl border border-rule bg-white px-4 py-3 focus:border-accent">
             <div className="flex items-start gap-2">
               <span
                 className={[
@@ -128,7 +138,7 @@ export function StoriesPage({ onOpen }: Props): React.JSX.Element {
                 title={s.nodeCount > 0 ? '打开完整时间线' : '打开这条跟踪的评论串'}
               >
                 <div className="truncate text-[12.5px] font-medium text-ink hover:text-accent">{s.title}</div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-2">
+                {!s.watch && <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-2">
                   {s.latestEvent ? (
                     <>
                       <span className="truncate">{s.latestEvent.title}</span>
@@ -142,14 +152,16 @@ export function StoriesPage({ onOpen }: Props): React.JSX.Element {
                   ) : (
                     <span className="text-ink-3">还没有新素材 · 上次检查 {ago(s.lastMatchAt)}</span>
                   )}
-                </div>
+                </div>}
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-ink-3">
+                  <span className="break-all rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent">
+                    <TopicName id={s.topicId} />
+                  </span>
                   <span>{s.nodeCount} 个节点</span>
                   <span>·</span>
                   <span>{s.itemCount} 篇报道</span>
-                  <span>·</span>
-                  <span>{s.status === 'active' ? '跟踪中' : s.status === 'paused' ? '已暂停' : '已放弃'}</span>
-                  {s.missCount > 0 && s.status === 'active' && (
+                  {s.watch && s.status === 'active' && <span>· {s.lastMatchAt ? '上次检查 ' + ago(s.lastMatchAt) : '等待首次检查'}</span>}
+                  {!s.watch && s.missCount > 0 && s.status === 'active' && (
                     <span className={s.missCount >= 3 ? 'text-alert/80' : 'text-amber-700/80'}>
                       · 连续 {s.missCount} 次无新进展
                     </span>
@@ -167,7 +179,7 @@ export function StoriesPage({ onOpen }: Props): React.JSX.Element {
                 )}
                 <button
                   onClick={() => onOpen(s)}
-                  disabled={!s.itemId}
+                  disabled={!s.itemId && !s.eventKey}
                   className="rounded-md px-2 py-1 text-[10.5px] text-ink-3 hover:bg-cream hover:text-ink disabled:opacity-40"
                 >
                   评论
@@ -192,10 +204,20 @@ export function StoriesPage({ onOpen }: Props): React.JSX.Element {
                     onClick={() => void setStatus(s.id, 'archived')}
                     className="rounded-md px-2 py-1 text-[10.5px] text-ink-3 hover:bg-alert/10 hover:text-alert"
                   >
-                    放弃
+                    {s.watch ? '结束' : '放弃'}
                   </button>
                 )}
               </div>
+            </div>
+            <div className="mt-2 space-y-1.5 pl-3.5 text-[11.5px] leading-5 text-ink-2">
+              {s.status !== 'archived' && <WatchControl target={{ story: s }} judgment={s.judgment} />}
+              {s.judgment && <p className="break-words">我的判断 · {s.judgment}</p>}
+              {s.watch?.mode === 'counter' && !s.judgment && (
+                <p className="text-amber-800">原判断已移除，请重新保存判断或调整提醒方式</p>
+              )}
+              {s.coverageWarning && <p className="text-amber-800">覆盖不全 · {s.coverageWarning}</p>}
+              {recent && <StoryUpdateView update={recent} />}
+              {s.hasEarlier && <EarlierUpdates id={s.id} />}
             </div>
           </li>
           )

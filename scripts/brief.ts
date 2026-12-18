@@ -15,7 +15,8 @@ import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { createStore } from '../src/adapters/store-sqlite/store'
 import { LATEST_VERSION } from '../src/adapters/store-sqlite/schema'
-import type { Brief, Topic } from '../src/core/domain/types'
+import type { Brief } from '../src/core/domain/types'
+import { resolveTopic } from './brief-topic'
 
 interface Args {
   command: string
@@ -93,19 +94,7 @@ function defaultDbPath(): string {
 }
 
 function fail(message: string): never {
-  console.error(`brief: ${message}`)
-  process.exit(1)
-}
-
-function resolveTopic(topics: Topic[], raw: string | undefined): Topic {
-  if (raw) {
-    const hit = topics.find((t) => t.id === raw || t.name === raw)
-    if (!hit) fail(`主题不存在：${raw}`)
-    return hit
-  }
-  const first = topics[0]
-  if (!first) fail('库里没有主题')
-  return first
+  throw new Error(message)
 }
 
 function briefMeta(b: Brief): Record<string, unknown> {
@@ -143,8 +132,8 @@ function formatDate(ts: number | undefined): string {
   })
 }
 
-function main(): void {
-  const args = parseArgs(process.argv.slice(2))
+export function runBrief(argv: string[]): void {
+  const args = parseArgs(argv)
   if (args.command === 'help' || args.bools.has('help')) {
     console.log(HELP)
     return
@@ -244,4 +233,11 @@ function main(): void {
   }
 }
 
-main()
+if (require.main === module) {
+  try {
+    runBrief(process.argv.slice(2))
+  } catch (error) {
+    console.error('brief:', error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
+}

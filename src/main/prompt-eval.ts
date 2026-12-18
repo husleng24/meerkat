@@ -1,105 +1,93 @@
-/**
- * 提示词试跑：用最近素材走一遍成稿，但不落库、不标记已读。
- *
- * 目的是在保存/发布前回答两个问题：
- *  - 这份提示词在这批素材上写出了什么？
- *  - 链接是否都来自素材、引用了多少条、结构是否完整？
- */
+/** 试跑与重写共享输入和成稿管线，只有正式运行能写入简报。 */
+import { createHash, randomUUID } from 'node:crypto'
 import type { Store } from '../core/ports/store'
-import type { SelectionPolicy } from '../core/domain/types'
-import { applySelectionPolicy, resolveSelectionPolicy } from '../app/selection-policy'
-import { promptTextForTopic } from '../app/prompt-profile'
-import { extractUrls } from '../app/brief-selection'
-import { composeBrief, weekdayOf, type BriefItem, type ComposeBriefContext } from '../app/compose-brief'
-import { createChatComposer, createNoopComposer } from '../adapters/llm/chat-composer'
-import { createProviderInstance } from './providers'
-import { collectReusableItems, type DailyDeps } from './daily'
-
-export interface DryRunInput {
-  topicId: string
-  systemMd?: string
-  profileId: string
-  profileName: string
-  profileVersion: number
-  selectionPolicy?: Partial<SelectionPolicy>
-}
-
-export interface DryRunResult {
-  markdown: string
-  model: string
-  degraded: boolean
-  issues: string[]
-  metrics: Record<string, number>
-  profileId: string
-  profileName: string
-  profileVersion: number
-  usedItems: number
-}
+import type { PromptEvaluation } from '../core/domain/types'
+import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../app/prompt-profile'
+import { composePrepared, prepareRecompose, type DailyDeps } from './daily'
 
 export async function dryRunPrompt(
   store: Store,
   deps: DailyDeps,
-  input: DryRunInput
-): Promise<{ ok: true; result: DryRunResult } | { ok: false; error: string }> {
-  const topic = store.topics.get(input.topicId)
-  if (!topic) return { ok: false, error: '主题不存在' }
-
-  const policy = resolveSelectionPolicy(input.selectionPolicy ?? topic.selectionPolicy)
-  const pool = collectReusableItems(store, topic.id, Date.now(), policy.windowHours)
-  const items = applySelectionPolicy(pool.items, policy)
-  if (items.length === 0) return { ok: false, error: '最近窗口内没有可用素材，先跑一次采集' }
-
-  const target = deps.compose
-  const provider = target ? createProviderInstance(target.provider, target.key) : null
-  const composer =
-    target && provider
-      ? createChatComposer({
-          provider,
-          model: target.model,
-          systemPrompt: input.systemMd?.trim() || promptTextForTopic(store, topic, deps.promptText),
-          maxTokens: 16_000
-        })
-      : createNoopComposer()
-
-  const ctx: ComposeBriefContext = {
-    now: Date.now(),
-    windowHours: policy.windowHours,
-    dateLabel: new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }),
-    weekday: weekdayOf(Date.now()),
-    topicName: topic.name,
-    policy,
-    ...(topic.editorialFocus ? { editorialFocus: topic.editorialFocus } : {}),
-    sourceStats: pool.sourceStats,
-    elapsedMs: 0
-  }
-
+  input: PromptTrialInput
+): Promise<{ ok: true; result: PromptTrialResult } | { ok: false; error: string }> {
   try {
-    const out = await composeBrief(composer, items, ctx)
-    const cited = new Set(extractUrls(out.markdown))
-    const citedCount = (items as BriefItem[]).filter((it) => cited.has(it.url)).length
+    const prepared = prepareRecompose(store, input)
+    const base = input.profileId === 'builtin'
+      ? { version: 0, name: '内置 · 通用', systemMd: deps.promptText }
+      : store.prompts.get(input.profileId)
+    if (!base || base.version !== input.profileVersion) {
+      return { ok: false, error: '模板已更新或被删除，请重新选择后试跑' }
+    }
+    const systemMd = input.systemMd ?? base.systemMd
+    if (!systemMd.trim()) return { ok: false, error: '提示词不能为空' }
+
+    const { out, maxTokens } = await composePrepared(store, deps, prepared, systemMd)
+    const itemIds = prepared.items.map((item) => item.id)
     return {
       ok: true,
       result: {
+        trialId: randomUUID(),
+        topicId: input.topicId,
+        profileId: input.profileId,
+        profileName: base.name,
+        profileVersion: base.version,
+        trial: {
+          fingerprint: createHash('sha256').update(systemMd).digest('hex'),
+          draft: systemMd !== base.systemMd,
+          model: out.rejectedModel ?? (out.rejection ? deps.compose?.model ?? out.model : out.model),
+          maxTokens,
+          itemIds
+        },
         markdown: out.markdown,
         model: out.model,
         degraded: out.degraded,
-        issues: out.issues,
+        issues: out.rejection ? [out.rejection, ...out.issues] : out.issues,
         metrics: {
-          items: items.length,
-          cited: citedCount,
+          items: itemIds.length,
+          cited: out.rejection ? 0 : out.citedIds.length,
           links: out.linkCheck.total,
           linkRate: Math.round(out.linkCheck.rate * 100),
           sections: out.markdown.split('\n').filter((l) => /^##\s/.test(l)).length,
           chars: out.markdown.length,
           truncated: out.truncated ? 1 : 0
-        },
-        profileId: input.profileId,
-        profileName: input.profileName,
-        profileVersion: input.profileVersion,
-        usedItems: items.length
+        }
       }
     }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+interface TrialSession {
+  evaluation?: Omit<PromptEvaluation, 'rating' | 'createdAt'>
+}
+
+/** 每个窗口只有一份待评分预览。界面提交星级和备注，无法篡改版本、候选集或指标。 */
+export class TrialRatings {
+  private readonly sessions = new WeakMap<object, TrialSession>()
+
+  async run(store: Store, owner: object, deps: DailyDeps, input: PromptTrialInput) {
+    // 发起时确定先后。试跑失败时，界面仍展示上次成功的预览。
+    const session: TrialSession = { evaluation: this.sessions.get(owner)?.evaluation }
+    this.sessions.set(owner, session)
+    const res = await dryRunPrompt(store, deps, input)
+    if (this.sessions.get(owner) !== session) return { ok: false as const, error: '已有更新的试跑请求' }
+    if (!res.ok) return res
+    const { trialId, topicId, profileId, profileName, profileVersion, metrics, trial } = res.result
+    session.evaluation = { id: trialId, topicId, profileId, profileName, profileVersion, metrics, trial }
+    return res
+  }
+
+  save(store: Store, owner: object, input: TrialRating) {
+    const session = this.sessions.get(owner)
+    const evaluation = session?.evaluation
+    if (!evaluation || evaluation.id !== input.trialId || !store.topics.get(evaluation.topicId)) {
+      return { ok: false, error: '预览已失效，请重新试跑' }
+    }
+    store.prompts.addEvaluation({
+      ...evaluation, rating: input.rating, notes: input.notes, createdAt: Date.now()
+    })
+    delete session.evaluation
+    return { ok: true }
   }
 }

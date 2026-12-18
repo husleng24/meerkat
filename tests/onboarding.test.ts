@@ -1,14 +1,127 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
-import { createMemoryStore } from '../src/adapters/store-sqlite/store'
+import { createMemoryStore, createStore } from '../src/adapters/store-sqlite/store'
+import { seedSources } from '../src/app/seed-sources'
+import { seedDefaultMembership } from '../src/app/topics'
+import { seedVideoTopic } from '../src/app/seed-video-topic'
 import {
+  ONBOARDING_DIRECTIONS,
   ONBOARDING_KEY,
   ONBOARDING_VERSION,
   grandfatherOnboarding,
   markOnboardingComplete,
+  onboardingSourcePreviews,
+  prepareOnboarding,
   onboardingStatus,
   shouldDeferSchedule
 } from '../src/app/onboarding'
 import type { Brief } from '../src/core/domain/types'
+
+function freshStore(store = createMemoryStore()) {
+  seedSources(store, JSON.parse(readFileSync('resources/sources.json', 'utf8')))
+  seedDefaultMembership(store)
+  seedVideoTopic(store)
+  return store
+}
+
+describe('首启方向', () => {
+  it.each(ONBOARDING_DIRECTIONS)('新库没有历史素材时，$name 仍挂上对应的真实源', (direction) => {
+    const store = freshStore()
+    const preview = onboardingSourcePreviews(store)[direction.id]!
+    expect(preview.count).toBeGreaterThan(0)
+    prepareOnboarding(store, direction.id)
+    const ids = store.topics.sourceIds(direction.id)
+    expect(ids.length).toBe(preview.count)
+    expect(preview.examples).toHaveLength(2)
+    expect(ids.map((id) => store.sources.get(id)?.name)).toEqual(expect.arrayContaining(preview.examples))
+    expect(ids.every((id) => store.sources.get(id)?.enabled)).toBe(true)
+    if (direction.id !== 'ai') {
+      expect(ids.sort()).toEqual([...direction.sourceIds].sort())
+      expect(store.topics.get(direction.id)?.editorialFocus).toBe(direction.editorialFocus)
+    }
+    store.close()
+  })
+
+  it('已配置的主题只统计启用源，保留原归属；空主题按可用预设补齐', () => {
+    const store = freshStore()
+    const disabled = store.sources.get('openai-blog')!
+    store.sources.upsert({ ...disabled, enabled: false })
+    store.topics.setSources('ai', [disabled.id, 'hf-blog'])
+    expect(onboardingSourcePreviews(store).ai).toEqual({ count: 1, examples: ['Hugging Face'] })
+    prepareOnboarding(store, 'ai')
+    expect(store.topics.sourceIds('ai').sort()).toEqual(['hf-blog', 'openai-blog'])
+    store.topics.setSources('ai', [])
+    const { count } = onboardingSourcePreviews(store).ai!
+    expect(count).toBeGreaterThan(0)
+    prepareOnboarding(store, 'ai')
+    expect(store.topics.sourceIds('ai')).toHaveLength(count)
+    expect(store.topics.sourceIds('ai')).not.toContain(disabled.id)
+    store.close()
+  })
+
+  it('没有可用源时不创建空主题，也不标记完成', () => {
+    const store = createMemoryStore()
+    expect(onboardingSourcePreviews(store).chip).toEqual({ count: 0, examples: [] })
+    expect(() => prepareOnboarding(store, 'chip')).toThrow('没有可用源')
+    expect(store.topics.get('chip')).toBeUndefined()
+    expect(onboardingStatus(store).shouldShow).toBe(true)
+    store.close()
+  })
+
+  it.each(['chip', 'dev'])('首跑中断后重启，只开启最终确认的 %s 排程', (selected) => {
+    const dir = mkdtempSync(join(tmpdir(), 'meerkat-first-run-'))
+    const file = join(dir, 'test.db')
+    let store = freshStore(createStore(file))
+    try {
+      prepareOnboarding(store, 'chip')
+      expect(store.topics.get('chip')?.enabled).toBe(false)
+      store.briefs.save(saveBrief('chip'))
+      store.close()
+      store = freshStore(createStore(file))
+      expect(grandfatherOnboarding(store)).toBe(false)
+      expect(shouldDeferSchedule(store)).toBe(true)
+      const ids = store.topics.sourceIds('chip')
+      prepareOnboarding(store, selected)
+      expect(store.topics.get(selected)?.enabled).toBe(false)
+      markOnboardingComplete(store, { topicId: selected })
+      expect(shouldDeferSchedule(store)).toBe(false)
+      expect(store.topics.get(selected)?.enabled).toBe(true)
+      expect(store.topics.get('chip')?.enabled).toBe(selected === 'chip')
+      expect(store.topics.sourceIds('chip')).toEqual(ids)
+    } finally {
+      store.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('跳过后所有首跑新建主题仍暂停，预置排程不受影响', () => {
+    const store = freshStore()
+    const before = store.topics.list()
+    prepareOnboarding(store, 'chip')
+    prepareOnboarding(store, 'dev')
+    markOnboardingComplete(store, { skipped: true })
+    expect(store.topics.get('chip')?.enabled).toBe(false)
+    expect(store.topics.get('dev')?.enabled).toBe(false)
+    for (const topic of before) expect(store.topics.get(topic.id)).toEqual(topic)
+    store.close()
+  })
+
+  it.each([false, true])('已有主题的开关（%s）、时间和归属原样保留', (enabled) => {
+    const store = freshStore()
+    const topic = { ...store.topics.get('ai')!, enabled, hour: 12, minute: 34 }
+    store.topics.upsert(topic)
+    store.topics.setSources('ai', ['hf-blog'])
+    prepareOnboarding(store, 'chip')
+    prepareOnboarding(store, 'ai')
+    markOnboardingComplete(store, { topicId: 'ai' })
+    expect(store.topics.get('ai')).toEqual(topic)
+    expect(store.topics.sourceIds('ai')).toEqual(['hf-blog'])
+    expect(store.topics.get('chip')?.enabled).toBe(false)
+    store.close()
+  })
+})
 
 function saveBrief(topicId = 'ai'): Brief {
   return {

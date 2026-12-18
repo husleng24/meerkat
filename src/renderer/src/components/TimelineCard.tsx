@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { timelineNow, type EventTimeline } from '../../../app/event-timeline'
+import { TimelineTracking } from './TimelineTracking'
 
 const STATUS_LABEL: Record<string, string> = {
   confirmed: '已确认',
@@ -17,35 +18,15 @@ const STATUS_LABEL: Record<string, string> = {
  */
 export function TimelineCard({
   timeline,
-  storyId,
-  tracking
+  storyId
 }: {
   timeline: EventTimeline
   storyId?: string
-  tracking?: boolean
 }): React.JSX.Element {
   const byId = new Map((timeline.items ?? []).map((i) => [i.id, i]))
-  const [stopped, setStopped] = useState(false)
   const [newestFirst, setNewestFirst] = useState(true)
   const [questionsOpen, setQuestionsOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
-
-  // 重新打开评论串时，以库里的状态为准：可能上次已经停止跟踪了
-  useEffect(() => {
-    if (!storyId) return
-    void window.meerkat?.stories
-      ?.list()
-      .then((list) => {
-        if (list.find((s) => s.id === storyId)?.status === 'archived') setStopped(true)
-      })
-      .catch(() => undefined)
-  }, [storyId])
-
-  const stop = async (): Promise<void> => {
-    if (!storyId) return
-    await window.meerkat?.stories?.setStatus({ id: storyId, status: 'archived' })
-    setStopped(true)
-  }
 
   const phases = timeline.phases
   const latest = phases.at(-1)
@@ -53,8 +34,8 @@ export function TimelineCard({
   const nodeCount = phases.length
   const reportCount = new Set(phases.flatMap((p) => p.sourceItemIds)).size
 
-  // 阶段 chips：节点多时保留第一个 + 最近三个，避免挤爆窄面板
-  const chips = phases.length > 4 ? [phases[0]!, ...phases.slice(-3)] : phases
+  const indexed = phases.map((phase, index) => ({ phase, index }))
+  const chips = nodeCount > 4 ? [indexed[0], ...indexed.slice(-3)] : indexed
 
   const seenKey = `meerkat.timeline.seen.${storyId ?? timeline.title}`
   const [seenAt] = useState<string | null>(() => {
@@ -76,16 +57,21 @@ export function TimelineCard({
     }
   }, [seenKey, latest])
 
-  const ordered = useMemo(() => {
-    const list = phases.map((phase, index) => ({ phase, index }))
-    return newestFirst ? [...list].reverse() : list
-  }, [phases, newestFirst])
-  // 默认只露 3 个节点，避免卡片在 420px 面板里长到必须一直滚
+  const ordered = newestFirst ? indexed.toReversed() : indexed
   const visible = expanded ? ordered : ordered.slice(0, 3)
+  const list = useRef<HTMLOListElement>(null)
+  const [target, setTarget] = useState<number | null>(null)
 
-  const jump = (index: number): void => {
-    document.getElementById(`timeline-phase-${index}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  function jump(index: number): void {
+    if (!visible.some((entry) => entry.index === index)) setExpanded(true)
+    setTarget(index)
   }
+
+  useLayoutEffect(() => {
+    if (target === null) return
+    list.current?.querySelector(`[data-phase="${target}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    setTarget(null)
+  }, [target])
 
   return (
     <div className="overflow-hidden rounded-xl border border-rule bg-white">
@@ -115,25 +101,22 @@ export function TimelineCard({
       </div>
 
       <div className="flex flex-wrap gap-1 px-3.5 pt-2.5">
-        {chips.map((p, i) => {
-          const original = phases.indexOf(p)
-          return (
-            <button
-              key={`${p.date}-${i}`}
-              onClick={() => jump(original)}
-              className={[
-                'shrink-0 rounded-full border px-2 py-[3px] text-[9.5px] transition-colors',
-                original === phases.length - 1
-                  ? 'border-[#c7d2fe] bg-accent-soft font-medium text-accent'
-                  : 'border-rule bg-white text-ink-3 hover:border-accent hover:text-ink'
-              ].join(' ')}
-              title={p.headline}
-            >
-              {p.headline.length > 10 ? `${p.headline.slice(0, 10)}…` : p.headline}
-              <span className="ml-1 opacity-60">{p.date.slice(5)}</span>
-            </button>
-          )
-        })}
+        {chips.map(({ phase: p, index }) => (
+          <button
+            key={index}
+            onClick={() => jump(index)}
+            className={[
+              'shrink-0 rounded-full border px-2 py-[3px] text-[9.5px] transition-colors',
+              index === phases.length - 1
+                ? 'border-[#c7d2fe] bg-accent-soft font-medium text-accent'
+                : 'border-rule bg-white text-ink-3 hover:border-accent hover:text-ink'
+            ].join(' ')}
+            title={p.headline}
+          >
+            {p.headline.length > 10 ? `${p.headline.slice(0, 10)}…` : p.headline}
+            <span className="ml-1 opacity-60">{p.date.slice(5)}</span>
+          </button>
+        ))}
       </div>
 
       {newCount > 0 && seenAt && (
@@ -160,9 +143,9 @@ export function TimelineCard({
         <span className="ml-auto">共 {nodeCount} 个节点</span>
       </div>
 
-      <ol className="px-3.5 pb-1 pt-1">
+      <ol ref={list} className="px-3.5 pb-1 pt-1">
         {visible.map(({ phase: p, index }) => (
-          <li key={`${p.date}-${index}`} id={`timeline-phase-${index}`} className="relative py-2 pl-4">
+          <li key={`${p.date}-${index}`} data-phase={index} className="relative py-2 pl-4">
             <span className="absolute left-0 top-[13px] h-1.5 w-1.5 rounded-full bg-accent" />
             {index !== 0 && <span className="absolute bottom-[-8px] left-[2.5px] top-[20px] w-px bg-rule" />}
             <div className="flex flex-wrap items-baseline gap-x-1.5">
@@ -251,7 +234,7 @@ export function TimelineCard({
           onClick={() =>
             window.dispatchEvent(
               new CustomEvent('meerkat:open-timeline', {
-                detail: { timeline, ...(storyId ? { storyId } : {}), ...(tracking ? { tracking } : {}) }
+                detail: { timeline, storyId }
               })
             )
           }
@@ -261,14 +244,9 @@ export function TimelineCard({
         </button>
       </div>
 
-      {(tracking || stopped) && storyId && (
+      {storyId && (
         <div className="mx-3.5 flex items-center gap-2 border-t border-rule/70 py-2 text-[9.5px] text-ink-3">
-          <span className={stopped ? '' : 'font-medium text-accent'}>{stopped ? '已停止跟踪' : '● 跟踪中'}</span>
-          {!stopped && (
-            <button onClick={() => void stop()} className="ml-auto hover:text-alert hover:underline">
-              停止跟踪
-            </button>
-          )}
+          <TimelineTracking storyId={storyId} />
         </div>
       )}
     </div>

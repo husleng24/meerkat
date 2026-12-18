@@ -1,7 +1,7 @@
 /**
  * 把「两期简报的 markdown」适配成 core 的对比入参。
  *
- * 解析在渲染层做（parseBrief），判定在 core 做（compareBriefs）；
+ * 解析在应用层做（parseBrief），判定在 core 做（compareBriefs）；
  * 这里只负责搬运，不放任何判定逻辑。
  */
 import {

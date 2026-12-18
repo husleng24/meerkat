@@ -10,7 +10,7 @@
 import type { Store } from '../core/ports/store'
 import type { Item } from '../core/domain/types'
 import type { ChatMessage } from '../core/ports/chat'
-import { overlap, tokenize } from './text-match'
+import { overlap, tokenize } from '../core/pipeline/text-match'
 
 export interface TimelineItemRef {
   id: string
@@ -140,29 +140,23 @@ export interface RelatedResult {
   groups: Array<{ main: Item; ids: string[] }>
 }
 
-/** 用实体词在本地全量条目里找相关新闻；目标条目始终排在最前 */
+/** Explicit event members replace keyword search. Keep the selected article even under a tight limit. */
 export function collectRelatedItems(
   store: Store,
-  input: { itemId: string; text?: string; aliases?: string[]; limit?: number }
+  input: { itemId: string; topicId?: string; memberIds?: string[]; text?: string; aliases?: string[]; limit?: number }
 ): RelatedResult {
-  const target = store.items.get(input.itemId)
+  const selected = store.items.representatives(input.memberIds ?? [input.itemId], input.topicId)
+  const target = selected.get(input.itemId)
   if (!target) return { items: [], keywords: [], groups: [] }
 
   // 标题里抽的实体 + 跟踪时生成的别名（中英文/换说法），最多 10 个，避免查询爆炸
   const keywords = [...new Set([...extractKeywords(target.title, input.text ?? ''), ...(input.aliases ?? [])])]
     .filter((k) => k.trim().length >= 2)
     .slice(0, 10)
-  const byId = new Map<string, Item>([[target.id, target]])
-  for (const kw of keywords) {
-    // 关键词至少 3 字才走 FTS，短词由 store 退化为 LIKE
-    for (const hit of store.items.search(kw, { limit: 50, sort: 'time' })) {
-      if (!byId.has(hit.id)) byId.set(hit.id, hit)
-    }
-  }
-
-  const items = [...byId.values()]
+  const related = input.memberIds ? [...selected.values()] : store.items.relatedReports(keywords, input.topicId)
+  const others = related.filter(item => item.id !== target.id)
     .sort((a, b) => (b.publishedAt ?? b.fetchedAt) - (a.publishedAt ?? a.fetchedAt))
-    .slice(0, input.limit ?? 60)
+  const items = [target, ...others].slice(0, input.limit ?? 60)
 
   return { items, keywords, groups: mergeDuplicates(items) }
 }

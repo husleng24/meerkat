@@ -1,7 +1,10 @@
 import { useState } from 'react'
 import type { BriefItem, BriefLink } from '../lib/parseBrief'
 import type { BriefTraceEntryPayload, DecisionNotePayload } from '../lib/ipc-types'
+import type { DecisionDraft } from '../lib/useDecisions'
 import { CLAIM_LABEL, classifyClaim } from '../../../app/trust'
+import { WatchControl } from './WatchControl'
+import { useWatchCoverage } from '../lib/useWatchCoverage'
 
 /**
  * 同一来源常被引用多次（模型给的是不同 URL）。
@@ -24,6 +27,10 @@ interface Props {
   trace?: BriefTraceEntryPayload
   /** 用户写下的判断；没有就是还没判断过 */
   decision?: DecisionNotePayload
+  tracking?: { topicId: string; itemId: string }
+  initialDraft?: DecisionDraft
+  isCurrentDraft?: (draft: DecisionDraft) => boolean
+  onDraftChange?: (draft?: DecisionDraft) => void
   onSaveDecision?: (note: string) => Promise<{ ok: boolean; error?: string }>
   onRemoveDecision?: () => Promise<void>
   selected: boolean
@@ -32,11 +39,12 @@ interface Props {
   read: boolean
   lead?: boolean
   onSelect: () => void
-  onToggleSave: () => void
-  onToggleHide: () => void
+  onToggleSave?: () => void
+  onToggleHide?: () => void
   onOpen: () => void
+  onRead?: () => void
   /** 有 itemId 时才给评论入口 */
-  onComment?: () => void
+  onComment?: (topicId?: string) => void
 }
 
 /**
@@ -49,6 +57,10 @@ export function ItemCard({
   item,
   trace,
   decision,
+  tracking,
+  initialDraft,
+  isCurrentDraft,
+  onDraftChange,
   onSaveDecision,
   onRemoveDecision,
   selected,
@@ -60,22 +72,32 @@ export function ItemCard({
   onToggleSave,
   onToggleHide,
   onOpen,
+  onRead,
   onComment
 }: Props): React.JSX.Element {
-  const [editingDecision, setEditingDecision] = useState(false)
-  const [decisionDraft, setDecisionDraft] = useState('')
+  const [draft, setDraft] = useState(initialDraft)
   const [decisionError, setDecisionError] = useState('')
+  const coverage = useWatchCoverage(tracking, 'lazy')
+  const topicId = coverage.selected?.id ?? tracking?.topicId
 
-  const submitDecision = async (): Promise<void> => {    const note = decisionDraft.trim()
+  const updateDraft = (note: string | undefined): void => {
+    const next = note === undefined ? undefined : { note }
+    setDraft(next)
+    onDraftChange?.(next)
+    setDecisionError('')
+  }
+
+  const submitDecision = async (): Promise<void> => {
+    if (!draft || !onSaveDecision) return
+    const note = draft.note.trim()
     if (!note) {
       setDecisionError('写一句你的判断')
       return
     }
-    if (!onSaveDecision) return
     const r = await onSaveDecision(note)
+    if (isCurrentDraft && !isCurrentDraft(draft)) return
     if (r.ok) {
-      setEditingDecision(false)
-      setDecisionError('')
+      updateDraft(undefined)
     } else {
       setDecisionError(r.error ?? '保存失败')
     }
@@ -103,6 +125,9 @@ export function ItemCard({
   return (
     <article
       id={`item-${item.key}`}
+      data-item-id={tracking?.itemId}
+      data-item-title={item.title}
+      data-topic-id={topicId}
       onClick={onSelect}
       className={[
         'card card-hover group relative cursor-default px-[18px]',
@@ -147,7 +172,7 @@ export function ItemCard({
               href={l.url}
               target="_blank"
               rel="noreferrer"
-              onClick={(e) => e.stopPropagation()}
+              onClick={onRead}
               className="text-accent/90 hover:text-accent hover:underline"
             >
               {l.count > 1 ? `${l.label} ×${l.count}` : l.label}
@@ -156,20 +181,24 @@ export function ItemCard({
         </span>
         <span className="ml-auto flex items-center gap-3">
           {onComment && (
-            <IconButton label="评论 · @agent 整理时间线" onClick={onComment}>
+            <IconButton label="评论 · @agent 整理时间线" onClick={() => onComment(topicId)}>
               💬
             </IconButton>
           )}
           <span className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <IconButton label={saved ? '取消收藏' : '收藏 (s)'} active={saved} onClick={onToggleSave}>
-              {saved ? '★' : '☆'}
-            </IconButton>
+            {onToggleSave && (
+              <IconButton label={saved ? '取消收藏' : '收藏 (s)'} active={saved} onClick={onToggleSave}>
+                {saved ? '★' : '☆'}
+              </IconButton>
+            )}
             <IconButton label="打开原文 (o)" onClick={onOpen}>
               ↗
             </IconButton>
-            <IconButton label="隐藏 (h)" onClick={onToggleHide}>
-              ✕
-            </IconButton>
+            {onToggleHide && (
+              <IconButton label="隐藏 (h)" onClick={onToggleHide}>
+                ✕
+              </IconButton>
+            )}
           </span>
           {saved && <span className="font-medium text-accent/80">★ 已收藏</span>}
           {read && <span className="text-accent/70">已读</span>}
@@ -196,21 +225,21 @@ export function ItemCard({
         </details>
       )}
 
-      {(onSaveDecision || decision) && (
+      {(onSaveDecision || decision || tracking) && (
         <div
-          className="mt-2 border-t border-cream/70 pt-2 text-[11px] leading-5 text-ink-2"
+          className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-t border-cream/70 pt-2 text-[11px] leading-5 text-ink-2"
           onClick={(e) => e.stopPropagation()}
         >
-          {editingDecision ? (
-            <div>
+          {draft ? (
+            <div className="w-full">
               <textarea
                 autoFocus
                 rows={2}
                 maxLength={2000}
-                value={decisionDraft}
-                onChange={(e) => setDecisionDraft(e.target.value)}
+                value={draft.note}
+                onChange={(e) => updateDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') setEditingDecision(false)
+                  if (e.key === 'Escape') updateDraft(undefined)
                   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void submitDecision()
                 }}
                 placeholder="我的判断：这件事会改变什么？我准备做什么？"
@@ -223,14 +252,14 @@ export function ItemCard({
                 >
                   保存判断
                 </button>
-                <button onClick={() => setEditingDecision(false)} className="text-[10.5px] text-ink-3 hover:text-ink">
+                <button onClick={() => updateDraft(undefined)} className="text-[10.5px] text-ink-3 hover:text-ink">
                   取消
                 </button>
                 {decision && onRemoveDecision && (
                   <button
                     onClick={() => {
                       void onRemoveDecision()
-                      setEditingDecision(false)
+                      updateDraft(undefined)
                     }}
                     className="ml-auto text-[10.5px] text-ink-3 hover:text-alert"
                   >
@@ -241,14 +270,11 @@ export function ItemCard({
               </div>
             </div>
           ) : decision ? (
-            <div className="flex items-start gap-2">
+            <div className="flex w-full items-start gap-2">
               <span className="shrink-0 font-medium text-accent">我的判断</span>
               <span className="min-w-0 flex-1 whitespace-pre-wrap text-ink-2">{decision.note}</span>
               <button
-                onClick={() => {
-                  setDecisionDraft(decision.note)
-                  setEditingDecision(true)
-                }}
+                onClick={() => updateDraft(decision.note)}
                 className="shrink-0 text-[10.5px] text-ink-3 hover:text-accent"
               >
                 编辑
@@ -256,15 +282,13 @@ export function ItemCard({
             </div>
           ) : (
             <button
-              onClick={() => {
-                setDecisionDraft('')
-                setEditingDecision(true)
-              }}
+              onClick={() => updateDraft('')}
               className="text-[10.5px] text-ink-3 hover:text-accent"
             >
               ＋ 记下我的判断
             </button>
           )}
+          {tracking && !draft && <WatchControl key={tracking.topicId} target={tracking} coverage={coverage} judgment={decision?.note} />}
         </div>
       )}
     </article>

@@ -30,6 +30,7 @@ interface ActiveShare {
 
 const TTL_MS = 30 * 60_000
 let active: ActiveShare | null = null
+let generation = 0
 
 function lanIp(): string {
   for (const list of Object.values(networkInterfaces())) {
@@ -48,6 +49,7 @@ function closeActive(): void {
 }
 
 export function stopShare(): void {
+  generation++
   closeActive()
 }
 
@@ -58,6 +60,7 @@ export function shareUrl(): string | undefined {
 /** 开始/替换当前分享页；内容只留在内存，不写盘。 */
 export async function startShare(input: ShareInput): Promise<ShareSession> {
   if (!input.html.trim()) return { ok: false, error: '没有可分享的简报内容' }
+  const request = ++generation
   closeActive()
   const token = randomBytes(16).toString('hex')
   const html = input.html
@@ -81,6 +84,11 @@ export async function startShare(input: ShareInput): Promise<ShareSession> {
       server.once('error', reject)
       server.listen(0, '0.0.0.0', () => resolve())
     })
+    // 等待监听期间可能已经换稿、停止或重新发起分享。
+    if (request !== generation) {
+      server.close()
+      return { ok: false, error: '分享已停止' }
+    }
     const expiresAt = Date.now() + TTL_MS
     const timer = setTimeout(() => closeActive(), TTL_MS)
     timer.unref?.()

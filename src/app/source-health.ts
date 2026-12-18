@@ -60,11 +60,18 @@ export function sortByHealth(sources: Source[]): Source[] {
   })
 }
 
-/** 失效源的替代建议：同类源里最健康的一个，作为"换成谁"的提示 */
+export function canReplaceSource(from: Source, to: Source): boolean {
+  return from.id !== to.id && from.kind === to.kind && to.enabled && healthOf(to) === 'ok'
+}
+
+/** 同类健康源中优先推荐同一板块，再按平均条数排序。 */
 export function suggestReplacement(failing: Source, all: Source[]): Source | undefined {
   return all
-    .filter((s) => s.id !== failing.id && s.kind === failing.kind && healthOf(s) === 'ok' && s.enabled)
-    .sort((a, b) => (b.avgItems ?? 0) - (a.avgItems ?? 0))[0]
+    .filter((s) => canReplaceSource(failing, s))
+    .sort((a, b) => {
+      const sameBucket = Number(b.bucketHint === failing.bucketHint) - Number(a.bucketHint === failing.bucketHint)
+      return sameBucket || (b.avgItems ?? 0) - (a.avgItems ?? 0)
+    })[0]
 }
 
 export interface ProbeResult {

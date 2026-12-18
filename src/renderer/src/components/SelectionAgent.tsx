@@ -5,6 +5,7 @@ interface SelectionState {
   top: number
   left: number
   itemId?: string
+  topicId?: string
   title?: string
 }
 
@@ -55,6 +56,7 @@ export function SelectionAgent(): React.JSX.Element | null {
         top: Math.min(window.innerHeight - 52, Math.max(8, rect.bottom + 8)),
         left: Math.min(window.innerWidth - width - 8, Math.max(8, rect.left)),
         ...(card?.dataset.itemId ? { itemId: card.dataset.itemId } : {}),
+        ...(card?.dataset.topicId ? { topicId: card.dataset.topicId } : {}),
         ...(card?.dataset.itemTitle ? { title: card.dataset.itemTitle } : {})
       })
     }
@@ -102,6 +104,7 @@ export function SelectionAgent(): React.JSX.Element | null {
           text: state.text,
           mode,
           ...(state.itemId ? { itemId: state.itemId } : {}),
+          ...(state.topicId ? { topicId: state.topicId } : {}),
           ...(state.title ? { title: state.title } : {})
         }
       })

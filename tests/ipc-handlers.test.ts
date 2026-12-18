@@ -2,7 +2,9 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dialog } from 'electron'
+import { BrowserWindow, dialog } from 'electron'
+import Database from 'better-sqlite3'
+import { LATEST_VERSION } from '../src/adapters/store-sqlite/schema'
 
 /**
  * IPC 边界测试。
@@ -77,7 +79,7 @@ vi.mock('electron', () => {
 })
 
 // mock 必须在 import 之前生效，所以这里的 import 是"晚绑定"的
-const { initStore, registerIpc, closeStore } = await import('../src/main/ipc')
+const { initStore, registerIpc, closeStore, getStore } = await import('../src/main/ipc')
 const { beginRun, endRun, resetRunControl } = await import('../src/main/run-control')
 
 const dir = mkdtempSync(join(tmpdir(), 'meerkat-ipc-'))
@@ -97,6 +99,43 @@ beforeAll(() => {
 afterAll(() => {
   closeStore()
   rmSync(dir, { recursive: true, force: true })
+})
+
+describe('周回顾与视频归属边界', () => {
+  it('周回顾通过独立入口返回整个业务周快照', () => {
+    expect(call('review:week')).toMatchObject({ decisions: [], eventNotes: [], briefCount: 0, activeDays: 0 })
+  })
+
+  it('列表与缓存均要核对归属，错配在请求字幕或模型前拦截', async () => {
+    const youtube = await import('../src/adapters/youtube/creator')
+    const mocked = vi.spyOn(youtube, 'fetchCreatorVideos').mockImplementation(async (id) => [
+      { videoId: id + '001', title: '视频' + id, url: 'https://youtube.com/watch?v=' + id + '001' }
+    ])
+    const store = getStore()!
+    const creators = ['ca', 'cb']
+    try {
+      for (const id of creators) {
+        store.videos.upsertCreator({ id, channelId: id, name: '博主' + id, createdAt: 1, updatedAt: 1 })
+        const list = await call('videos:list', id)
+        expect(list.videos[0]).toMatchObject({ creatorId: id, videoId: id + '001' })
+      }
+      const report = {
+        id: 'r1', videoId: 'ca001', creatorId: 'ca', title: '视频甲', url: 'https://youtube.com/watch?v=ca001',
+        transcriptMd: '字幕', summaryMd: '摘要', createdAt: 1, updatedAt: 1, model: 'test'
+      }
+      store.videos.saveReport(report)
+      const pair = { creatorId: 'ca', videoId: 'ca001' }
+      expect(await call('videos:generate', pair)).toMatchObject({ ok: true, report: { creatorId: 'ca' } })
+      expect(await call('videos:generate', { ...report, creatorId: 'cb' })).toMatchObject({ ok: false, error: expect.stringContaining('归属') })
+      expect(await call('videos:generate', { ...pair, videoId: 'cb001' })).toMatchObject({ ok: false, error: expect.stringContaining('归属') })
+      store.videos.saveReport({ ...report, id: 'r2', videoId: 'cb001' })
+      expect(await call('videos:generate', { creatorId: 'cb', videoId: 'cb001' })).toMatchObject({ ok: false, error: expect.stringContaining('归属') })
+      expect(mocked).toHaveBeenCalledTimes(2)
+    } finally {
+      mocked.mockRestore()
+      for (const id of creators) store.videos.removeCreator(id)
+    }
+  })
 })
 
 describe('IPC：领域与主题的两层结构', () => {
@@ -151,12 +190,59 @@ describe('IPC：领域与主题的两层结构', () => {
     for (const key of ['items', 'briefs', 'read', 'saved', 'failingSources', 'totalSources', 'schemaVersion']) {
       expect(typeof r[key], key).toBe('number')
     }
-    expect(r.schemaVersion).toBe(19)
+    expect(r.schemaVersion).toBe(LATEST_VERSION)
   })
 
   it('sources:exportPack 取消保存时不写文件', async () => {
     const r = (await call('sources:exportPack', { scope: 'all' })) as { ok: boolean; canceled?: boolean }
     expect(r).toEqual({ ok: false, canceled: true })
+  })
+
+  it('旧库频道重复时在选择保存路径前提示两条记录和保留主题归属的办法', async () => {
+    const { sources } = getStore()!
+    const channel = {
+      kind: 'youtube', tier: 2, bucketHint: 'video', channelId: 'UC' + 'k'.repeat(22),
+      enabled: true, failStreak: 0
+    } as const
+    sources.upsert({ ...channel, id: 'old-channel', name: '旧频道' })
+    sources.upsert({ ...channel, id: 'alias', name: '别名频道' })
+    const dialogSpy = vi.spyOn(dialog, 'showSaveDialog')
+    try {
+      const result = await call('sources:exportPack', { scope: 'all' })
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain('频道重复')
+      expect(result.error).toContain('旧频道')
+      expect(result.error).toContain('别名频道')
+      expect(result.error).toContain('主题')
+      expect(dialogSpy).not.toHaveBeenCalled()
+    } finally {
+      dialogSpy.mockRestore()
+      sources.remove('alias')
+      sources.remove('old-channel')
+    }
+  })
+
+  it('导出前按 UTF-8 字节数检查导入上限，避免保存后无法恢复', async () => {
+    const { sources, topics } = getStore()!
+    const records = Array.from({ length: 200 }, (_, i) => ({
+      id: '源'.repeat(72) + i, name: '订阅' + i, kind: 'rss', tier: 2, bucketHint: 'product',
+      url: 'https://example.org/' + i, enabled: true, failStreak: 0
+    } as const))
+    const subscriptions = vi.spyOn(sources, 'list').mockReturnValue(records)
+    const template = topics.get('ai')!
+    const selected = vi.spyOn(topics, 'list').mockReturnValue(Array.from({ length: 50 }, (_, i) => ({
+      ...template, id: 't' + i, name: '主题' + i
+    })))
+    const ids = vi.spyOn(topics, 'sourceIds').mockReturnValue(records.map((s) => s.id))
+    const save = vi.spyOn(dialog, 'showSaveDialog')
+    try {
+      expect(await call('sources:exportPack', { scope: 'all' })).toMatchObject({
+        ok: false, error: expect.stringContaining('2 MB')
+      })
+      expect(save).not.toHaveBeenCalled()
+    } finally {
+      for (const spy of [subscriptions, selected, ids, save]) spy.mockRestore()
+    }
   })
 
   it('sources:importPack 取消打开时安全返回', async () => {
@@ -246,6 +332,45 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     }
   })
 
+  it('同一卡片跨期仍按当期引用的条目操作，旧稿精确反查，不被 2001 条高分新闻挤掉', () => {
+    const store = getStore()!
+    const topicId = 'card-ids'
+    const now = Date.now()
+    const url = 'https://example.org/original'
+    const original = {
+      id: 'old-item', title: '原报道', sourceId: topicId, url, summary: '', bucket: 'product' as const,
+      score: 1, formulaVersion: 1, alsoIn: [], publishedAt: now - 13 * 86400_000, fetchedAt: now - 10
+    }
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '卡片归属' })
+    store.sources.upsert({ id: topicId, name: '卡片来源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
+    try {
+      store.items.upsertMany([
+        original,
+        { ...original, id: 'replacement', title: '同地址更新稿', fetchedAt: now + 1 },
+        { ...original, id: 'low-score', url: 'https://example.org/low', publishedAt: now },
+        ...Array.from({ length: 2001 }, (_, i) => ({
+          ...original, id: 'hot-' + i, score: 100, url: 'https://example.org/hot/' + i, publishedAt: now
+        }))
+      ])
+      const irJson = JSON.stringify({
+        version: 1, cited: [{ itemId: original.id, title: original.title, url, urls: [url],
+          sourceName: '卡片来源', tier: 1, score: 1, alsoIn: [] }]
+      })
+      const base = { topicId, model: 'test', createdAt: now, tokensIn: 0, tokensOut: 0 }
+      store.briefs.save({ ...base, date: '2026-12-17', id: 'legacy', markdown: '## 产品\n- **旧稿** [来源](https://example.org/low)' })
+      store.briefs.save({ ...base, date: '2026-12-18', id: 'traced', markdown: '## 产品\n- **原报道** [来源](' + url + ')', irJson })
+      expect(call('brief:latest', topicId).urlToId).toEqual({ [url]: original.id })
+      expect(call('brief:get', { topicId, date: '2026-12-17' }).urlToId).toEqual({ 'https://example.org/low': 'low-score' })
+      const unread = () => call('topics:list').find((t: { id: string }) => t.id === topicId).unreadCount
+      expect(unread()).toBe(1)
+      expect(call('flags:set', { itemId: original.id, patch: { isRead: true } })).toEqual({ ok: true })
+      expect(unread()).toBe(0)
+    } finally {
+      store.topics.remove(topicId)
+      store.sources.remove(topicId)
+    }
+  })
+
   it('flags:set 拒绝非对象与空 patch', () => {
     expect(call('flags:set', 'not-an-object')).toEqual({ ok: false, error: '参数非法' })
     expect(call('flags:set', null)).toEqual({ ok: false, error: '参数非法' })
@@ -282,6 +407,30 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     })
   })
 
+  it.each([
+    ['youtube', 'UC' + 'z'.repeat(22), 'https://www.youtube.com/channel/UC' + 'z'.repeat(22), 'UC' + 'w'.repeat(22)],
+    ['rss', 'https://news.example/feed', 'https://NEWS.example/feed/?utm_medium=email', 'https://news.example/other']
+  ])('手工新增和编辑 %s 共用订阅判定，改名与不同订阅同名不受影响', (kind, url, alias, other) => {
+    const input = { name: '订阅一', kind, tier: 2, bucketHint: 'product', url }
+    const first = call('sources:add', input)
+    const second = call('sources:add', { ...input, url: other })
+    expect(first.ok && second.ok).toBe(true)
+    const { sources } = getStore()!
+    const before = sources.list()
+    try {
+      expect(call('sources:add', { ...input, name: '另一个名称', url: alias })).toMatchObject({
+        ok: false, error: expect.stringContaining('订阅一')
+      })
+      expect(call('sources:update', { ...input, id: second.id, url: alias })).toMatchObject({ ok: false })
+      expect(sources.list()).toEqual(before)
+      expect(call('sources:update', { ...input, id: first.id, name: '改名后', url: alias })).toEqual({ ok: true })
+    } finally {
+      for (const s of sources.list()) {
+        if (s.id === first.id || s.id === second.id || s.name === '另一个名称') sources.remove(s.id)
+      }
+    }
+  })
+
   it('sources:add 拒绝缺字段与超长名字', () => {
     expect(call('sources:add', {})).toEqual({ ok: false, error: '参数非法' })
     expect(
@@ -292,6 +441,59 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
   it('sources:remove 拒绝空 id / 非字符串', () => {
     expect(call('sources:remove', '')).toEqual({ ok: false, error: '参数非法' })
     expect(call('sources:remove', 42)).toEqual({ ok: false, error: '参数非法' })
+  })
+
+  it('永久删除来源后通知已打开的简报重新加载可操作的条目', () => {
+    const store = getStore()!
+    const id = 'removed-while-open'
+    store.sources.upsert({ id, name: '临时来源', kind: 'rss', tier: 1, enabled: true, failStreak: 0, bucketHint: 'product' })
+    store.items.upsertMany([{ id, sourceId: id, title: '已打开的卡片', url: 'https://example.org/removed',
+      summary: '', bucket: 'product', score: 1, formulaVersion: 1, alsoIn: [], fetchedAt: Date.now() }])
+    const send = vi.fn(() => expect(store.items.get(id)).toBeUndefined())
+    const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow
+    const windows = vi.spyOn(BrowserWindow, 'getAllWindows').mockReturnValue([win])
+    try {
+      expect(call('sources:remove', id)).toEqual({ ok: true, action: 'delete' })
+      expect(send).toHaveBeenCalledWith('brief:updated')
+      expect(call('sources:remove', id).ok).toBe(false)
+      expect(send).toHaveBeenCalledOnce()
+    } finally {
+      windows.mockRestore()
+      store.sources.remove(id)
+    }
+  })
+
+  it('删除预览拒绝无效编号，返回实际清除范围', () => {
+    expect(call('sources:removalImpact', '')).toBeNull()
+    expect(call('topics:removalImpact', 'no-such-topic')).toBeNull()
+    expect(call('topics:removalImpact', 'ai')).toEqual({ briefs: 0, evaluations: 0, threads: 0, stories: 0 })
+  })
+
+  it('预览后新增判断和收藏时仍自动归档，回顾能读到原始标题、链接、日期和源名称', () => {
+    const store = getStore()!
+    const id = 'archive-fixture'
+    const url = 'https://example.com/archive'
+    const publishedAt = Date.now() - 1000
+    store.sources.upsert({ id, name: '归档测试源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
+    try {
+      store.items.upsertMany([{
+        id, sourceId: id, title: '原始标题', url, publishedAt, summary: '', bucket: 'product',
+        score: 1, formulaVersion: 1, alsoIn: [], fetchedAt: Date.now()
+      }])
+      expect(call('sources:removalImpact', id).action).toBe('delete')
+      expect(call('sources:recentTitles', id)).toEqual(['原始标题'])
+      expect(call('decisions:save', { itemId: id, note: '后续核实' }).ok).toBe(true)
+      store.flags.set(id, { isSaved: true })
+      expect(call('sources:remove', id)).toEqual({ ok: true, action: 'archive' })
+      expect(call('decisions:recent')).toContainEqual(expect.objectContaining({
+        itemId: id, title: '原始标题', url, publishedAt, sourceName: '归档测试源', note: '后续核实'
+      }))
+      expect(call('flags:get', [id])[id].isSaved).toBe(true)
+    } finally {
+      store.decisions.remove(id)
+      if (store.items.get(id)) store.flags.set(id, { isSaved: false })
+      store.sources.remove(id)
+    }
   })
 
   it('key:set 拒绝空值与超长值', () => {
@@ -375,11 +577,30 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     expect(call('topics:remove', 'ai')).toEqual({ ok: false, error: '至少要保留一个主题' })
   })
 
+  it('正在生成简报时禁止删除相应主题，防止旧任务写回已删除的简报', () => {
+    const id = 'running-topic'
+    expect(call('topics:create', { id, name: '正在成稿', sourceIds: [] }).ok).toBe(true)
+    const handle = beginRun({ topicId: id, kind: 'compose' })!
+    try {
+      expect(call('topics:remove', id).ok).toBe(false)
+    } finally {
+      endRun(handle)
+    }
+    expect(call('topics:remove', id)).toEqual({ ok: true })
+  })
+
   it('topics:setSources 拒绝不存在的主题', () => {
     expect(call('topics:setSources', { topicId: 'nope', sourceIds: [] })).toEqual({
       ok: false,
       error: '主题不存在'
     })
+  })
+
+  it('替换请求缺少原源、候选或指定主题时不改变现有归属', () => {
+    const before = call('topics:sourceIds', 'ai')
+    expect(call('topics:replaceSource', { topicId: 'ai', toId: 'target' })).toEqual({ ok: false, error: '参数非法' })
+    expect(call('topics:replaceSource', { topicId: 'ai', fromId: 'missing', toId: 'target' }).ok).toBe(false)
+    expect(call('topics:sourceIds', 'ai')).toEqual(before)
   })
 
   it('run:cancel 在空闲时返回 cancelled:false', () => {
@@ -433,6 +654,8 @@ describe('IPC：首启引导', () => {
     expect(status.completedVersion).toBe(0)
 
     expect(call('onboarding:complete', 'nope')).toEqual({ ok: false, error: '参数非法' })
+    expect(call('onboarding:complete', { skipped: false })).toEqual({ ok: false, error: '参数非法' })
+    expect(call('onboarding:complete', {})).toEqual({ ok: false, error: '参数非法' })
     expect(await call('onboarding:start', null)).toEqual({ ok: false, error: '参数非法' })
     expect(await call('onboarding:start', { topicId: 'nope' })).toEqual({
       ok: false,
@@ -440,6 +663,63 @@ describe('IPC：首启引导', () => {
     })
     // 失败路径不能写完成标记
     expect((call('onboarding:get') as { shouldShow: boolean }).shouldShow).toBe(true)
+  })
+
+  async function mockFirstRunRetries() {
+    const { RunCancelledError } = await import('../src/app/run-cancel')
+    const daily = await import('../src/main/daily')
+    return vi.spyOn(daily, 'runDaily')
+      .mockRejectedValueOnce(new Error('网络连接失败'))
+      .mockRejectedValueOnce(new RunCancelledError('collect'))
+      .mockResolvedValueOnce({
+        collect: { nKept: 2, nOk: 1, nSources: 1 },
+        linkCheck: { good: 2, total: 2 }, save: { write: true, reason: 'first', detail: '首次' }
+      } as Awaited<ReturnType<typeof daily.runDaily>>)
+  }
+
+  it('首跑拿锁不代表生成成功，失败、取消后仍引导，重试成功后才放行', async () => {
+    const store = getStore()!
+    const source = store.sources.list()[0]!
+    const original = store.topics.sourceIds('ai')
+    store.topics.setSources('ai', [source.id])
+    const run = await mockFirstRunRetries()
+    try {
+      expect(call('onboarding:get').sourcePreviews.ai).toEqual({ count: 1, examples: [source.name] })
+      for (const error of ['网络连接失败', '已取消']) {
+        expect(await call('onboarding:start', { topicId: 'ai' })).toEqual({ ok: false, error })
+        expect(call('onboarding:get').shouldShow).toBe(true)
+      }
+      expect(await call('onboarding:start', { topicId: 'ai' })).toMatchObject({ ok: true })
+      expect(call('onboarding:get').shouldShow).toBe(false)
+    } finally {
+      run.mockRestore()
+      store.topics.setSources('ai', original)
+      store.settings.set('onboarding.state', { version: 0, at: Date.now() })
+    }
+  })
+
+  it('首跑失败和取消后改选，仅成功的方向可以自动采集', async () => {
+    const store = getStore()!
+    const existing = store.sources.get('hn')
+    if (!existing) {
+      store.sources.upsert({ id: 'hn', name: '测试源', kind: 'hn', tier: 2, bucketHint: 'community', enabled: true, failStreak: 0 })
+    }
+    const run = await mockFirstRunRetries()
+    try {
+      for (const error of ['网络连接失败', '已取消']) {
+        expect(await call('onboarding:start', { topicId: 'chip' })).toEqual({ ok: false, error })
+        expect(store.topics.get('chip')?.enabled).toBe(false)
+      }
+      expect(await call('onboarding:start', { topicId: 'dev' })).toMatchObject({ ok: true })
+      expect(call('onboarding:get').shouldShow).toBe(false)
+      expect(store.topics.get('chip')?.enabled).toBe(false)
+      expect(store.topics.get('dev')?.enabled).toBe(true)
+    } finally {
+      run.mockRestore()
+      for (const id of ['dev', 'chip']) store.topics.remove(id)
+      if (!existing) store.sources.remove('hn')
+      store.settings.set('onboarding.state', { version: 0, at: Date.now() })
+    }
   })
 
   it('跳过写标记后不再出现', () => {
@@ -476,6 +756,688 @@ describe('IPC：运行状态', () => {
       expect(call('run:status')).toEqual({ running: false })
     } finally {
       resetRunControl()
+    }
+  })
+})
+
+describe('事件与个人记录共用稳定身份', () => {
+  it('跟踪摘要只读一次，展开才读旧进展和时间线，不拉取完整评论', () => {
+    const store = getStore()!
+    const topicId = 'watch-summary'
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '摘要' })
+    const fullMessages = vi.spyOn(store.chat, 'messages')
+    const ids = vi.spyOn(store.stories, 'itemIds')
+    const statements = vi.spyOn(Database.prototype, 'prepare')
+    try {
+      const timeline = { phases: [{ headline: '完成测试', date: '2026-12-17' }, { headline: '正式发布', date: '2026-12-18' }] }
+      const itemId = report('summary', 'a', 18)
+      store.chat.create({ id: 'history', topicId, title: '历史', scope: 'item', itemId, model: 'demo',
+        createdAt: 1, updatedAt: 1, archived: false })
+      for (let index = 0; index < 60; index++) {
+        const contextJson = index === 4 ? JSON.stringify({ timeline }) : index === 3 ? JSON.stringify({ timeline: { phases: [] } }) : '{'
+        store.chat.addMessage({ id: 'context-' + index, role: 'assistant', threadId: 'history', createdAt: index,
+          contextJson, content: '无关评论' })
+      }
+      for (let i = 0; i < 12; i++) {
+        const id = 'summary-' + i
+        store.stories.create({ id, topicId, itemId, title: '跟踪', query: 'Orbit', aliases: ['Orbit'],
+          status: 'active', threadId: i === 0 ? 'history' : undefined, missCount: 0, createdAt: 1, updatedAt: 1 })
+        store.stories.addItems(id, [itemId], 1)
+        for (let batchId = 1; batchId <= 8; batchId++) {
+          store.stories.addUpdate({ storyId: id, batchId, at: batchId + 1, kind: 'progress', reason: '发布', previous: '测试',
+            evidence: { itemId, title: '进展' + batchId, summary: '', url: 'https://example.org', sourceName: '来源' } })
+        }
+      }
+      statements.mockClear()
+      const result = call('stories:list').find((s: { id: string }) => s.id === 'summary-0')
+      const queryCount = statements.mock.calls.length
+      expect(queryCount).toBe(1)
+      expect(fullMessages).not.toHaveBeenCalled()
+      expect(ids).not.toHaveBeenCalled()
+      expect(result).toMatchObject({ itemCount: 1, nodeCount: 2, hasEarlier: true,
+        latestEvent: { title: '正式发布', date: '2026-12-18' }, updates: [{ batchId: 8, basisStatus: 'unknown' }] })
+      expect(JSON.stringify(result)).not.toContain('无关评论')
+      statements.mockClear()
+      expect(call('stories:history', { id: 'summary-0' }).map((u: { batchId: number }) => u.batchId)).toEqual([7, 6, 5, 4])
+      expect(statements).toHaveBeenCalledOnce()
+      expect(call('stories:history', { id: 42 })).toEqual([])
+      expect(call('stories:timeline', { id: 'summary-0' })).toEqual({ storyId: 'summary-0', timeline })
+      expect(fullMessages).not.toHaveBeenCalled()
+    } finally {
+      statements.mockRestore()
+      ids.mockRestore()
+      fullMessages.mockRestore()
+      store.topics.remove(topicId)
+    }
+  })
+
+  function report(entityId: string, suffix: string, day: number, subject = 'Orbit', sourceId = getStore()!.sources.list()[0]!.id) {
+    const s = getStore()!
+    const id = entityId + '-' + suffix
+    s.entities.upsert({ id: entityId, name: entityId, aliases: [entityId], kind: 'company', createdAt: 1, updatedAt: 1 })
+    s.items.upsertMany([{
+      id, sourceId, title: subject + ' launches', summary: '', url: 'https://example.org/' + id, bucket: 'product',
+      score: 1, formulaVersion: 1, alsoIn: [], fetchedAt: Date.UTC(2026, 11, 19), publishedAt: Date.UTC(2026, 11, day)
+    }])
+    s.entities.link(entityId, [id])
+    return id
+  }
+
+  const list = (entityId: string) => call('events:list', { entityId })
+  const note = (entityId: string, eventKey: string, text = '原判断') =>
+    call('events:noteSave', { entityId, eventKey, note: text })
+
+  it('条目可直接跟踪，校验归属、条件和已保存判断，重复启动不会覆盖设置', async () => {
+    const store = getStore()!
+    const topicId = 'watch-entry'
+    const sourceId = store.sources.list()[0]!.id
+    const itemId = report('watch-entry', 'a', 18, 'Orbit', sourceId)
+    const input = { itemId, topicId, watch: { mode: 'progress' } }
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '跟踪测试' })
+    try {
+      expect(call('stories:start', input).ok).toBe(false)
+      store.topics.setSources(topicId, [sourceId])
+      for (const watch of [{ mode: 'other' }, { mode: 'condition', condition: '  ' },
+        { mode: 'counter' }, { mode: 'condition', condition: '字'.repeat(161) }]) {
+        expect(call('stories:start', { ...input, watch }).ok).toBe(false)
+      }
+      expect(call('stories:start', { ...input, itemId: 'missing' }).ok).toBe(false)
+      expect(store.stories.list().filter((s) => s.topicId === topicId)).toHaveLength(0)
+      const { storyId } = call('stories:start', input)
+      expect(store.stories.get(storyId)).toMatchObject({ topicId, itemId, watch: input.watch, status: 'active' })
+      expect(store.stories.itemIds(storyId)).toEqual([itemId])
+      expect(call('stories:configure', { id: storyId, watch: { mode: 'counter' } }).ok).toBe(false)
+      expect(call('decisions:save', { itemId, note: 'Orbit 仍不支持 SAML' }).ok).toBe(true)
+      const watch = { mode: 'counter', condition: ' SAML ' }
+      expect(call('stories:configure', { id: storyId, watch }).ok).toBe(true)
+      expect(call('stories:start', input)).toMatchObject({ ok: true, existing: true, storyId })
+      expect(call('stories:list')).toContainEqual(expect.objectContaining({
+        id: storyId, judgment: 'Orbit 仍不支持 SAML', watch: { mode: 'counter', condition: 'SAML' }, updates: []
+      }))
+      const thread = call('chat:ensureItem', { topicId, itemId })
+      const { sendChatMessage } = await import('../src/main/chat')
+      const answer = await sendChatMessage(store, { keys: {} }, {
+        threadId: thread.id, text: '@agent 有实质进展再告诉我'
+      })
+      expect(answer.ok).toBe(true)
+      expect(store.stories.byThread(thread.id)?.id).toBe(storyId)
+      expect(store.stories.list().filter((s) => s.topicId === topicId)).toHaveLength(1)
+      expect(call('stories:configure', { id: 'missing', watch }).ok).toBe(false)
+    } finally {
+      store.topics.remove(topicId)
+      store.decisions.remove(itemId)
+    }
+  })
+
+  it('全局事件推荐唯一覆盖主题，提交时复核来源并允许主动选用其他主题', () => {
+    const store = getStore()!
+    const entityId = 'topic-coverage'
+    const sourceId = 'coverage-only'
+    const topicId = 'covered'
+    store.sources.upsert({ id: sourceId, name: '独立来源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '独立主题' })
+    store.topics.setSources(topicId, [sourceId])
+    const itemId = report(entityId, 'a', 18, 'Orbit', sourceId)
+    const { key } = list(entityId)[0]
+    const input = { entityId, key, topicId: 'ai' }
+    try {
+      expect(call('events:toStory', input)).toMatchObject({ ok: false })
+      expect(call('stories:coverage', input)).toMatchObject({ topicId, topics: expect.arrayContaining([
+        expect.objectContaining({ id: topicId, covered: 1, total: 1 }),
+        expect.objectContaining({ id: 'ai', covered: 0, total: 1 })
+      ]) })
+      expect(call('stories:coverage', { topicId: 'ai', itemId })?.topicId).toBe(topicId)
+      store.topics.setSources(topicId, [])
+      expect(call('events:toStory', { ...input, topicId })).toMatchObject({ ok: false })
+      expect(call('events:toStory', { ...input, allowUncovered: true })).toMatchObject({ ok: true })
+    } finally {
+      for (const s of store.stories.list().filter((s) => s.eventKey === key)) store.stories.remove(s.id)
+      store.topics.remove(topicId)
+      store.sources.remove(sourceId)
+    }
+  })
+
+  it('条目可从后续收录来源所属主题开启，原始主题不串稿', () => {
+    const store = getStore()!
+    const sourceId = 'coverage-secondary'
+    const itemId = report('coverage-secondary', 'a', 18)
+    const original = store.items.get(itemId)!
+    store.sources.upsert({ id: sourceId, name: '第二来源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
+    store.topics.upsert({ ...store.topics.get('ai')!, id: sourceId, name: '第二来源主题' })
+    store.topics.setSources(sourceId, [sourceId])
+    try {
+      store.items.upsertMany([{ ...original, sourceId, summary: '新的摘要' }])
+      expect(call('stories:start', { itemId, topicId: sourceId, watch: { mode: 'progress' } })).toMatchObject({ ok: true })
+      expect(store.items.get(itemId)).toMatchObject({ sourceId: original.sourceId, summary: original.summary })
+    } finally {
+      store.topics.remove(sourceId)
+      store.sources.remove(sourceId)
+    }
+  })
+
+  it('从事件启动按事件判断复查，不能借用第一篇报道的判断或重复订阅', () => {
+    const entityId = 'watch-event'
+    const itemId = report(entityId, 'a', 18)
+    const { key } = list(entityId)[0]
+    const input = { entityId, key, topicId: 'ai', watch: { mode: 'counter' } }
+    expect(call('decisions:save', { itemId, note: '仅关于条目' }).ok).toBe(true)
+    expect(call('events:toStory', input).ok).toBe(false)
+    expect(note(entityId, key, 'Orbit 尚未正式发布').ok).toBe(true)
+    const { storyId } = call('events:toStory', input)
+    expect(call('events:toStory', input)).toMatchObject({ ok: true, storyId, existing: true })
+    expect(call('stories:list')).toContainEqual(expect.objectContaining({
+      id: storyId, eventKey: key, judgment: 'Orbit 尚未正式发布', watch: input.watch
+    }))
+    expect(call('events:noteRemove', key).ok).toBe(true)
+    expect(call('stories:list').find((s: { id: string }) => s.id === storyId).judgment).toBeUndefined()
+  })
+
+  it('合并、拆分、恢复自动的每一步都避开已占用的首选键与回退键，列表与详情一致', () => {
+    const entityId = 'event-key-collision'
+    type Row = { key: string; items: { id: string }[] }
+    function check(count: number) {
+      const rows: Row[] = list(entityId)
+      expect(rows).toHaveLength(count)
+      expect(new Set(rows.map((row) => row.key)).size).toBe(count)
+      for (const { key, items } of rows) expect(call('events:get', { entityId, key }).items).toEqual(items)
+      return (id: string) => rows.find((row) => row.items.some((item) => item.id === id))!.key
+    }
+    function pair(subject: string, other: string, count: number) {
+      const id = report(entityId, subject, 18, 'Orbit for ' + subject)
+      const second = report(entityId, other, 18, other)
+      const keyFor = check(count + 1)
+      const key = keyFor(id)
+      expect(note(entityId, key, subject).ok).toBe(true)
+      expect(call('events:merge', { entityId, keys: [key, keyFor(second)] })).toMatchObject({ ok: true, key })
+      check(count)
+      return { key, id, second }
+    }
+    const first = pair('education', 'Autumn', 1)
+    const { key, id, second } = pair('finance', 'Winter', 2)
+    const split = call('events:split', { entityId, key, itemIds: [id] })
+    expect(split.ok).toBe(true)
+    check(3)
+    expect(call('events:deleteManual', split.key).ok).toBe(true)
+    const keyFor = check(3)
+    expect(keyFor(first.id)).toBe(first.key)
+    expect(keyFor(second)).toBe(key)
+    expect(call('events:get', { entityId, key }).note.note).toBe('finance')
+    expect(call('events:get', { entityId, key: keyFor(id) }).note).toBeFalsy()
+    expect(check(3)(id)).toBe(keyFor(id))
+  })
+
+  it.each(['无', '评论', '跟踪'])('删除判断后仅按实际引用保护手动成员，剩余引用为%s', (kind) => {
+    const entityId = 'event-unlock-' + kind
+    const topicId = 'event-unlock-' + ['无', '评论', '跟踪'].indexOf(kind)
+    const itemId = report(entityId, 'a', 18)
+    report(entityId, 'b', 17, 'Summer')
+    const keys = list(entityId).map((event: { key: string }) => event.key)
+    const { key } = call('events:merge', { entityId, keys })
+    expect(note(entityId, key).ok).toBe(true)
+    if (kind !== '无') {
+      const sourceIds = [getStore()!.items.get(itemId)!.sourceId]
+      expect(call('topics:create', { id: topicId, name: '事件引用', sourceIds }).ok).toBe(true)
+      if (kind === '评论') expect(call('chat:ensureEvent', { topicId, eventKey: key, title: '评论', itemId })).toBeTruthy()
+      if (kind === '跟踪') expect(call('events:toStory', { entityId, key, topicId }).ok).toBe(true)
+    }
+    expect(call('events:noteRemove', key).ok).toBe(true)
+    if (kind !== '无') {
+      expect(call('events:deleteManual', key).ok).toBe(false)
+      expect(call('entities:remove', entityId).ok).toBe(false)
+      expect(call('topics:remove', topicId).ok).toBe(true)
+    }
+    expect(list(entityId)).toMatchObject([{ key, manual: true, items: [{ id: itemId }, { id: entityId + '-b' }] }])
+    expect(call('events:deleteManual', key).ok).toBe(true)
+    expect(list(entityId)).toHaveLength(2)
+    expect(call('entities:remove', entityId).ok).toBe(true)
+  })
+
+  it('不再引用的旧快照允许删除实体、合并和整组拆分，合并保留仍有判断的一方', () => {
+    const entityId = 'event-remerge'
+    const ids = [report(entityId, 'a', 18), report(entityId, 'b', 17, 'Summer')]
+    const keys = list(entityId).map((event: { key: string }) => event.key)
+    for (const key of keys) expect(note(entityId, key).ok).toBe(true)
+    expect(call('events:noteRemove', keys[0]).ok).toBe(true)
+    expect(call('events:merge', { entityId, keys })).toMatchObject({ ok: true, key: keys[1] })
+    expect(call('events:noteRemove', keys[1]).ok).toBe(true)
+    expect(call('events:split', { entityId, key: keys[1], itemIds: ids }).ok).toBe(true)
+    const key = list(entityId)[0].key
+    expect(note(entityId, key).ok).toBe(true)
+    expect(call('events:noteRemove', key).ok).toBe(true)
+    expect(call('entities:remove', entityId).ok).toBe(true)
+  })
+
+  it('合并后写入又删除的判断不阻止撤销，旧键已被其他快照使用时则保留现状', () => {
+    const entityId = 'released-key-undo'
+    report(entityId, 'a', 18)
+    report(entityId, 'b', 17, 'Summer')
+    const merge = () => call('events:merge', { entityId, keys: list(entityId).map((row: { key: string }) => row.key) })
+    const undo = () => call('events:undoMerge', { entityId, historyId: call('events:mergeHistory')[0].id })
+    const temporary = merge()
+    expect(note(entityId, temporary.key).ok).toBe(true)
+    expect(call('events:noteRemove', temporary.key).ok).toBe(true)
+    expect(undo().ok).toBe(true)
+
+    const { key } = list(entityId)[0]
+    expect(note(entityId, key).ok).toBe(true)
+    expect(merge().key).toBe(key)
+    expect(call('events:noteRemove', key).ok).toBe(true)
+    report(entityId, 'c', 16, 'Winter')
+    expect(merge().ok).toBe(true)
+    const newest = report(entityId, 'd', 18)
+    expect(note(entityId, key, '新判断').ok).toBe(true)
+    expect(undo().ok).toBe(false)
+    expect(call('events:get', { entityId, key })).toMatchObject({ note: { note: '新判断' }, items: [{ id: newest }] })
+  })
+
+  it.each(['判断', '评论', '跟踪'])('只关联事件%s时，移除源也要保留全部事件成员', (kind) => {
+    const entityId = 'guard-' + kind
+    const sourceId = 'source-' + entityId
+    const s = getStore()!
+    s.sources.upsert({ id: sourceId, name: sourceId, kind: 'rss', tier: 3, bucketHint: 'product', enabled: true, failStreak: 0 })
+    const first = report(entityId, 'a', 18, 'Orbit', sourceId)
+    const second = report(entityId, 'b', 17)
+    const { key, title } = list(entityId)[0]
+    expect(call('sources:removalImpact', sourceId).action).toBe('delete')
+    if (kind === '判断') expect(note(entityId, key).ok).toBe(true)
+    if (kind === '评论') expect(call('chat:ensureEvent', { topicId: 'ai', eventKey: key, title, itemId: second })).toBeTruthy()
+    if (kind === '跟踪') expect(call('events:toStory', { entityId, key, topicId: 'ai' }).ok).toBe(true)
+    expect(call('sources:removalImpact', sourceId)).toMatchObject({ action: 'archive', linkedItems: 1 })
+    expect(call('sources:remove', sourceId)).toEqual({ ok: true, action: 'archive' })
+    expect(s.sources.get(sourceId)?.enabled).toBe(false)
+    const detail = call('events:get', { entityId, key })
+    expect(detail.items.map((i: { id: string }) => i.id)).toEqual([first, second])
+    if (kind === '判断') expect(detail.note.note).toBe('原判断')
+  })
+
+  it.each([true, false])('只剩归档素材的事件不再吸收同锚词的新报道，临时停用仍可补录（归档 %s）', (archive) => {
+    const entityId = archive ? 'archived-only' : 'paused-only'
+    const sourceId = 'site-' + entityId
+    const s = getStore()!
+    const source = { id: sourceId, name: sourceId, kind: 'rss', tier: 3, bucketHint: 'product', enabled: true, failStreak: 0 } as const
+    s.sources.upsert(source)
+    s.topics.setSources('ai', [...s.topics.sourceIds('ai'), sourceId])
+    const old = report(entityId, 'a', 18, 'Orbit for education', sourceId)
+    const { key } = list(entityId)[0]
+    expect(note(entityId, key, '只针对教育版').ok).toBe(true)
+    if (archive) expect(call('sources:remove', sourceId).action).toBe('archive')
+    else s.sources.upsert({ ...source, enabled: false })
+
+    const otherSource = s.sources.list().find(src => src.id !== sourceId && src.enabled)!
+    const fresh = report(entityId, 'b', 18, 'Orbit for finance', otherSource.id)
+    const original = call('events:get', { entityId, key })
+    expect(original.note.note).toBe('只针对教育版')
+    expect(original.items.map((i: { id: string }) => i.id).sort()).toEqual(archive ? [old] : [old, fresh])
+    if (archive) {
+      const second = list(entityId).find((event: { key: string }) => event.key !== key)
+      expect(call('events:get', { entityId, key: second.key }).note).toBeNull()
+    }
+  })
+
+  it('仅剩失效成员的旧快照仍保留事件键，同日同锚点的新报道不能继承判断', () => {
+    const entityId = 'lost-anchor'
+    const s = getStore()!
+    const itemId = report(entityId, 'new', 18)
+    const key = list(entityId)[0].key
+    const fallback = entityId + ':product:item:' + itemId
+    for (const eventKey of [key, fallback]) {
+      s.manualEvents.upsert({
+        id: eventKey, entityId, eventKey, title: '旧事件', event: 'product',
+        itemIds: ['missing'], createdAt: 1, updatedAt: 1
+      })
+      s.eventNotes.upsert({ eventKey, entityId, note: '仅针对旧稿', createdAt: 1, updatedAt: 1 })
+    }
+    const [replacement] = list(entityId)
+    expect(call('events:get', { entityId, key: replacement.key }).note).toBeNull()
+    expect(s.eventNotes.get(key)?.note).toBe('仅针对旧稿')
+  })
+
+  it('旧快照中已删除的条目不能充当原事件保留的最后一个成员', () => {
+    const entityId = 'partially-lost'
+    const itemId = report(entityId, 'a', 18)
+    const { key } = list(entityId)[0]
+    expect(note(entityId, key).ok).toBe(true)
+    const snapshots = getStore()!.manualEvents
+    snapshots.upsert({ ...snapshots.byKey(key)!, itemIds: [itemId, 'missing'] })
+    expect(call('events:split', { entityId, key, itemIds: [itemId] }).ok).toBe(false)
+    expect(call('events:get', { entityId, key }).note.note).toBe('原判断')
+  })
+
+  it.each(['判断', '评论', '跟踪'])('第一次写%s后补录前一天的报道，原入口和成员不漂移', (action) => {
+    const entityId = 'fixed-' + action
+    const first = report(entityId, 'first', 18)
+    const { key, title } = list(entityId)[0]
+    const comment = () => call('chat:ensureEvent', { topicId: 'ai', eventKey: key, title, itemId: first })
+    const saved = action === '判断' ? note(entityId, key)
+      : action === '评论' ? comment() : call('events:toStory', { entityId, key, topicId: 'ai' })
+    const earlier = report(entityId, 'earlier', 17)
+    const clusters = list(entityId)
+    expect(clusters).toHaveLength(1)
+    expect(clusters[0].key).toBe(key)
+    const detail = call('events:get', { entityId, key })
+    expect(detail.items.map((i: { id: string }) => i.id)).toEqual([first, earlier])
+    if (action === '判断') expect(detail.note.note).toBe('原判断')
+    if (action === '评论') expect(comment().id).toBe(saved.id)
+    if (action === '跟踪') expect(getStore()!.stories.get(saved.storyId)?.eventKey).toBe(key)
+    expect(getStore()!.manualEvents.list(entityId)[0]?.itemIds).toContain(first)
+  })
+
+  it('没有个人记录的自动事件仍可自由重新聚类', () => {
+    const entityId = 'unbound'
+    report(entityId, 'first', 18)
+    const key = list(entityId)[0].key
+    report(entityId, 'earlier', 17)
+    expect(list(entityId)[0].key).not.toBe(key)
+    expect(getStore()!.manualEvents.list(entityId)).toHaveLength(0)
+  })
+
+  it('已绑定的成员在最近 1000 条之外及别名变更后仍能从同一个入口找回', () => {
+    const entityId = 'older-anchor'
+    const id = report(entityId, 'a', 18)
+    const key = list(entityId)[0].key
+    expect(note(entityId, key).ok).toBe(true)
+    const s = getStore()!
+    const base = s.items.get(id)!
+    const more = Array.from({ length: 1001 }, (_, n) => ({
+      ...base, id: 'recent-' + n, title: '无关新闻', url: 'https://example.org/recent-' + n, publishedAt: base.publishedAt! + n + 1
+    }))
+    s.items.upsertMany(more)
+    s.entities.link(entityId, more.map((i) => i.id))
+    expect(call('events:get', { entityId, key }).note.note).toBe('原判断')
+    s.entities.clearLinks(entityId)
+    expect(call('events:get', { entityId, key }).items[0].id).toBe(id)
+  })
+
+  it('手动合并后同日期和标题的新报道不能冒用已绑定的事件键，撤销可恢复原判断', () => {
+    const entityId = 'same-day'
+    report(entityId, 'a', 18)
+    const key = list(entityId)[0].key
+    note(entityId, key)
+    report(entityId, 'b', 16, 'Summer')
+    expect(call('events:merge', { entityId, keys: [key, list(entityId)[1].key] }).ok).toBe(true)
+    const historyId = call('events:mergeHistory')[0].id
+    report(entityId, 'c', 18)
+    const keys = list(entityId).map((event: { key: string }) => event.key)
+    expect(new Set(keys).size).toBe(2)
+    expect(call('events:undoMerge', { entityId, historyId }).ok).toBe(true)
+    expect(call('events:get', { entityId, key }).note.note).toBe('原判断')
+  })
+
+  it('拆分后评论上下文只读取仍在原事件中的成员', async () => {
+    const entityId = 'split-context'
+    const first = report(entityId, 'a', 18)
+    const second = report(entityId, 'b', 17)
+    const { key, title } = list(entityId)[0]
+    const thread = call('chat:ensureEvent', { topicId: 'ai', eventKey: key, title, itemId: first })
+    expect(call('events:split', { entityId, key, itemIds: [first] }).ok).toBe(true)
+    const { threadContextSources } = await import('../src/main/chat')
+    const sources = threadContextSources(getStore()!, thread, false)
+    expect(sources.map((s) => s.text).join(' ')).toContain('https://example.org/' + second)
+    expect(sources.map((s) => s.text).join(' ')).not.toContain('https://example.org/' + first)
+    const { sendChatMessage } = await import('../src/main/chat')
+    const result = await sendChatMessage(getStore()!, { keys: {} }, {
+      threadId: thread.id, text: '@agent 帮我持续跟踪这个事件'
+    })
+    expect(result.ok).toBe(true)
+    const story = getStore()!.stories.byThread(thread.id)!
+    expect(story).toMatchObject({ eventKey: key, itemId: second })
+    expect(getStore()!.stories.itemIds(story.id)).toEqual([second])
+  })
+
+  it('能还原只有日期的旧事件判断，只有日期且同一天多个候选时不猜测归属', () => {
+    for (const entityId of ['legacy-day', 'legacy-ambiguous']) {
+      report(entityId, 'a', 18)
+      if (entityId === 'legacy-ambiguous') report(entityId, 'b', 18, 'Summer')
+      const key = entityId + ':product:2026-12-18'
+      getStore()!.eventNotes.upsert({ eventKey: key, note: '旧判断', createdAt: 1, updatedAt: 1 })
+    }
+    closeStore()
+    initStore(join(dir, 'test.db'))
+    expect(list('legacy-day')[0].key).toBe('legacy-day:product:2026-12-18')
+    expect(getStore()!.manualEvents.list('legacy-ambiguous')).toHaveLength(0)
+  })
+
+  it('重开已有旧版判断和评论的库时，能找回补录前的事件键', () => {
+    const entityId = 'legacy-anchor'
+    const first = report(entityId, 'a', 18)
+    const { key, title } = list(entityId)[0]
+    const s = getStore()!
+    s.eventNotes.upsert({ eventKey: key, note: '升级前的判断', createdAt: 1, updatedAt: 1 })
+    s.chat.create({
+      id: 'legacy-chat', title, topicId: 'ai', scope: 'event', eventKey: key,
+      itemId: first, model: 'test', createdAt: 1, updatedAt: 1, archived: false
+    })
+    report(entityId, 'earlier', 17)
+    closeStore()
+    initStore(join(dir, 'test.db'))
+    expect(list(entityId)[0].key).toBe(key)
+    expect(call('events:get', { entityId, key }).note.note).toBe('升级前的判断')
+    expect(call('chat:ensureEvent', { topicId: 'ai', eventKey: key, title }).id).toBe('legacy-chat')
+  })
+
+  it('合并时保留已有身份，拆分后判断仍在原事件，不能通过恢复自动事件删除记录', () => {
+    const entityId = 'fixed-merge'
+    report(entityId, 'a', 18)
+    const key = list(entityId)[0].key
+    expect(note(entityId, key).ok).toBe(true)
+    const b = report(entityId, 'b', 16, 'Summer')
+    const other = list(entityId)[1].key
+    const merged = call('events:merge', { entityId, keys: [other, key] })
+    expect(merged).toMatchObject({ ok: true, key })
+    expect(list(entityId)).toHaveLength(1)
+    expect(call('events:get', { entityId, key }).note.note).toBe('原判断')
+    expect(call('events:deleteManual', key).ok).toBe(false)
+    expect(call('events:split', { entityId, key, itemIds: [b] }).ok).toBe(true)
+    expect(call('events:get', { entityId, key }).note.note).toBe('原判断')
+    expect(list(entityId)).toHaveLength(2)
+  })
+
+  it('两件都有判断时，不能用一次合并丢失任一身份', () => {
+    const entityId = 'multi-notes'
+    report(entityId, 'a', 18)
+    report(entityId, 'b', 16, 'Summer')
+    const keys = list(entityId).map((event: { key: string }) => event.key)
+    for (const key of keys) expect(note(entityId, key, key).ok).toBe(true)
+    expect(call('events:merge', { entityId, keys }).ok).toBe(false)
+    for (const key of keys) expect(call('events:get', { entityId, key }).note.note).toBe(key)
+  })
+
+  it('合并后新增的判断不会因撤销、整组拆分或恢复自动事件失去入口', () => {
+    const entityId = 'after-merge'
+    const itemIds = [report(entityId, 'a', 18), report(entityId, 'b', 16, 'Summer')]
+    const keys = list(entityId).map((event: { key: string }) => event.key)
+    const { key } = call('events:merge', { entityId, keys })
+    const historyId = call('events:mergeHistory')[0].id
+    expect(note(entityId, key).ok).toBe(true)
+    expect(call('events:undoMerge', { entityId, historyId }).ok).toBe(false)
+    expect(call('events:split', { entityId, key, itemIds }).ok).toBe(false)
+    expect(call('events:deleteManual', key).ok).toBe(false)
+    expect(call('events:get', { entityId, key }).note.note).toBe('原判断')
+  })
+
+  it('判断写入失败时回滚成员快照，不接受其他实体的键', () => {
+    const entityId = 'fixed-failure'
+    report(entityId, 'a', 18)
+    const { key } = list(entityId)[0]
+    const store = getStore()!
+    const fail = vi.spyOn(store.eventNotes, 'upsert').mockImplementationOnce(() => { throw new Error('写入失败') })
+    try {
+      expect(() => note(entityId, key)).toThrow('写入失败')
+      expect(store.manualEvents.list(entityId)).toHaveLength(0)
+      expect(note('foreign-entity', key).ok).toBe(false)
+      expect(store.eventNotes.get(key)).toBeUndefined()
+    } finally {
+      fail.mockRestore()
+    }
+  })
+})
+
+describe('试跑评分归属', () => {
+  function setupTrials() {
+    const store = getStore()!
+    const channel = { sender: {} }
+    const invoke = (key: string, input: unknown) => handlers.get('prompts:' + key)!(channel, input) as any
+    store.sources.upsert({ id: 'ps', name: '试跑源', kind: 'rss', tier: 1, enabled: true, failStreak: 0, bucketHint: 'product' })
+    for (const id of ['trial', 'trial-next']) {
+      store.topics.upsert({ ...store.topics.get('ai')!, id, name: id })
+      store.topics.setSources(id, ['ps'])
+    }
+    store.items.upsertMany([{ id: 'trial-i', sourceId: 'ps', title: '试跑素材', url: 'https://e.org/x',
+      summary: '', bucket: 'product', score: 5, formulaVersion: 1, alsoIn: [], fetchedAt: Date.now() }])
+    const draft = { topicId: 'trial', profileId: 'builtin', profileVersion: 0, profileName: '内置', systemMd: '本地草稿' }
+    const dispose = () => {
+      store.topics.remove('trial')
+      store.topics.remove('trial-next')
+      store.sources.remove('ps')
+    }
+    return { invoke, draft, dispose }
+  }
+
+  it('同一窗口切换主题，旧试跑晚返回也不能顶掉当前预览', async () => {
+    const { invoke, draft, dispose } = setupTrials()
+    const daily = await import('../src/main/daily')
+    const compose = daily.composePrepared
+    const gate = Promise.withResolvers<void>()
+    const spy = vi.spyOn(daily, 'composePrepared').mockImplementationOnce(async (...args) => {
+      await gate.promise
+      return compose(...args)
+    })
+    try {
+      const slow = invoke('dryRun', draft)
+      const visible = await invoke('dryRun', { ...draft, topicId: 'trial-next' })
+      gate.resolve()
+      const late = await slow
+      const rating = { trialId: visible.result.trialId, rating: 4 }
+      expect(invoke('evaluate', rating).ok).toBe(true)
+      expect(invoke('evaluate', rating).ok).toBe(false)
+      expect(late.ok).toBe(false)
+      expect(invoke('evaluations', 'trial')).toHaveLength(0)
+      expect(invoke('evaluations', 'trial-next')).toMatchObject([{
+        id: visible.result.trialId, rating: 4, trial: visible.result.trial
+      }])
+    } finally {
+      gate.resolve()
+      spy.mockRestore()
+      dispose()
+    }
+  })
+
+  it('只接受本窗口实际试跑的结果，不允许把其他草稿的分数记到已发布版本', async () => {
+    const { invoke, draft, dispose } = setupTrials()
+    try {
+      const first = await invoke('dryRun', draft)
+      expect(first.ok).toBe(true)
+      const second = await invoke('dryRun', { ...draft, systemMd: '另一份草稿' })
+      expect(second.result.trialId).not.toBe(first.result.trialId)
+      expect((await invoke('dryRun', { ...draft, profileVersion: 42 })).ok).toBe(false)
+      const rating = { trialId: second.result.trialId, rating: 4 }
+      expect(invoke('evaluate', { ...rating, trialId: first.result.trialId }).ok).toBe(false)
+      expect(call('prompts:evaluate', rating).ok).toBe(false)
+      expect(invoke('evaluate', { ...rating, profileVersion: 42, metrics: { items: 7 } }).ok).toBe(true)
+      expect(invoke('evaluate', rating).ok).toBe(false)
+      const entries = invoke('evaluations', 'trial')
+      expect(entries).toHaveLength(1)
+      expect(entries[0]).toMatchObject({ profileVersion: 0, metrics: { items: 1 }, trial: second.result.trial })
+    } finally {
+      dispose()
+    }
+  })
+})
+
+describe('事件合并与撤销', () => {
+  function pair(entityId: string, prefix = entityId): string[] {
+    const store = getStore()!
+    const ids = [prefix + '-1', prefix + '-2']
+    const sourceId = store.sources.list()[0]!.id
+    store.entities.upsert({ id: entityId, name: entityId, aliases: [], kind: 'company', createdAt: 1, updatedAt: 1 })
+    for (const id of ids) {
+      store.items.upsertMany([{
+        id, sourceId, title: id, summary: '', url: 'https://example.org/' + id, bucket: 'product',
+        score: 1, formulaVersion: 1, alsoIn: [], fetchedAt: 1
+      }])
+      store.manualEvents.upsert({ id, entityId, title: id, event: 'product', itemIds: [id], createdAt: 1, updatedAt: 1 })
+    }
+    store.entities.link(entityId, ids)
+    return ids.map((id) => 'manual:' + id)
+  }
+
+  function merge(entityId: string) {
+    const result = call('events:merge', { entityId, keys: pair(entityId) })
+    expect(result.ok).toBe(true)
+    return { entityId, historyId: call('events:mergeHistory')[0].id }
+  }
+
+  it('只能撤销指定实体的指定记录，不能动其他实体的最新合并', () => {
+    const store = getStore()!
+    const a = merge('merge-a')
+    const b = merge('merge-b')
+    expect(call('events:undoMerge')).toMatchObject({ ok: false })
+    expect(call('events:undoMerge', { ...a, historyId: b.historyId })).toMatchObject({ ok: false })
+    expect(call('events:undoMerge', a)).toMatchObject({ ok: true })
+    expect(store.manualEvents.list(a.entityId)).toHaveLength(2)
+    expect(store.manualEvents.list(b.entityId)).toHaveLength(1)
+    expect(call('events:mergeHistory')[0].id).toBe(b.historyId)
+    expect(call('events:undoMerge', a)).toMatchObject({ ok: false })
+  })
+
+  it('同一实体有更新的合并时，不能用旧记录跳过最新一步', () => {
+    const old = merge('twice')
+    const { entityId } = old
+    const keys = pair(entityId, 'second')
+    expect(call('events:merge', { entityId, keys })).toMatchObject({ ok: true })
+    const latest = { entityId, historyId: call('events:mergeHistory')[0].id }
+    expect(call('events:undoMerge', old)).toMatchObject({ ok: false })
+    expect(call('events:undoMerge', latest)).toMatchObject({ ok: true })
+    expect(call('events:undoMerge', old)).toMatchObject({ ok: true })
+  })
+
+  it('即使拆分与合并落在同一毫秒，旧撤销也不得覆盖拆分', () => {
+    const store = getStore()!
+    const undo = merge('split')
+    const { entityId } = undo
+    const [merged] = store.manualEvents.list(entityId)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(merged!.updatedAt)
+    try {
+      expect(call('events:split', {
+        entityId, key: 'manual:' + merged!.id, itemIds: [merged!.itemIds[0]]
+      })).toMatchObject({ ok: true })
+    } finally {
+      clock.mockRestore()
+    }
+    const before = store.manualEvents.list(entityId)
+    expect(call('events:undoMerge', undo)).toMatchObject({ ok: false })
+    expect(store.manualEvents.list(entityId)).toEqual(before)
+  })
+
+  it('拒绝重复或混入别的实体的事件，全部保留原状', () => {
+    const entityId = 'mixed'
+    const keys = pair(entityId)
+    const foreign = pair('foreign')
+    for (const bad of [[keys[0], keys[0]], [...keys, foreign[0]]]) {
+      expect(call('events:merge', { entityId, keys: bad })).toMatchObject({ ok: false })
+    }
+    expect(getStore()!.manualEvents.list(entityId)).toHaveLength(2)
+    expect(getStore()!.manualEvents.list('foreign')).toHaveLength(2)
+  })
+
+  it('写历史失败时，合并与撤销都必须回滚', () => {
+    const store = getStore()!
+    const entityId = 'rollback'
+    const keys = pair(entityId)
+    const fail = () => { throw new Error('写历史失败') }
+    const write = vi.spyOn(store.settings, 'set')
+    try {
+      write.mockImplementationOnce(fail)
+      expect(() => call('events:merge', { entityId, keys })).toThrow('写历史失败')
+      expect(store.manualEvents.list(entityId)).toHaveLength(2)
+      expect(call('events:merge', { entityId, keys })).toMatchObject({ ok: true })
+      const undo = { entityId, historyId: call('events:mergeHistory')[0].id }
+      write.mockImplementationOnce(fail)
+      expect(() => call('events:undoMerge', undo)).toThrow('写历史失败')
+      expect(store.manualEvents.list(entityId)).toHaveLength(1)
+      expect(call('events:undoMerge', undo)).toMatchObject({ ok: true })
+    } finally {
+      write.mockRestore()
     }
   })
 })

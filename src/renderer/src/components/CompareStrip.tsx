@@ -37,26 +37,26 @@ export function CompareStrip({ comparison, previousDate, onJump }: Props): React
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-[22px] py-3 text-left"
+        className="flex w-full flex-wrap items-center gap-2 px-[22px] py-3 text-left"
       >
         <span className="text-[11px] font-semibold tracking-[0.12em] text-ink-3">
           和 {shortDate(previousDate)} 比
         </span>
-        <Chip label="新增" value={added.length} tone="accent" />
-        <Chip label="有进展" value={carried.length} tone="plain" />
-        <Chip label="没再提" value={dropped.length} tone="muted" />
+        <Chip label="上期未列出" value={added.length} tone="accent" />
+        <Chip label="再次提及" value={carried.length} tone="plain" />
+        <Chip label="本期未列出" value={dropped.length} tone="muted" />
         <span className="ml-auto shrink-0 text-[11px] text-ink-3">{open ? '收起' : '展开'}</span>
       </button>
 
       {open && (
         <div className="border-t border-rule px-[22px] py-3">
           <p className="mb-3 text-[11px] leading-relaxed text-ink-3">
-            今天 {todayTotal} 条 · 上一期 {yesterdayTotal} 条。判定沿用跨天去重的口径：链接相同或标题高度相似即视为同一件事。
+            本期 {todayTotal} 条 · 上期 {yesterdayTotal} 条。按相同链接或相似标题匹配，仅对照两期清单。标题和链接都变更时可能漏配。
           </p>
 
-          <Group title="今天新出现" entries={added} onJump={onJump} />
-          <Group title="上一期提过，今天还在讲" entries={carried} onJump={onJump} previousOf={(e) => e.previousTitle} />
-          <Group title="上一期提过，今天没再提" entries={dropped} tone="muted" />
+          <Group title="上期未列出" entries={added} onJump={onJump} />
+          <Group title="再次提及" entries={carried} onJump={onJump} previousOf={(e) => e.previousTitle} />
+          <Group title="本期未列出" entries={dropped} tone="muted" />
         </div>
       )}
     </section>

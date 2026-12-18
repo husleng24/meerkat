@@ -1,6 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { DecisionNotePayload } from './ipc-types'
 
+/** 每次编辑都生成新对象。即使取消后又写了相同的文字，也是另一版草稿。 */
+export interface DecisionDraft {
+  note: string
+}
+
+/** 只在当前窗口暂存。简报重排后，草稿仍跟着同主题、同日期的原始条目。 */
+export function useDecisionDrafts(topicId: string, date: string) {
+  const [drafts] = useState(() => new Map<string, DecisionDraft>())
+  return (itemId: string) => {
+    const key = JSON.stringify([topicId, date, itemId])
+    return {
+      initialDraft: drafts.get(key),
+      isCurrentDraft: (draft: DecisionDraft) => drafts.get(key) === draft,
+      onDraftChange(draft?: DecisionDraft) {
+        if (draft) drafts.set(key, draft)
+        else drafts.delete(key)
+      }
+    }
+  }
+}
+
 export interface DecisionsApi {
   of: (itemId: string | undefined) => DecisionNotePayload | undefined
   save: (itemId: string, note: string) => Promise<{ ok: boolean; error?: string }>

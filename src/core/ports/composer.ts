@@ -58,6 +58,11 @@ export type ComposeResult =
   | { ok: true; markdown: string; usage: TokenUsage; model: string; finishReason?: string }
   | { ok: false; reason: ComposeFailureReason; detail: string }
 
+/** Output limits can stop a draft before or after its first visible token. */
+export function isOutputTruncated(finishReason?: string): boolean {
+  return finishReason === 'length' || finishReason === 'max_tokens'
+}
+
 export interface Composer {
   readonly model: string
   compose(input: ComposeInput, signal?: AbortSignal): Promise<ComposeResult>

@@ -7,6 +7,7 @@ import type {
   TopicPayload
 } from '../lib/ipc-types'
 import { ChatMarkdown } from './ChatMarkdown'
+import { briefDay } from '../../../app/brief-identity'
 import { PROMPT_VARIABLES, promptWarnings, renderPromptTemplate } from '../../../app/prompt-profile'
 
 interface Props {
@@ -15,8 +16,22 @@ interface Props {
   onTopicsChanged: () => void | Promise<void>
 }
 
-const SAMPLE_DATE = new Date().toLocaleDateString('sv-SE')
-const SAMPLE_WEEKDAY = `周${'日一二三四五六'[new Date().getDay()]}`
+function trialLabel(record: Pick<PromptEvaluationPayload, 'profileName' | 'profileVersion' | 'trial'>): string {
+  const { profileName, profileVersion, trial } = record
+  const base = profileVersion ? `v${profileVersion}` : '内置'
+  if (!trial) return `${profileName} · ${base}（旧记录，内容未核验）`
+  const version = trial.draft ? `草稿 ${trial.fingerprint.slice(0, 8)}（基于 ${base}）` : base
+  return `${profileName} · ${version}`
+}
+
+function trialBudget(trial: PromptDryRunPayload['trial']): string {
+  return trial.maxTokens ? `${trial.model} · 输出上限 ${trial.maxTokens} tokens` : '本地生成，未调用模型'
+}
+
+/** 预览只显示成稿正文。编辑说明由程序附加，试跑指标已在页头单列。 */
+function trialBody(markdown: string): string {
+  return markdown.split('<details>', 1)[0]!.replace(/^(?:---$|> )/gm, '').trim()
+}
 
 /**
  * 简报风格：每个主题可以绑定一份可版本化的提示词。
@@ -65,7 +80,6 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
     setSystemMd(p.systemMd)
     setVersions([])
     setMsg('')
-    setEvaluations([])
     // 长模板切过来时从头看，而不是停在上一份的滚动位置
     requestAnimationFrame(() => {
       if (editorRef.current) editorRef.current.scrollTop = 0
@@ -79,7 +93,7 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
 
   useEffect(() => {
     void loadEvaluations()
-  }, [loadEvaluations, selectedId])
+  }, [loadEvaluations])
 
   const bind = async (id: string | null): Promise<void> => {
     const res = await window.meerkat?.topics?.update({ id: topicId, promptProfileId: id })
@@ -144,35 +158,35 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
     if (!api || !selected) return
     setTrialBusy(true)
     setMsg('')
-    const res = await api.dryRun({
-      topicId,
-      systemMd,
-      profileId: selected.id,
-      profileName: selected.name,
-      profileVersion: selected.version,
-      ...(topic?.selectionPolicy ? { selectionPolicy: topic.selectionPolicy } : {})
-    })
-    setTrialBusy(false)
-    if (!res.ok || !res.result) return setMsg(res.error ?? '试跑失败')
-    setTrial(res.result)
-    setRating(0)
-    setNotes('')
+    try {
+      const res = await api.dryRun({
+        topicId, systemMd, profileId: selected.id, profileVersion: selected.version
+      })
+      if (!res.ok || !res.result) return setMsg(res.error ?? '试跑失败')
+      setTrial(res.result)
+      setRating(0)
+      setNotes('')
+    } catch {
+      setMsg('试跑失败，请重试')
+    } finally {
+      setTrialBusy(false)
+    }
   }
 
   const saveEvaluation = async (): Promise<void> => {
-    if (!api || !trial || rating < 1) return
-    const res = await api.evaluate({
-      topicId,
-      profileId: trial.profileId,
-      profileName: trial.profileName,
-      profileVersion: trial.profileVersion,
-      rating,
-      ...(notes.trim() ? { notes: notes.trim() } : {}),
-      metrics: trial.metrics
-    })
-    if (!res.ok) return setMsg(res.error ?? '保存评测失败')
-    setMsg('评测已保存')
-    await loadEvaluations()
+    if (!api || !trial || rating < 1 || trialBusy) return
+    setTrialBusy(true)
+    try {
+      const res = await api.evaluate({ trialId: trial.trialId, rating, ...(notes.trim() ? { notes: notes.trim() } : {}) })
+      if (!res.ok) return setMsg(res.error ?? '保存评测失败')
+      setTrial(null)
+      setMsg('评测已保存')
+      await loadEvaluations()
+    } catch {
+      setMsg('保存评测失败，请重试')
+    } finally {
+      setTrialBusy(false)
+    }
   }
 
   return (
@@ -247,8 +261,7 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
         ref={editorRef}
         value={showPreview ? renderPromptTemplate(systemMd, {
           topic: topic?.name ?? '主题',
-          date: SAMPLE_DATE,
-          weekday: SAMPLE_WEEKDAY,
+          ...briefDay(Date.now()),
           ...(topic?.editorialFocus ? { editorialFocus: topic.editorialFocus } : {})
         }) : systemMd}
         onChange={(e) => !readOnly && !showPreview && setSystemMd(e.target.value)}
@@ -292,7 +305,8 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
             {evaluations.slice(0, 5).map((e) => (
               <li key={e.id} className="flex flex-wrap items-center gap-2 text-[10.5px] text-ink-2">
                 <span className="text-amber-600">{'★'.repeat(e.rating)}</span>
-                <span className="truncate">{e.profileName} v{e.profileVersion}</span>
+                <span className="break-words">{trialLabel(e)}</span>
+                {e.trial && <span className="text-ink-3">{trialBudget(e.trial)}</span>}
                 <span className="text-ink-3">
                   引用 {e.metrics.cited ?? 0} · 链接率 {e.metrics.linkRate ?? 0}%
                 </span>
@@ -308,10 +322,10 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
           <div className="mx-auto max-w-[860px] rounded-2xl border border-rule bg-white shadow-2xl">
             <div className="sticky top-0 flex items-center gap-3 rounded-t-2xl border-b border-rule bg-white px-5 py-3">
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-bold text-ink">试跑 · {trial.profileName}</div>
+                <div className="truncate text-[13px] font-bold text-ink">试跑 · {trialLabel(trial)}</div>
                 <div className="text-[10.5px] text-ink-3">
-                  使用最近素材，不落库 · 引用 {trial.metrics.cited}/{trial.usedItems} · 链接率{' '}
-                  {trial.metrics.linkRate}% · {trial.metrics.sections} 个板块 · {trial.model}
+                  与重新成稿使用相同选材规则 · 引用 {trial.metrics.cited}/{trial.trial.itemIds.length} · 链接率{' '}
+                  {trial.metrics.linkRate}% · {trialBudget(trial.trial)}
                 </div>
               </div>
               <button onClick={() => setTrial(null)} className="ml-auto text-[11px] text-ink-3 hover:text-ink">
@@ -321,12 +335,13 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
             <div className="max-h-[65vh] overflow-y-auto px-6 py-4">
               {trial.degraded && (
                 <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
-                  未配置模型或调用失败，下面是仅聚合降级稿。
+                  {trial.issues[0] ?? '未配置模型'}，下面仅展示原始素材。
                 </p>
               )}
-              <ChatMarkdown text={trial.markdown} />
+              <ChatMarkdown text={trialBody(trial.markdown)} />
             </div>
             <div className="border-t border-rule px-5 py-3">
+              {msg && <p role="status" className="mb-2 text-[11px] text-alert">{msg}</p>}
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-[11px] text-ink-3">这次结果打几分？</span>
                 {[1, 2, 3, 4, 5].map((n) => (
@@ -347,7 +362,7 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
                 />
                 <button
                   onClick={() => void saveEvaluation()}
-                  disabled={rating < 1}
+                  disabled={trialBusy || rating < 1}
                   className="rounded-lg bg-ink px-3 py-1.5 text-[11.5px] font-medium text-paper disabled:opacity-40"
                 >
                   保存评测

@@ -4,7 +4,6 @@ import {
   STALE_AFTER_MISSES,
   createStoryFromItem,
   markStoryPrompted,
-  newStoryItems,
   refreshStories,
   setStoryStatus,
   storiesToReview
@@ -61,13 +60,51 @@ describe('跟踪匹配', () => {
     expect(store.stories.latestItem(story.id)?.title).toContain('黄仁勋')
   })
 
-  it('只返回上次检查之后的新条目', () => {
+  it('按主题批次匹配迟到报道，重放和无关主题都不重复计数', () => {
     const store = seed()
     const story = makeStory(store)
     store.stories.update(story.id, { lastMatchAt: NOW - DAY })
-    store.items.upsertMany([seedItem('i2', '黄仁勋回应辞职传闻', NOW)])
-    const fresh = newStoryItems(store, store.stories.get(story.id)!)
-    expect(fresh.map((i) => i.id)).toContain('i2')
+    const late = { ...seedItem('i2', '黄仁勋回应辞职传闻', NOW - 3 * DAY), fetchedAt: NOW }
+    store.items.upsertMany([late])
+    const batch = { topicId: 'ai', now: NOW, itemIds: ['i2'] }
+    expect(refreshStories(store, { ...batch, topicId: 'other' })).toEqual([])
+    expect(refreshStories(store, batch)[0]?.added.map((i) => i.id)).toEqual(['i2'])
+    expect(refreshStories(store, batch)).toEqual([])
+    expect(refreshStories(store, { ...batch, now: NOW + 1 })[0]?.missCount).toBe(1)
+    expect(refreshStories(store, batch)).toEqual([])
+    expect(store.stories.itemIds(story.id).sort()).toEqual(['i1', 'i2'])
+  })
+
+  it('共享来源先在其他主题入库，本主题空跑后首次看到该版本仍能命中一次', () => {
+    const store = seed()
+    const story = makeStory(store)
+    const shared = { ...seedItem('shared', '黄仁勋回应传闻', NOW - 3 * DAY), fetchedAt: NOW }
+    store.items.upsertMany([shared])
+    expect(refreshStories(store, { topicId: 'other', now: NOW, itemIds: [shared.id] })).toEqual([])
+    expect(refreshStories(store, { topicId: 'ai', now: NOW + 1, itemIds: [] })[0]?.missCount).toBe(1)
+
+    const batch = { topicId: 'ai', now: NOW + 2, itemIds: [shared.id] }
+    store.items.upsertMany([{ ...shared, fetchedAt: batch.now }])
+    expect(refreshStories(store, batch)[0]).toMatchObject({ added: [{ id: shared.id }], missCount: 0 })
+    expect(refreshStories(store, batch)).toEqual([])
+    expect(refreshStories(store, { ...batch, now: NOW + 3 })[0]?.added).toEqual([])
+    expect(store.stories.itemIds(story.id).sort()).toEqual(['i1', shared.id])
+  })
+
+  it('反复抓到的旧内容不算新，摘要补入关键词后可命中，不受全文搜索 30 条上限影响', () => {
+    const store = seed()
+    const old = seedItem('past', '黄仁勋此前发言', NOW - 6 * DAY)
+    const edited = seedItem('edit', '发布会实录', NOW - DAY)
+    store.items.upsertMany([old, edited])
+    const story = makeStory(store)
+    store.items.upsertMany([{ ...old, fetchedAt: NOW }, { ...edited, summary: '黄仁勋发言', fetchedAt: NOW }])
+    const many = Array.from({ length: 34 }, (_, i) => seedItem('i-' + i, '黄仁勋演讲 ' + i, NOW))
+    store.items.upsertMany(many)
+    const itemIds = ['past', 'edit', ...many.map(i => i.id)]
+    const result = refreshStories(store, { topicId: 'ai', now: NOW, itemIds })
+    expect(result[0]?.added).toHaveLength(35)
+    expect(store.stories.itemIds(story.id)).not.toContain('past')
+    expect(store.stories.itemIds(story.id)).toContain('edit')
   })
 
   it('有新进展时清零 missCount，连续空跑累加', () => {
@@ -75,12 +112,12 @@ describe('跟踪匹配', () => {
     const story = makeStory(store)
     store.stories.update(story.id, { lastMatchAt: NOW - 2 * DAY })
     store.items.upsertMany([seedItem('i2', '黄仁勋回应辞职传闻', NOW - DAY)])
-    const first = refreshStories(store, NOW - DAY)
+    const first = refreshStories(store, { topicId: 'ai', now: NOW - DAY, itemIds: ['i2'] })
     expect(first[0]!.added.length).toBe(1)
     expect(first[0]!.missCount).toBe(0)
-    const second = refreshStories(store, NOW)
+    const second = refreshStories(store, { topicId: 'ai', now: NOW, itemIds: [] })
     expect(second[0]!.missCount).toBe(1)
-    const third = refreshStories(store, NOW + DAY)
+    const third = refreshStories(store, { topicId: 'ai', now: NOW + DAY, itemIds: [] })
     expect(third[0]!.missCount).toBe(2)
     expect(store.stories.get(story.id)?.missCount).toBe(2)
   })

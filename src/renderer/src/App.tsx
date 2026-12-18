@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { NavRail } from './components/NavRail'
 import { ContextSidebar } from './components/ContextSidebar'
@@ -12,19 +12,20 @@ import { EntitiesPage } from './components/EntitiesPage'
 import { TimelinePage } from './components/TimelinePage'
 import { SearchPage } from './components/SearchPage'
 import { useBriefData } from './lib/useBriefData'
+import { useDecisionDrafts } from './lib/useDecisions'
 import { useSortedSources, useSources } from './lib/useSources'
 import { useFlags } from './lib/useFlags'
-import { useCallback, useEffect } from 'react'
 import { ShortcutHelp } from './components/ShortcutHelp'
 import { NoChangeView } from './components/NoChangeView'
 import { ChatWidget } from './components/ChatWidget'
 import { TrackingReview } from './components/TrackingReview'
+import { StoryNotice } from './components/StoryNotice'
 import { StoriesPage } from './components/StoriesPage'
 import { SelectionAgent } from './components/SelectionAgent'
 import { TimelineOverlay } from './components/TimelineOverlay'
-import { useTopics } from './lib/useTopics'
+import { TopicNames, useTopics } from './lib/useTopics'
 import { useDomains } from './lib/useDomains'
-import { useStoriesSummary } from './lib/useStoriesSummary'
+import { StoryProvider, useStories } from './lib/useStories'
 import { useOnboarding } from './lib/useOnboarding'
 import { useRunStatus } from './lib/useRunStatus'
 import { ModelPrompt } from './components/ModelPrompt'
@@ -44,6 +45,15 @@ const TITLES: Record<string, string> = {
 }
 
 export default function App(): React.JSX.Element {
+  const topics = useTopics()
+  return (
+    <TopicNames.Provider value={topics.topics}>
+      <StoryProvider><Workspace topicState={topics} /></StoryProvider>
+    </TopicNames.Provider>
+  )
+}
+
+function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> }): React.JSX.Element {
   // 指定日期时读历史简报；null 表示最新一期
   const [viewDate, setViewDate] = useState<string | null>(null)
   const {
@@ -54,7 +64,7 @@ export default function App(): React.JSX.Element {
     reload: reloadTopics,
     loading: topicsLoading,
     available: topicsAvailable
-  } = useTopics()
+  } = topicState
   const {
     domains,
     create: createDomain,
@@ -81,14 +91,20 @@ export default function App(): React.JSX.Element {
     date: briefDate,
     model: briefModel,
     loading,
+    revision,
+    origin,
+    loadError: briefError,
+    reload: reloadBrief,
     urlToId,
     trace,
     noChange,
     comparison,
     previousDate
   } = useBriefData(viewDate, activeId || undefined)
-  const flags = useFlags(brief, urlToId)
-  const tracking = useStoriesSummary()
+  const drafts = useDecisionDrafts(activeId, briefDate)
+  const flags = useFlags(brief, urlToId, trace, reloadTopics)
+  const tracking = useStories()
+  const [focusStory, setFocusStory] = useState<{ id: string }>()
   const sourceState = useSources()
   const { sorted, summary } = useSortedSources(sourceState.sources)
   // 用 hash 做初始路由：便于深链，也便于无头浏览器直接截某一页
@@ -96,7 +112,8 @@ export default function App(): React.JSX.Element {
   const hashParts = (typeof location !== 'undefined' ? location.hash : '').replace(/^#+/, '').split('/')
   const [helpOpen, setHelpOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState('')
+  const [refreshResult, setRefreshResult] = useState<{ revision: string; text: string } | null>(null)
+  const refreshError = refreshResult?.revision === revision ? refreshResult.text : ''
   const [modelPromptDismissed, setModelPromptDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('meerkat.modelPromptDismissed') === '1'
@@ -111,12 +128,21 @@ export default function App(): React.JSX.Element {
   })
   const subRoute = hashParts[1]
   const go = useCallback((id: string): void => {
+    setFocusStory(undefined)
     setNav(id)
     if (typeof location !== 'undefined') history.replaceState(null, '', '#' + id)
   }, [])
 
+  const openStory = useCallback((id: string) => {
+    go('stories')
+    setFocusStory({ id })
+  }, [go])
+
+  useEffect(() => window.meerkat?.stories?.onOpen?.(openStory), [openStory])
+
   // 今日页空状态：如果已有一轮在跑，显示“正在采集”而不是让用户再点一次
-  const runStatus = useRunStatus(nav === 'today' && !brief && !loading)
+  const loadError = nav === 'today' ? briefError : nav === 'sources' ? sourceState.loadError : ''
+  const runStatus = useRunStatus(nav === 'today' && !brief && !loading && !briefError)
 
   const cancelRun = async (): Promise<void> => {
     await window.meerkat?.cancelRun?.()
@@ -146,32 +172,37 @@ export default function App(): React.JSX.Element {
   }
 
   /** 选主题：切到该主题，并回到今日简报 */
-  const pickTopic = (id: string): void => {
+  const pickTopic = useCallback((id: string): void => {
+    setViewDate(null)
     setActiveId(id)
     go('today')
-  }
+  }, [setActiveId, go])
 
   /** 报头右侧的"更新"：和设置页走同一个 run:now，跑完靠 brief:updated 广播刷新界面 */
   const refresh = async (): Promise<void> => {
     const api = window.meerkat?.runNow
     if (!api || refreshing) return
     setRefreshing(true)
-    setRefreshError('')
+    setRefreshResult(null)
     try {
       const r = await api(activeId || undefined)
       // 取消是用户的动作，不是错误；不要在报头下面留一条红色横幅
-      if (r && !r.ok && r.error !== '已取消') setRefreshError(r.error ?? '更新失败')
+      if (r && !r.ok && r.error !== '已取消') setRefreshResult({ revision, text: r.error ?? '更新失败' })
+      if (r?.keptExisting && r.notice) setRefreshResult({ revision, text: r.notice })
     } catch (e) {
-      setRefreshError(e instanceof Error ? e.message : '更新失败')
+      setRefreshResult({ revision, text: e instanceof Error ? e.message : '更新失败' })
     } finally {
       setRefreshing(false)
     }
   }
 
+  // 历史稿只展示当期结果，采集永远针对今天。
+  const reading = viewDate ? { historyDate: viewDate } : { onRefresh: refresh, refreshing }
+  const emptyBrief = noChange || briefModel === 'incomplete'
   const dateLabel = brief?.title.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
 
   useEffect(() => {
-    setRefreshError('')
+    setRefreshResult(null)
   }, [activeId, viewDate, nav])
 
   // ⌘1–9 直接切主题：侧栏是扁平列表，序号就是列表顺序（跨领域也成立）
@@ -184,12 +215,11 @@ export default function App(): React.JSX.Element {
       const t = topics[n - 1]
       if (!t) return
       e.preventDefault()
-      setActiveId(t.id)
-      go('today')
+      pickTopic(t.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [topics, setActiveId, go, onboarding.shouldShow, nav])
+  }, [topics, pickTopic, onboarding.shouldShow, nav])
 
   // Ctrl/Cmd+K 跳到搜索：这是阅读器里最常用的一个动作
   useEffect(() => {
@@ -230,16 +260,18 @@ export default function App(): React.JSX.Element {
     return (
       <Onboarding
         mode={replayOnboarding ? 'replay' : 'first-run'}
-        topics={topics}
-        topicsAvailable={topicsAvailable}
-        activeDomain={activeDomain}
-        createTopic={createTopic}
+        sourcePreviews={onboarding.status?.sourcePreviews ?? null}
         onPickTopic={setActiveId}
-        startRun={onboarding.start}
+        startRun={async (id) => {
+          const result = await onboarding.start(id)
+          reloadTopics()
+          return result
+        }}
         complete={onboarding.complete}
-        onDone={() => {
+        onDone={(target) => {
           onboarding.hide()
-          go('today')
+          if (target === 'sources') goAddSource()
+          else go('today')
         }}
       />
     )
@@ -276,7 +308,7 @@ export default function App(): React.JSX.Element {
             </h1>
             <span className="hidden text-[11.5px] text-ink-3 md:inline">
               {nav === 'sources'
-                ? `${summary.total} 个`
+                ? sourceState.loadError ? '' : `${summary.total} 个`
                 : nav === 'settings'
                   ? '排程 · 运行 · 导出'
                   : nav === 'search'
@@ -288,7 +320,7 @@ export default function App(): React.JSX.Element {
                         : nav === 'videos'
                           ? '指定博主，选一期生成解读'
                           : nav === 'review'
-                            ? '过去 7 天写下的判断'
+                            ? '过去 7 天的判断与跟踪进展'
                             : nav === 'entities'
                               ? '公司、人物与内容的时间线'
                               : ''}
@@ -298,14 +330,29 @@ export default function App(): React.JSX.Element {
 
         <div className="lumen-glow" />
         <div className="relative min-h-0 flex-1 overflow-y-auto">
-          {loading && <div className="px-10 py-16 text-[13px] text-ink-3">加载中…</div>}
+          {loading && nav === 'today' && <div className="px-10 py-16 text-[13px] text-ink-3">加载中…</div>}
+          {nav === 'today' && origin === 'sample' && (
+            <p className="px-10 pt-4 text-[12px] text-ink-3">当前是预览样例数据</p>
+          )}
+          {loadError && (
+            <div role="alert" className="px-10 py-16 text-[13px] text-ink-2">
+              {loadError}
+              <button
+                onClick={nav === 'today' ? reloadBrief : sourceState.reload}
+                className="ml-3 font-medium text-accent hover:underline"
+              >
+                重试
+              </button>
+            </div>
+          )}
 
-          {!loading && nav === 'today' && !brief && (
+          {!loading && !briefError && nav === 'today' && !brief && !emptyBrief && (
             <div className="px-10 py-16">
+              {viewDate && <h1 className="mb-2 text-[22px] font-bold text-ink">历史简报</h1>}
               <div className="text-[13px] text-ink-3">
-                「{activeTopic?.name ?? '这个领域'}」还没有简报
+                {viewDate ? `${viewDate} 没有简报` : `「${activeTopic?.name ?? '这个领域'}」还没有简报`}
               </div>
-              {runStatus.running ? (
+              {!viewDate && (runStatus.running ? (
                 <>
                   <div className="mt-3 flex items-center gap-2 text-[12px] text-ink-2">
                     <span className="h-[7px] w-[7px] rounded-full bg-accent" />
@@ -322,13 +369,13 @@ export default function App(): React.JSX.Element {
                 </>
               ) : (
                 <button
-                  onClick={() => void refresh()}
+                  onClick={refresh}
                   disabled={refreshing}
                   className="mt-3 rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
                   {refreshing ? '运行中…' : '立即采集'}
                 </button>
-              )}
+              ))}
             </div>
           )}
 
@@ -340,35 +387,36 @@ export default function App(): React.JSX.Element {
             </div>
           )}
 
-          {!loading && noChange && nav === 'today' && (
+          {!loading && emptyBrief && nav === 'today' && (
             <NoChangeView
+              {...reading}
               date={briefDate || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })}
               topicName={topics.find((t) => t.id === activeId)?.name}
               sourceCount={trace?.sourceCount ?? topics.find((t) => t.id === activeId)?.sourceCount ?? 0}
               failedSources={trace?.failedSources ?? 0}
               candidates={trace?.candidates ?? 0}
               droppedAsBriefed={trace?.droppedAsBriefed ?? 0}
-              onRefresh={viewDate ? undefined : () => void refresh()}
-              refreshing={refreshing}
               onOpenSources={() => go('sources')}
             />
           )}
 
-          {!loading && brief && !noChange && nav === 'today' && !viewDate && briefModel === 'none' && !modelPromptDismissed && (
+          {!loading && brief && !emptyBrief && nav === 'today' && !viewDate && briefModel === 'none' && !trace?.notice && !modelPromptDismissed && (
             <div className="mx-auto max-w-[780px] px-9 pt-4">
               <ModelPrompt onOpenSettings={openModelSettings} onDismiss={dismissModelPrompt} />
             </div>
           )}
 
-          {!loading && brief && !noChange && nav === 'today' && (
+          {!loading && brief && !emptyBrief && nav === 'today' && (
             <BriefView
+              key={revision}
+              {...reading}
+              drafts={drafts}
               brief={brief}
               flags={flags}
               trace={trace}
               comparison={comparison}
               previousDate={previousDate}
-              onRefresh={() => void refresh()}
-              refreshing={refreshing}
+              topicId={activeId}
               topicName={topics.find((t) => t.id === activeId)?.name}
               rawMarkdown={raw}
             />
@@ -377,10 +425,10 @@ export default function App(): React.JSX.Element {
           {nav === 'search' && <SearchPage />}
 
           {nav === 'videos' && <VideoPage />}
-          {nav === 'review' && <ReviewPage onGoToday={() => go('today')} />}
+          {nav === 'review' && <ReviewPage storyRevision={tracking.revision} onGoToday={() => go('today')} />}
           {nav === 'entities' && <EntitiesPage topicId={activeId || undefined} />}
 
-          {nav === 'sources' && (
+          {nav === 'sources' && !sourceState.loadError && (
             <SourcesPage
               state={sourceState}
               sorted={sorted}
@@ -414,13 +462,17 @@ export default function App(): React.JSX.Element {
 
           {nav === 'stories' && (
             <StoriesPage
+              focusStory={focusStory}
               onOpen={(story) => {
-                if (!story.itemId) return
-                window.dispatchEvent(
-                  new CustomEvent('meerkat:comment-item', {
-                    detail: { itemId: story.itemId, title: story.title, topicId: story.topicId }
-                  })
-                )
+                const { eventKey, itemId, title, topicId } = story
+                if (eventKey) {
+                  // 合并、拆分可能改变首篇报道。主进程按稳定事件键查找当前成员。
+                  window.dispatchEvent(new CustomEvent('meerkat:comment-event', {
+                    detail: { eventKey, title, topicId, note: story.judgment }
+                  }))
+                } else if (itemId) {
+                  window.dispatchEvent(new CustomEvent('meerkat:comment-item', { detail: { itemId, title, topicId } }))
+                }
                 if (story.topicId && story.topicId !== activeId) setActiveId(story.topicId)
               }}
             />
@@ -453,6 +505,7 @@ export default function App(): React.JSX.Element {
       <SelectionAgent />
       <TimelineOverlay />
       <TrackingReview />
+      <StoryNotice onOpen={openStory} />
       {activeId && (
         <ChatWidget topicId={activeId} briefDate={dateLabel} hasPrevious={previousDate.length > 0} />
       )}

@@ -65,6 +65,12 @@ describe('sortByHealth', () => {
 })
 
 describe('suggestReplacement', () => {
+  it('优先给出同一板块的健康候选，避免只按数量推荐不相关的订阅', () => {
+    const failing = src({ id: 'bad', kind: 'rss', bucketHint: 'product', failStreak: 3 })
+    const other = src({ id: 'other', kind: 'rss', bucketHint: 'research', lastOkAt: 1, avgItems: 100 })
+    const relevant = src({ id: 'related', kind: 'rss', bucketHint: 'product', lastOkAt: 1, avgItems: 2 })
+    expect(suggestReplacement(failing, [other, relevant])?.id).toBe('related')
+  })
   it('给失效源推荐同类里最健康的', () => {
     const failing = src({ id: 'bad', kind: 'rss', failStreak: 3 })
     const all = [

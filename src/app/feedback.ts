@@ -115,7 +115,10 @@ export function compactDiagnostics(d: DiagnosticBundle, logTailLines = 30): stri
   lines.push(`版本 ${d.app.version}（Electron ${d.app.electron} / Node ${d.app.node}）`)
   lines.push(`平台 ${d.app.platform} · 数据库 schema v${d.db.schemaVersion}`)
   lines.push(`排程 ${String(d.schedule['at'] ?? '—')} · 上次运行 ${String(d.schedule['lastRunAt'] ?? '从未')}`)
-  lines.push(`模型 ${d.model}`)
+  const { configured, latestBrief } = d.model
+  lines.push(`当前成稿模型 ${configured ? `${configured.provider} / ${configured.model}` : '未配置'}`)
+  const local = latestBrief && latestBrief.kind !== 'model'
+  lines.push(`最近一期简报模型 ${local ? '未使用模型' : latestBrief?.model ?? '未知'}`)
   const s = d.sources
   lines.push(`源 ${s.total} 个：正常 ${s.ok}，不稳定 ${s.degraded}，失效 ${s.failing}`)
   if (s.failing_list.length > 0) {

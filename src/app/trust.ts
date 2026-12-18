@@ -7,30 +7,14 @@
  *
  * 这些指标用于发现风险，不用于替代人工核实。
  */
-export type ClaimKind = 'fact' | 'inference' | 'rumor'
+import { classifyClaim, type ClaimKind } from '../core/pipeline/claim'
+
+export { classifyClaim, type ClaimKind }
 
 export const CLAIM_LABEL: Record<ClaimKind, string> = {
   fact: '事实',
   inference: '推断',
   rumor: '传闻'
-}
-
-const RUMOR = [
-  'rumor', 'rumour', 'reportedly', 'allegedly', 'unconfirmed', 'sources say', 'it is said',
-  '传闻', '据说', '据称', '网传', '未确认', '未经证实', '有小道消息'
-]
-
-const INFERENCE = [
-  'may ', 'might ', 'could ', 'likely', 'probably', 'expect', 'forecast', 'predict', 'estimate',
-  '可能', '预计', '或许', '有望', '看起来', '分析认为', '我认为', '判断', '推测', '似乎'
-]
-
-/** 顺序：传闻 > 推断 > 事实；「事实」只表示有来源报道，不表示已被独立验证。 */
-export function classifyClaim(title: string, body = ''): ClaimKind {
-  const text = `${title}\n${body}`.toLowerCase()
-  if (RUMOR.some((k) => text.includes(k))) return 'rumor'
-  if (INFERENCE.some((k) => text.includes(k))) return 'inference'
-  return 'fact'
 }
 
 export interface TrustItem {

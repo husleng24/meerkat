@@ -81,12 +81,21 @@ export function TopicManager({
     }
   }
 
-  const remove = async (t: TopicPayload): Promise<void> => {    if (!window.confirm(`删除主题「${t.name}」？它的简报与事实源归属会一起删掉，事实源本身不受影响。`)) return
-    const res = await api.remove(t.id)
-    setNote(res.ok ? `已删除「${t.name}」` : (res.error ?? '删除失败'))
-    if (res.ok) {
+  const remove = async (t: TopicPayload): Promise<void> => {
+    try {
+      const impact = await api.removalImpact(t.id)
+      if (!impact) return setNote('无法确认主题的删除范围，未作更改')
+      const details = `${impact.briefs} 份简报、${impact.threads} 段对话、${impact.stories} 条跟踪、${impact.evaluations} 条评测`
+      if (!window.confirm(
+        `永久删除主题「${t.name}」？\n将清除${details}，同时移除排程和源归属。\n事实源、素材、判断与收藏都会保留。此操作不可撤销。`
+      )) return
+      const res = await api.remove(t.id)
+      if (!res.ok) return setNote(res.error ?? '删除失败')
+      setNote(`已删除「${t.name}」`)
+      if (activeId === t.id) onPick(topics.find((topic) => topic.id !== t.id)?.id ?? '')
       onChanged()
-      onPick('')
+    } catch {
+      setNote('未能确认删除结果，请刷新主题列表后重试')
     }
   }
 

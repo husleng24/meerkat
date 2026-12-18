@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
-import { weekdayOf } from '../src/app/compose-brief'
+import { recomposeDaily } from '../src/main/daily'
 import type { Item, Source } from '../src/core/domain/types'
 
 // daily.ts → log.ts 会拿 app.getPath('userData')；测试里给个临时目录
@@ -16,7 +16,7 @@ afterAll(() => {
   rmSync(logDir, { recursive: true, force: true })
 })
 
-const NOW = new Date(2026, 10, 12, 9, 0, 0).getTime()
+const NOW = Date.parse('2026-11-11T17:00:00Z')
 const HOUR = 3_600_000
 
 function src(id: string, name: string): Source {
@@ -48,8 +48,8 @@ function item(id: string, sourceId: string): Item {
   }
 }
 
-const dateLabel = new Date(NOW).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
-const weekday = weekdayOf(NOW)
+const dateLabel = '2026-11-12'
+const weekday = '周四'
 
 describe('同一台机器上的两个主题各出一份简报', () => {
   it('标题各自带主题名，不会都写成「AI 简报」', async () => {
@@ -70,8 +70,7 @@ describe('同一台机器上的两个主题各出一份简报', () => {
       store.topics.setSources('chip', ['s-chip'])
       store.items.upsertMany([item('ai-1', 's-ai'), item('chip-1', 's-chip')])
 
-      const { recomposeDaily } = await import('../src/main/daily')
-      // compose: null → 走「仅聚合」降级稿，同样要遵守标题规则
+      // The local fallback must use the same topic-specific title.
       const deps = { compose: null, promptText: '' }
 
       const aiOut = await recomposeDaily(store, deps, { topicId: 'ai', now: NOW })

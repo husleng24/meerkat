@@ -15,7 +15,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { createStore } from '../src/adapters/store-sqlite/store'
-import { lastRunKey, writeSchedule } from '../src/main/scheduler'
+import { lastRunKey } from '../src/core/domain/schedule'
+import { writeSchedule } from '../src/main/scheduler'
 
 /** 与 Electron 的 app.getPath('userData') 对齐：应用名来自 package.json 的 name */
 function defaultDbPath(): string {

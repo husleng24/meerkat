@@ -1,0 +1,239 @@
+import { useState } from 'react'
+import { watchConditionError, watchConditionHint, watchJudgmentHint } from '../../../app/story-claim'
+import { isCurrentStory } from '../../../core/domain/story'
+import type { StoryPayload, StoryWatch } from '../lib/ipc-types'
+import type { useWatchCoverage } from '../lib/useWatchCoverage'
+import { useStories } from '../lib/useStories'
+import { TopicName } from '../lib/useTopics'
+
+type Target =
+  | { itemId: string; topicId: string }
+  | { entityId: string; key: string; topicId: string }
+
+type Props = { judgment?: string } & (
+  | { target: Target; coverage: ReturnType<typeof useWatchCoverage> }
+  | { target: { story: StoryPayload }; coverage?: never }
+)
+
+const modes = {
+  progress: ['实质进展', '发现上线、撤回、更正等变化时提醒，跳过重复报道。'],
+  condition: ['满足条件', '发现符合你所写条件的报道时提醒。请写明产品名、版本或具体动作。'],
+  counter: ['出现反证', '发现可能与你的判断相反的报道时提醒，请对照原文核实。'],
+  weekly: ['每周汇总', '将进展收进周回顾，不发送即时提醒。']
+} as const
+
+/** Only an explicit edit can replace the reminder for an existing story. */
+export function WatchControl({ target, judgment, coverage }: Props): React.JSX.Element {
+  const { stories, revision } = useStories()
+  const editing = 'story' in target
+  const [draft, setDraft] = useState<StoryWatch | 'quick'>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  // The command response only bridges the wait for the next shared list refresh.
+  const [duplicateAt, setDuplicateAt] = useState<number>()
+  const [confirmed, setConfirmed] = useState(false)
+  const event = 'key' in target
+  const checking = event || (!editing && !!draft)
+  const { scope, selected } = coverage ?? {}
+  const topicId = selected?.id ?? ''
+  const uncovered = !!selected && !selected.covered
+  const blocked = checking && (!selected?.sourceCount || !selected.total || (uncovered && !confirmed))
+  const saved = editing ? target.story.watch : undefined
+  const current = !editing && stories.find((s) => isCurrentStory(s,
+    event ? { topicId, eventKey: target.key } : { itemId: target.itemId, topicId: topicId || target.topicId }
+  ))
+  const itemTopic = 'itemId' in target && (
+    <>「<TopicName id={topicId || target.topicId} fallback={selected?.name} />」 · </>
+  )
+
+  const picker = !checking ? null : scope === undefined ? (
+    <span role="status" className="text-[11px] text-ink-2">正在检查来源覆盖…</span>
+  ) : scope === null ? (
+    <button type="button" className="text-[11px] text-alert" onClick={coverage?.reload}>来源覆盖读取失败，点击重试</button>
+  ) : (
+    <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-2">
+      <label className="flex items-center gap-1">跟踪主题
+        <select
+          className="max-w-44 rounded-md border border-rule bg-white px-2 py-1 text-ink"
+          aria-label="跟踪主题" value={topicId} disabled={busy}
+          onChange={(e) => {
+            coverage?.change(e.target.value)
+            setError('')
+            setDuplicateAt(undefined)
+            setConfirmed(false)
+          }}
+        >
+          {!selected && <option value="">请选择主题</option>}
+          {scope.topics.map((t) => (
+            <option key={t.id} value={t.id} disabled={!t.sourceCount}>
+              {t.name} · {t.sourceCount ? `覆盖 ${t.covered}/${t.total}` : '未启用来源'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {selected && <span>检查 {selected.sourceCount} 个来源，覆盖 {selected.covered}/{selected.total} 个原始来源</span>}
+      {!scope.topics.some((t) => t.sourceCount) && <span>请先为主题启用信息源。</span>}
+      {scope.topics.length > 0 && !scope.topics[0].total && <span>原始报道已不存在。</span>}
+      {uncovered && !current && (
+        <label className="flex items-center gap-1 text-alert">
+          未覆盖原始来源
+          <input type="checkbox" aria-label="仅跟踪其他来源" disabled={busy}
+            checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+          仅跟踪其他来源
+        </label>
+      )}
+    </div>
+  )
+
+  async function submit(watch: StoryWatch): Promise<void> {
+    const api = window.meerkat
+    setBusy(true)
+    setError('')
+    try {
+      const options = { topicId, watch, ...(uncovered && confirmed ? { allowUncovered: true } : {}) }
+      const result = editing
+        ? await api?.stories?.configure({ id: target.story.id, watch })
+        : event
+          ? await api?.events?.toStory({ ...target, ...options })
+          : await api?.stories?.start({ ...target, ...options })
+      if (!result?.ok) {
+        setError(result?.error || '提醒未保存，请重试。')
+        return
+      }
+      setDuplicateAt(result.existing ? revision : undefined)
+      setDraft(undefined)
+    } catch {
+      setError('提醒未保存，请重试。')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function begin(value: StoryWatch | 'quick') {
+    if ('itemId' in target) coverage?.reload()
+    setError('')
+    setDraft(value)
+  }
+
+  function cancel() {
+    if ('itemId' in target) coverage?.clear()
+    setDraft(undefined)
+    setError('')
+    setConfirmed(false)
+  }
+
+  if (duplicateAt === revision || (current && !draft)) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-2">
+        {event && picker}
+        <span role="status">
+          {itemTopic}
+          {current ? current.status === 'paused' ? '已暂停' : '跟踪中' : '已在跟踪'} · 可在跟踪页调整提醒
+        </span>
+      </div>
+    )
+  }
+
+  if (!draft) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 text-[11px] leading-5">
+        {picker}
+        {selected && itemTopic}
+        {editing ? (
+          <span className="break-words text-ink-2">
+            {saved ? modes[saved.mode][0] : '关键词提醒'}{saved?.condition && ' · ' + saved.condition}
+          </span>
+        ) : (
+          <button
+            disabled={busy || blocked}
+            className="font-medium text-accent hover:underline disabled:opacity-50"
+            onClick={() => {
+              if (event) void submit({ mode: 'progress' })
+              else begin('quick')
+            }}
+          >
+            有实质进展再告诉我
+          </button>
+        )}
+        <button
+          className="text-ink-2 hover:text-accent hover:underline"
+          disabled={busy}
+          onClick={() => begin(saved ?? { mode: 'progress' })}
+        >
+          {editing ? '编辑提醒' : '设置提醒'}
+        </button>
+        {error && <span role="alert" className="text-alert">{error}</span>}
+      </div>
+    )
+  }
+
+  const quick = draft === 'quick'
+  const watch: StoryWatch = quick ? { mode: 'progress' } : draft
+  const { mode } = watch
+  const condition = watch.condition?.trim()
+  const required = mode === 'condition'
+  const conditionError = watchConditionError(watch)
+  const hint = conditionError ?? watchConditionHint(watch)
+  const judgmentHint = mode === 'counter' && judgment ? watchJudgmentHint(judgment) : undefined
+  const invalid = !!current || blocked || !!conditionError || (mode === 'counter' && !judgment)
+  return (
+    <form
+      className="w-full rounded-xl border border-rule bg-cream/30 p-3 text-[11.5px] leading-5 text-ink-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!busy && !invalid) void submit(condition ? { mode, condition } : { mode })
+      }}
+    >
+      <fieldset disabled={busy}>
+        <legend className="font-bold text-ink">{quick ? '有实质进展再告诉我' : '什么时候告诉我？'}</legend>
+        {picker}
+        {current ? (
+          <span role="status">该主题已在跟踪，可在跟踪页调整提醒。</span>
+        ) : !quick && (
+          <>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {(Object.keys(modes) as StoryWatch['mode'][]).map((key) => (
+                <button
+                  key={key} type="button" aria-pressed={key === mode}
+                  disabled={key === 'counter' && !judgment}
+                  onClick={() => { setError(''); setDraft({ ...watch, mode: key }) }}
+                  className="rounded-full border border-rule bg-white px-2.5 py-0.5 text-ink-2 aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent disabled:opacity-50"
+                >
+                  {modes[key][0]}
+                </button>
+              ))}
+            </div>
+            <p className="mt-2">{modes[mode][1]}</p>
+            {!judgment && saved?.mode !== 'counter' && <p>先保存判断，才能启用反证提醒。</p>}
+            <label className="mt-2 block">
+              等待的变化{required ? '（必填）' : '（选填）'}
+              <input
+                aria-label="等待的变化" required={required} maxLength={160}
+                placeholder="例如，自托管版本正式发布"
+                className="mt-1 w-full rounded-lg border border-rule bg-white px-2.5 py-1.5 text-[12px] text-ink focus:border-accent"
+                value={watch.condition ?? ''}
+                onChange={(e) => {
+                  setError('')
+                  const value = e.target.value
+                  setDraft({ ...watch, condition: value })
+                }}
+              />
+            </label>
+            <div aria-live="polite">
+              {hint && <p className={conditionError ? 'mt-1 text-alert' : 'mt-1 text-ink-2'}>{hint}</p>}
+              {judgmentHint && <p className="mt-1 text-alert">{judgmentHint}</p>}
+            </div>
+          </>
+        )}
+        {error && <p role="alert" className="mt-1 text-alert">{error}</p>}
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="mr-auto text-[10.5px] text-ink-2">仅在本地匹配已采集的报道，可能漏报或误报。</span>
+          <button type="button" className="px-2 hover:text-ink" onClick={cancel}>取消</button>
+          <button type="submit" disabled={invalid} className="rounded-md bg-ink px-3 py-1 font-medium text-paper disabled:opacity-40">
+            {editing ? '保存提醒' : '开始跟踪'}
+          </button>
+        </div>
+      </fieldset>
+    </form>
+  )
+}

@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
-import { bootstrapEntities, matchEntityIds, rebuildEntityIndex, SEED_ENTITIES } from '../src/app/entities'
+import { bootstrapEntities, createEntity, matchEntityIds, rebuildEntityIndex, SEED_ENTITIES, updateEntity } from '../src/app/entities'
 import type { Entity, Item, Source } from '../src/core/domain/types'
 
 const source: Source = {
@@ -36,6 +36,65 @@ const entities: Entity[] = [
 ]
 
 describe('实体记忆', () => {
+  it.each([4999, 5000, 5001, 5002])('全量重建包括 %i 条中的最早记录，同一时间的条目不漏不重', (size) => {
+    const s = createMemoryStore()
+    s.sources.upsert(source)
+    s.entities.upsert(entities[0]!)
+    s.items.upsertMany(Array.from({ length: size }, (_, i) => ({
+      ...item('id-' + i, i < 2 || i === size - 1 ? 'OpenAI' : '无关'),
+      publishedAt: i < 2 ? 1 : 2
+    })))
+    expect(rebuildEntityIndex(s)).toBe(3)
+    expect(s.entities.itemIds('openai').sort()).toEqual(['id-0', 'id-1', 'id-' + (size - 1)])
+    expect(s.items.all()).toHaveLength(Math.min(5000, size))
+    s.close()
+  })
+
+  it('单独创建与修改实体不影响其他实体的关系', () => {
+    const s = createMemoryStore()
+    s.sources.upsert(source)
+    s.items.upsertMany([item('a', 'Acme'), item('b', 'Beta')])
+    s.entities.upsert(entities[0]!)
+    s.entities.link('openai', ['b'])
+    const entity = createEntity(s, { name: 'Acme', kind: 'company', aliases: [] }).entity!
+    expect(s.entities.itemIds('openai')).toEqual(['b'])
+    expect(s.entities.itemIds(entity.id)).toEqual(['a'])
+    updateEntity(s, entity.id, { name: 'Beta', kind: 'company', aliases: [] })
+    expect(s.entities.itemIds(entity.id)).toEqual(['b'])
+    expect(s.entities.itemIds('openai')).toEqual(['b'])
+    s.close()
+  })
+
+  it('写入失败后完整回滚原词表和关系', () => {
+    const s = createMemoryStore()
+    s.sources.upsert(source)
+    s.items.upsertMany([item('a', 'OpenAI'), item('b', 'Beta')])
+    s.entities.upsert(entities[0]!)
+    s.entities.link('openai', ['a'])
+    vi.spyOn(s.entities, 'link').mockImplementation(() => { throw new Error('写入失败') })
+    expect(() => rebuildEntityIndex(s)).toThrow('写入失败')
+    expect(s.entities.itemIds('openai')).toEqual(['a'])
+    expect(() => updateEntity(s, 'openai', { name: 'Beta', aliases: [], kind: 'company' })).toThrow('写入失败')
+    expect(s.entities.get('openai')?.name).toBe('OpenAI')
+    expect(s.entities.itemIds('openai')).toEqual(['a'])
+    s.close()
+  })
+
+  it('旧库已有不完整索引也要补齐，后续启动无需再建', () => {
+    const s = createMemoryStore()
+    s.sources.upsert(source)
+    s.settings.set('entities.seeded.v1', true)
+    s.entities.upsert(entities[0]!)
+    s.items.upsertMany([item('a', 'OpenAI'), item('b', 'OpenAI')])
+    s.entities.link('openai', ['a'])
+    const clear = vi.spyOn(s.entities, 'clearLinks')
+    bootstrapEntities(s)
+    bootstrapEntities(s)
+    expect(s.entities.itemIds('openai').sort()).toEqual(['a', 'b'])
+    expect(clear).toHaveBeenCalledTimes(1)
+    s.close()
+  })
+
   it('ASCII 别名按词边界匹配，中文与全名也能命中', () => {
     expect(matchEntityIds('OpenAI launches a model', entities)).toContain('openai')
     expect(matchEntityIds('OpenAIssimo is not OpenAI', entities)).toEqual(['openai'])

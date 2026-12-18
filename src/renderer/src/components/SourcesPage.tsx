@@ -18,6 +18,8 @@ const KIND_LABEL: Record<string, string> = {
   html: 'HTML'
 }
 
+const EMPTY_TOPICS: TopicPayload[] = []
+
 const LEVEL_TEXT: Record<HealthLevel, string> = {
   ok: '正常',
   degraded: '不稳定',
@@ -51,7 +53,7 @@ export function SourcesPage({
   initialAdding = false,
   initialEdit = false,
   domains = [],
-  topics = [],
+  topics = EMPTY_TOPICS,
   activeTopic,
   onCreateTopic,
   onTopicsChanged
@@ -59,21 +61,82 @@ export function SourcesPage({
   const { probing, progress } = state
   const [adding, setAdding] = useState(initialAdding)
   const [editing, setEditing] = useState<Source | null>(null)
+  const [notice, setNotice] = useState('')
   // 源 → 它属于哪些主题：加源之后这里是用户唯一的反馈，所以每次主题变化都重取
-  const [membership, setMembership] = useState<Record<string, string[]>>({})
+  const [membership, setMembership] = useState<Record<string, string[]> | null>(null)
   useEffect(() => {
     const api = window.meerkat?.topics
-    if (!api || topics.length === 0) return
+    if (!api || topics.length === 0) {
+      setMembership(api ? null : {})
+      return
+    }
+    setMembership(null)
     let cancelled = false
     void Promise.all(topics.map(async (t) => [t.id, await api.sourceIds(t.id)] as const)).then((pairs) => {
       if (!cancelled) setMembership(Object.fromEntries(pairs))
+    }).catch(() => {
+      if (!cancelled) setNotice('暂时无法读取源归属，请刷新后重试')
     })
     return () => {
       cancelled = true
     }
   }, [topics])
-  const topicNames = (sourceId: string): string[] =>
-    topics.filter((t) => (membership[t.id] ?? []).includes(sourceId)).map((t) => t.name)
+  const scopeOf = (source: Source, assigned: TopicPayload[]): string => {
+    const enabled = new Set(state.sources.filter((s) => s.enabled && s.id !== source.id).map((s) => s.id))
+    return assigned.map((t) => {
+      const last = source.enabled && !membership?.[t.id]?.some((id) => enabled.has(id))
+      return last ? `${t.name}（操作后没有启用的源）` : t.name
+    }).join('、') || '无'
+  }
+
+  const change = async (action: () => Promise<string | void>): Promise<void> => {
+    try {
+      const message = await action()
+      if (message) setNotice(message)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '操作失败，请重试')
+    }
+  }
+
+  const remove = async (s: Source, scope: string): Promise<string | void> => {
+    const impact = await window.meerkat?.sources?.removalImpact(s.id)
+    if (!impact) throw new Error('未能读取源的移除范围，未作更改')
+    const linked = impact.linkedItems ? `其中 ${impact.linkedItems} 条素材关联事件判断、评论或跟踪。` : ''
+    const prompt = impact.action === 'archive'
+      ? `归档「${s.name}」？将停用并移出所有主题，保留 ${impact.items} 条素材、${impact.decisions} 条判断和 ${impact.saved} 条收藏。${linked}`
+      : `永久删除「${s.name}」和已抓取的 ${impact.items} 条素材？此操作不可撤销。若想保留素材，请取消并选择全局停用。`
+    if (!window.confirm(`${prompt}\n涉及主题：${scope}`)) return
+    const result = await state.remove(s.id)
+    if (!result.ok) throw new Error(result.error)
+    // 永久删除会广播刷新简报和主题。归档只影响归属。
+    if (result.action === 'delete') return `已删除「${s.name}」`
+    onTopicsChanged?.()
+    return `已归档「${s.name}」，素材与个人记录已保留。要恢复采集，请重新启用并在主题中勾选此源。`
+  }
+
+  const toggle = async (s: Source, scope: string): Promise<string | void> => {
+    if (s.enabled && !window.confirm(`全局停用「${s.name}」？\n以下主题将停止采集此源：${scope}。\n已抓取的素材和主题归属都会保留。`)) return
+    await state.toggle(s.id, !s.enabled)
+    return s.enabled ? `已全局停用「${s.name}」` : `已启用「${s.name}」，所属主题：${scope}`
+  }
+
+  const replace = async (topic: TopicPayload, from: Source, to: Source): Promise<string | void> => {
+    const scope = `仅在「${topic.name}」中将「${from.name}」替换为「${to.name}」？`
+    const candidate = `${BUCKET_LABEL[to.bucketHint]} · ${KIND_LABEL[to.kind] ?? to.kind}\n${to.url ?? to.channelId ?? to.id}`
+    const titles = await window.meerkat?.sources?.recentTitles(to.id)
+    const sample = titles?.length
+      ? titles.map((title) => `• ${title.replace(/\s+/g, ' ').slice(0, 100)}`).join('\n')
+      : '本地暂无此源的报道样例。'
+    const detail = membership?.[topic.id]?.includes(to.id)
+      ? '候选已在该主题中，只会移出旧源。'
+      : '候选的报道范围可能不同，请确认是否合适。'
+    if (!window.confirm(`${scope}\n${candidate}\n${sample}\n\n${detail}其他主题与历史素材不受影响。`)) return
+    const result = await window.meerkat?.topics?.replaceSource({ topicId: topic.id, fromId: from.id, toId: to.id })
+    if (!result?.ok) throw new Error(result?.error ?? '替换失败')
+    onTopicsChanged?.()
+    return `「${topic.name}」已改用「${to.name}」`
+  }
+
   // 深链 #sources/edit：等源加载完再打开第一个"需关注的源"，只自动开一次
   const didInitEdit = useRef(false)
   useEffect(() => {
@@ -150,9 +213,11 @@ export function SourcesPage({
         />
       )}
 
+      {notice && <p role="status" className="sticky top-0 z-10 mb-3 rounded-lg bg-cream px-3 py-2 text-[12px] text-ink">{notice}</p>}
+
       <div className="overflow-hidden card">
         {/* 宽屏是表；窄屏每一行折成两行（名称 + 元信息/操作），因为 720px 宽时名称列会被挤成 0 */}
-        <div className="hidden grid-cols-[1fr_58px_82px_62px_50px_102px] items-center gap-2 border-b border-cream px-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-3/80 min-[900px]:grid">
+        <div className="hidden grid-cols-[1fr_58px_82px_62px_50px_136px] items-center gap-2 border-b border-cream px-4 py-2.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-3/80 min-[900px]:grid">
           <span>名称</span>
           <span>类型</span>
           <span>最近成功</span>
@@ -163,14 +228,15 @@ export function SourcesPage({
 
         {sorted.map((s) => {
           const level = healthOf(s)
-          const replacement = level === 'failing' ? suggestReplacement(s, state.sources) : undefined
+          const assigned = topics.filter((t) => membership?.[t.id]?.includes(s.id))
+          const replacement = s.enabled && level === 'failing' && assigned.length ? suggestReplacement(s, state.sources) : undefined
           const busy = probing.has(s.id)
           return (
             <div
               key={s.id}
               className={[
                 'grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-1 border-b border-cream/70 px-4 py-3 text-[12px] last:border-b-0',
-                'min-[900px]:grid-cols-[1fr_58px_82px_62px_50px_102px] min-[900px]:items-center min-[900px]:gap-2 min-[900px]:py-2.5',
+                'min-[900px]:grid-cols-[1fr_58px_82px_62px_50px_136px] min-[900px]:items-center min-[900px]:gap-2 min-[900px]:py-2.5',
                 s.enabled ? '' : 'opacity-55'
               ].join(' ')}
             >
@@ -189,14 +255,14 @@ export function SourcesPage({
                   )}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
-                  {topicNames(s.id).length > 0 ? (
-                    topicNames(s.id).map((n) => (
-                      <span key={n} className="rounded bg-accent-soft px-1.5 py-px text-accent/80">
-                        {n}
+                  {assigned.length > 0 ? (
+                    assigned.map((topic) => (
+                      <span key={topic.id} className="rounded bg-accent-soft px-1.5 py-px text-accent/80">
+                        {topic.name}
                       </span>
                     ))
                   ) : (
-                    <span className="text-alert/80">未加入任何主题 · 不会被采集</span>
+                    <span className="text-alert/80">{membership ? '未加入任何主题 · 不会被采集' : '正在读取主题归属…'}</span>
                   )}
                 </div>
                 {s.lastError && level !== 'ok' && (
@@ -204,22 +270,13 @@ export function SourcesPage({
                     {s.lastError}
                   </div>
                 )}
-                {replacement && s.enabled && (
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-3">
-                    <span className="truncate" title={`可换用：${replacement.name}`}>
-                      可换用：{replacement.name}
-                    </span>
-                    <button
-                      onClick={() => void state.toggle(s.id, false)}
-                      title={`停用「${s.name}」，采集交给「${replacement.name}」；随时可以再启用`}
-                      className="shrink-0 rounded border border-cream px-1.5 py-px text-[10px] text-ink/70 transition-colors hover:border-accent hover:text-accent"
-                    >
-                      改用它
-                    </button>
-                  </div>
-                )}
-                {replacement && !s.enabled && (
-                  <div className="mt-0.5 truncate text-[10.5px] text-ink-3">已停用，由「{replacement.name}」覆盖</div>
+                {replacement && (
+                  <Replacement
+                    topics={assigned}
+                    activeTopic={activeTopic}
+                    candidate={replacement}
+                    onReplace={(topic) => void change(() => replace(topic, s, replacement))}
+                  />
                 )}
               </div>
 
@@ -247,17 +304,16 @@ export function SourcesPage({
                     {busy ? '…' : '测试'}
                   </button>
                   <button
-                    onClick={() => void state.toggle(s.id, !s.enabled)}
-                    title={s.enabled ? '停用' : '启用'}
-                    className="grid h-6 w-6 shrink-0 place-items-center rounded border border-cream text-[10.5px] text-ink/50 transition-colors hover:border-accent hover:text-ink"
+                    onClick={() => void change(() => toggle(s, scopeOf(s, assigned)))}
+                    disabled={!membership}
+                    className="shrink-0 whitespace-nowrap rounded border border-cream px-1.5 py-1 text-[10.5px] text-ink/70 hover:border-accent hover:text-ink disabled:opacity-40"
                   >
-                    {s.enabled ? '◉' : '○'}
+                    {s.enabled ? '全局停用' : '启用'}
                   </button>
                   <button
-                    onClick={() => {
-                      if (window.confirm(`删除源「${s.name}」？已抓取的条目会一并删除。`)) void state.remove(s.id)
-                    }}
-                    title="删除"
+                    onClick={() => void change(() => remove(s, scopeOf(s, assigned)))}
+                    disabled={!membership}
+                    title="移除"
                     className="grid h-6 w-6 shrink-0 place-items-center rounded border border-cream text-[10.5px] text-ink/40 transition-colors hover:border-alert hover:text-alert"
                   >
                     ✕
@@ -273,6 +329,30 @@ export function SourcesPage({
         连续失败 3 次的事实源会被标红；若同类里有健康事实源，会给出"可换用"建议。
         {state.origin === 'sample' && '（当前是预览样例数据）'}
       </p>
+    </div>
+  )
+}
+
+function Replacement({ topics, activeTopic, candidate, onReplace }: {
+  topics: TopicPayload[]
+  activeTopic?: string
+  candidate: Source
+  onReplace: (topic: TopicPayload) => void
+}): React.JSX.Element {
+  const [picked, setPicked] = useState<string>()
+  const selected = topics.find((t) => t.id === (picked ?? activeTopic)) ?? topics[0]!
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-3">
+      <span className="truncate" title={candidate.name}>可换用：{candidate.name}</span>
+      <select aria-label="替换范围" className="max-w-full rounded border border-cream" value={selected.id} onChange={(e) => setPicked(e.target.value)}>
+        {topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+      </select>
+      <button
+        onClick={() => onReplace(selected)}
+        className="rounded border border-cream px-1.5 py-px text-ink/70 hover:border-accent hover:text-accent"
+      >
+        仅此主题换源
+      </button>
     </div>
   )
 }

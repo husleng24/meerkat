@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { EntityEvent, EventDetailPayload } from '../lib/ipc-types'
+import { WatchControl } from './WatchControl'
+import { useWatchCoverage } from '../lib/useWatchCoverage'
 
 const EVENT_LABEL: Record<EntityEvent, string> = {
   funding: '融资',
@@ -46,6 +48,9 @@ export function EventPage({
   const [error, setError] = useState('')
   const [selectedItems, setSelectedItems] = useState<string[]>([])
   const [splitting, setSplitting] = useState(false)
+  const target = topicId ? { entityId, key: eventKey, topicId } : undefined
+  const coverage = useWatchCoverage(target)
+  const watchTopic = coverage.selected?.id
   const [msg, setMsg] = useState('')
 
   useEffect(() => {
@@ -110,11 +115,6 @@ export function EventPage({
     onBack()
   }
 
-  const toStory = async (): Promise<void> => {
-    const r = await window.meerkat?.events?.toStory({ entityId, key: eventKey, ...(topicId ? { topicId } : {}) })
-    setMsg(r?.ok ? '已转为跟踪，可在「跟踪」页查看' : (r?.error ?? '转换失败'))
-  }
-
   const deleteManual = async (): Promise<void> => {
     const r = await window.meerkat?.events?.deleteManual(eventKey)
     if (r?.ok) onBack()
@@ -147,13 +147,14 @@ export function EventPage({
         </div>
         <h1 className="mt-2 text-[24px] font-bold leading-tight tracking-[-0.03em] text-ink">{detail.title}</h1>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button onClick={() => void toStory()} className="rounded-full border border-cream px-2.5 py-1 text-[10.5px] text-ink-2 hover:border-accent">
-            转为跟踪
-          </button>
+          {target && <WatchControl key={topicId + ':' + eventKey} target={target}
+            judgment={detail.note?.note} coverage={coverage} />}
           <button
+            title={watchTopic ? '使用所选跟踪主题评论' : '使用当前阅读主题评论'}
             onClick={() => {
               const first = detail.items[0]
               if (!first) return
+              const commentTopic = watchTopic || topicId
               window.dispatchEvent(
                 new CustomEvent('meerkat:comment-event', {
                   detail: {
@@ -161,7 +162,7 @@ export function EventPage({
                     title: detail.title,
                     itemId: first.id,
                     ...(detail.note?.note ? { note: detail.note.note } : {}),
-                    ...(topicId ? { topicId } : {})
+                    ...(commentTopic ? { topicId: commentTopic } : {})
                   }
                 })
               )

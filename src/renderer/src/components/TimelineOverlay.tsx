@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { timelineNow, type EventTimeline } from '../../../app/event-timeline'
+import { TimelineTracking } from './TimelineTracking'
 
 interface OpenDetail {
   timeline: EventTimeline
   storyId?: string
-  tracking?: boolean
 }
 
 /**
@@ -17,13 +17,11 @@ const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAge
 
 export function TimelineOverlay(): React.JSX.Element | null {
   const [data, setData] = useState<OpenDetail | null>(null)
-  const [stopped, setStopped] = useState(false)
 
   useEffect(() => {
     const onOpen = (e: Event): void => {
       const detail = (e as CustomEvent<OpenDetail>).detail
       if (!detail?.timeline) return
-      setStopped(false)
       setData(detail)
     }
     window.addEventListener('meerkat:open-timeline', onOpen)
@@ -46,7 +44,7 @@ export function TimelineOverlay(): React.JSX.Element | null {
 
   if (!data) return null
 
-  const { timeline, storyId, tracking } = data
+  const { timeline, storyId } = data
   const phases = timeline.phases
   const now = timelineNow(timeline)
   const citedIds = new Set(phases.flatMap((p) => p.sourceItemIds))
@@ -59,12 +57,6 @@ export function TimelineOverlay(): React.JSX.Element | null {
     const cur = outlets.get(item.sourceName)
     if (cur) cur.count += 1
     else outlets.set(item.sourceName, { url: item.url, count: 1 })
-  }
-
-  const stop = async (): Promise<void> => {
-    if (!storyId) return
-    await window.meerkat?.stories?.setStatus({ id: storyId, status: 'archived' })
-    setStopped(true)
   }
 
   return (
@@ -86,17 +78,8 @@ export function TimelineOverlay(): React.JSX.Element | null {
               {timeline.range.from} → {timeline.range.to} · {phases.length} 个节点 · {reportCount} 篇报道
             </div>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {(tracking || stopped) && storyId && (
-              <span className={['text-[10.5px]', stopped ? 'text-ink-3' : 'font-medium text-accent'].join(' ')}>
-                {stopped ? '已停止跟踪' : '● 跟踪中'}
-              </span>
-            )}
-            {tracking && !stopped && storyId && (
-              <button onClick={() => void stop()} className="text-[10.5px] text-ink-3 hover:text-alert hover:underline">
-                停止跟踪
-              </button>
-            )}
+          <div className="ml-auto flex shrink-0 items-center gap-2 text-[10.5px]">
+            {storyId && <TimelineTracking storyId={storyId} />}
             <button
               onClick={() => setData(null)}
               aria-label="关闭时间线"

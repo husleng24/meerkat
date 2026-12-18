@@ -53,7 +53,7 @@ function Harness(): React.JSX.Element {
       of: (id) => (id ? (state[id] ?? BLANK) : BLANK),
       toggle: (id, field) => write(id, field, !(id ? (state[id] ?? BLANK)[field] : false)),
       markRead: (id) => write(id, 'isRead', true),
-      counts: { read: 0, saved: 0, hidden: 0 }
+      counts: { total: 3, read: 0, saved: 0, hidden: 0 }
     }
   }, [state])
 

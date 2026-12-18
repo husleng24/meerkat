@@ -6,13 +6,10 @@
  */
 import { app, clipboard, shell } from 'electron'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { join } from 'node:path'
-import { homedir } from 'node:os'
-import { buildDiagnostic } from '../app/diagnostic'
+import { dirname, join } from 'node:path'
 import { buildFeedback, compactDiagnostics, issueUrl, FEEDBACK_REPO, type FeedbackCategory } from '../app/feedback'
-import { readSchedule } from './scheduler'
-import { readLogTail, log } from './log'
+import { collectDiagnostic } from './diagnostic'
+import { log } from './log'
 import type { Store } from '../core/ports/store'
 
 export interface ComposeInput {
@@ -29,44 +26,15 @@ export interface ComposeOutput {
   error?: string
 }
 
-function diagnosticsFor(store: Store): string {
-  const now = Date.now()
-  const bundle = buildDiagnostic({
-    appVersion: app.getVersion(),
-    electronVersion: process.versions.electron ?? 'unknown',
-    chromeVersion: process.versions.chrome ?? 'unknown',
-    nodeVersion: process.versions.node,
-    platform: process.platform,
-    arch: process.arch,
-    dbPath: join(app.getPath('userData'), 'meerkat.db'),
-    schemaVersion: store.schemaVersion(),
-    homeDir: homedir(),
-    userDataDir: app.getPath('userData'),
-    schedule: readSchedule(store, store.topics.list()[0]?.id ?? ''),
-    lastRunAt: store.settings.get<number>('schedule.lastRunAt') ?? undefined,
-    model: 'deepseek-flash',
-    runs: store.runs.recent(3).map((r) => ({
-      startedAt: r.startedAt,
-      ...(r.finishedAt !== undefined ? { finishedAt: r.finishedAt } : {}),
-      nSources: r.nSources,
-      nRaw: r.nRaw,
-      nKept: r.nKept,
-      ...(r.errorsJson !== undefined ? { errors: r.errorsJson } : {})
-    })),
-    sources: store.sources.list(),
-    logTail: readLogTail(60),
-    now
-  })
-  return compactDiagnostics(bundle, 30)
-}
-
 export function composeFeedback(store: Store, input: ComposeInput): ComposeOutput {
   const result = buildFeedback({
     category: input.category,
     message: input.message,
     appVersion: app.getVersion(),
     platform: `${process.platform} ${process.arch}`,
-    ...(input.includeDiagnostics ? { diagnostics: diagnosticsFor(store) } : {}),
+    ...(input.includeDiagnostics
+      ? { diagnostics: compactDiagnostics(collectDiagnostic(store, { runs: 3, logLines: 60 })) }
+      : {}),
     now: Date.now()
   })
   if (!result.ok) return { ok: false, error: result.error }

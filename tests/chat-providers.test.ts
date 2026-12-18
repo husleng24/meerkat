@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createOpenAICompatibleChat } from '../src/adapters/llm/openai-compatible'
 import { createAnthropicChat } from '../src/adapters/llm/anthropic'
+import { createChatComposer } from '../src/adapters/llm/chat-composer'
+import { composeBrief } from '../src/app/compose-brief'
+import { DEFAULT_SELECTION_POLICY } from '../src/app/selection-policy'
 import { modelsOf } from '../src/core/chat/providers'
 
 /**
@@ -38,6 +41,92 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
+})
+
+describe.each([
+  {
+    name: 'OpenAI',
+    provider: () => createOpenAICompatibleChat({ id: 'openai', apiKey: 'test', baseUrl, models: [] }),
+    malformed: [
+      { choices: {} },
+      { choices: [null] },
+      { choices: [{ message: {} }] },
+      { choices: [{ message: { content: [] } }] },
+      { choices: [{ message: { content: 'ok' }, finish_reason: 0 }] },
+      { choices: [{ message: { content: 'ok' } }], usage: { prompt_tokens: '12' } }
+    ],
+    noText: [
+      { choices: [] },
+      { choices: [{ message: { content: null } }] },
+      { choices: [{ message: { tool_calls: [{ type: 'function', id: 'call' }] }, finish_reason: 'tool_calls' }] }
+    ],
+    empty: { choices: [{ message: { content: null }, finish_reason: 'length' }] },
+    partial: { choices: [{ message: { content: '部分' }, finish_reason: 'length' }] },
+    finishReason: 'length'
+  },
+  {
+    name: 'Anthropic',
+    provider: () => createAnthropicChat({ apiKey: 'test', baseUrl, models: [] }),
+    malformed: [
+      { content: {} },
+      { content: [null] },
+      { content: [{ type: 'text' }] },
+      { content: [{ type: 'text', text: 'ok' }, { type: 'text', text: {} }] },
+      { content: [{ type: 'text', text: 'ok' }], stop_reason: [] },
+      { content: [{ type: 'text', text: 'ok' }], usage: { output_tokens: -1 } }
+    ],
+    noText: [
+      { content: [] },
+      { content: [{ type: 'text', text: ' ' }] },
+      { content: [{ type: 'tool_use', id: 'call' }], stop_reason: 'tool_use' }
+    ],
+    empty: { content: [], stop_reason: 'max_tokens' },
+    partial: { content: [{ type: 'tool_use' }, { type: 'text', text: '部分' }], stop_reason: 'max_tokens' },
+    finishReason: 'max_tokens'
+  }
+])('$name 响应边界', ({ provider, malformed, noText, empty, partial, finishReason }) => {
+  const request = { model: 'demo', messages: [] }
+
+  it('无效 JSON 和异常字段均返回受控失败', async () => {
+    for (const body of [undefined, null, {}, ...malformed]) {
+      response = { status: 200, body }
+      await expect(provider().chat(request), JSON.stringify(body)).resolves.toMatchObject({
+        ok: false, reason: 'provider-error', detail: expect.any(String)
+      })
+    }
+  })
+
+  it('空数组、无文本和工具调用不被误判为协议错误或正文', async () => {
+    for (const body of noText) {
+      response = { status: 200, body }
+      expect(await provider().chat(request), JSON.stringify(body)).toMatchObject({ ok: false, reason: 'empty-output' })
+    }
+  })
+
+  it('空正文和部分正文保留各自的截断原因', async () => {
+    response = { status: 200, body: empty }
+    expect(await provider().chat(request)).toMatchObject({ ok: false, reason: 'empty-output', finishReason })
+    response = { status: 200, body: partial }
+    expect(await provider().chat(request)).toMatchObject({ ok: true, text: '部分', finishReason })
+  })
+
+  it('取消仍可辨认，非字符串错误信息退回 HTTP 状态', async () => {
+    response = { status: 401, body: { error: { message: {} } } }
+    expect(await provider().chat(request, AbortSignal.abort())).toMatchObject({ ok: false, reason: 'aborted' })
+    expect(await provider().chat(request)).toEqual({ ok: false, reason: 'provider-error', detail: 'HTTP 401' })
+  })
+
+  it('异常响应经真实成稿路径仅生成本地预览', async () => {
+    response = { status: 200, body: null }
+    const composer = createChatComposer({ provider: provider(), model: 'demo', systemPrompt: '{topic}' })
+    const brief = await composeBrief(composer, [], {
+      now: 1, windowHours: 48, dateLabel: '2026-10-01', weekday: '周四', topicName: 'AI',
+      policy: DEFAULT_SELECTION_POLICY, sourceStats: []
+    })
+    expect(brief).toMatchObject({
+      kind: 'preview', model: 'none', degraded: true, degradedReason: expect.stringContaining('provider-error')
+    })
+  })
 })
 
 describe('OpenAI 兼容协议（DeepSeek / OpenAI 共用）', () => {

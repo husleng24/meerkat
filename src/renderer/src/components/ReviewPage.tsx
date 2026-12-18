@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { DecisionRecentPayload, EventNotePayload } from '../lib/ipc-types'
+import { useEffect, useState } from 'react'
+import type { WeeklyReview } from '../../../app/weekly-review'
+import type { EventNotePayload } from '../lib/ipc-types'
+import { StoryUpdateView } from './StoryUpdateView'
+import { storyUpdateKey } from '../../../core/domain/story'
 
 const EVENT_LABEL: Record<string, string> = {
   funding: '融资',
@@ -12,76 +15,46 @@ const EVENT_LABEL: Record<string, string> = {
   other: '其他'
 }
 
-interface BriefRow {
-  date: string
-  model: string
-  noChange?: boolean
-  linkCheck: string
-  chars: number
-  createdAt: number
-}
-
-/**
- * 周回顾：不是再生成一份摘要，而是把过去 7 天写过的判断摆出来。
- *
- * 这一页只做事实聚合，不调用模型；判断本身是用户写的，产品只负责提醒回看。
- */
-export function ReviewPage({ onGoToday }: { onGoToday: () => void }): React.JSX.Element {
-  const [decisions, setDecisions] = useState<DecisionRecentPayload[] | null>(null)
-  const [eventNotes, setEventNotes] = useState<EventNotePayload[]>([])
-  const [briefs, setBriefs] = useState<BriefRow[]>([])
+/** 一次读取全周数据，判断和统计始终来自同一个日期范围。 */
+export function ReviewPage({ onGoToday, storyRevision }: { onGoToday: () => void; storyRevision?: number }): React.JSX.Element {
+  const [review, setReview] = useState<WeeklyReview | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const reload = () => setRevision((n) => n + 1)
   const [editingEvent, setEditingEvent] = useState('')
   const [eventDraft, setEventDraft] = useState('')
   const [eventError, setEventError] = useState('')
 
   useEffect(() => {
-    const api = window.meerkat?.decisions
-    const briefApi = window.meerkat?.briefList
     let cancelled = false
-    if (!api) {
-      setDecisions([])
-      return
+    setFailed(false)
+    async function load(): Promise<void> {
+      try {
+        const data = await window.meerkat?.reviewWeek?.()
+        if (!data) throw new Error('周回顾不可用')
+        if (!cancelled) setReview(data)
+      } catch {
+        if (!cancelled) setFailed(true)
+      }
     }
-    void api
-      .recent(7)
-      .then((rows) => {
-        if (!cancelled) setDecisions(rows)
-      })
-      .catch(() => setDecisions([]))
-    void window.meerkat?.events
-      ?.notesRecent(7)
-      .then((rows) => {
-        if (!cancelled) setEventNotes(rows)
-      })
-      .catch(() => undefined)
-    if (briefApi) {
-      void briefApi().then((rows) => {
-        if (!cancelled) {
-          const since = new Date(Date.now() - 7 * 86_400_000).toLocaleDateString('sv-SE', {
-            timeZone: 'Asia/Shanghai'
-          })
-          setBriefs(rows.filter((b) => b.date >= since))
-        }
-      })
-    }
+    void load()
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [revision, storyRevision])
 
-  const stats = useMemo(() => {    const dates = new Set((decisions ?? []).map((d) => new Date(d.updatedAt).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })))
-    return {
-      decisions: decisions?.length ?? 0,
-      events: eventNotes.length,
-      days: dates.size,
-      briefs: briefs.length,
-      noChange: briefs.filter((b) => b.noChange).length
-    }
-  }, [decisions, eventNotes, briefs])
-
-  if (decisions === null) {
+  if (failed) {
+    return (
+      <div className="px-10 py-16 text-[13px] text-ink-3" role="alert">
+        周回顾加载失败
+        <button onClick={reload} className="ml-3 text-accent hover:underline">重试</button>
+      </div>
+    )
+  }
+  if (!review) {
     return <div className="px-10 py-16 text-[13px] text-ink-3">加载中…</div>
   }
+  const { decisions, eventNotes, storyUpdates = [] } = review
 
   const saveEventNote = async (note: EventNotePayload): Promise<void> => {
     const text = eventDraft.trim()
@@ -101,32 +74,29 @@ export function ReviewPage({ onGoToday }: { onGoToday: () => void }): React.JSX.
       setEventError(r?.error ?? '保存失败')
       return
     }
-    setEventNotes((prev) => prev.map((n) => (n.eventKey === note.eventKey ? (r.note ?? n) : n)))
+    reload()
     setEditingEvent('')
     setEventError('')
   }
 
   const removeEventNote = async (eventKey: string): Promise<void> => {
     const r = await window.meerkat?.events?.noteRemove(eventKey)
-    if (r?.ok) setEventNotes((prev) => prev.filter((n) => n.eventKey !== eventKey))
+    if (r?.ok) reload()
   }
 
   return (
     <div className="mx-auto max-w-[860px] px-8 pb-24 pt-7">
-      <header className="mb-5">
-        <h1 className="text-[22px] font-bold tracking-[-0.03em] text-ink">周回顾</h1>
-        <p className="mt-1 text-[12px] text-ink-3">
-          过去 7 天你写下的判断，以及这周简报里真正发生了什么。不是再读一遍新闻，是回看自己的判断。
-        </p>
-      </header>
+      <p className="mb-5 text-[12px] text-ink-3">
+        {review.from} 至 {review.through}（北京时间） · 最近 7 天，同一主题每天只计最后一期。
+      </p>
 
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
         {[
-          ['内容判断', stats.decisions],
-          ['事件判断', stats.events],
-          ['有判断的天数', stats.days],
-          ['简报', stats.briefs],
-          ['无变化', stats.noChange]
+          ['内容判断', decisions.length],
+          ['事件判断', eventNotes.length],
+          ['有判断的天数', review.activeDays],
+          ['主题简报期数', review.briefCount],
+          ['无变化期数', review.noChangeCount]
         ].map(([label, value]) => (
           <div key={label} className="card px-4 py-3">
             <p className="text-[10.5px] text-ink-3">{label}</p>
@@ -134,6 +104,18 @@ export function ReviewPage({ onGoToday }: { onGoToday: () => void }): React.JSX.
           </div>
         ))}
       </div>
+
+      {storyUpdates.length > 0 && (
+        <section className="mb-5 space-y-2.5">
+          <h2 className="text-[12px] font-semibold text-ink">跟踪进展 · 每周汇总</h2>
+          {storyUpdates.map((update) => (
+            <article key={storyUpdateKey(update)} className="card px-5 py-4">
+              <h3 className="text-[13px] font-semibold text-ink">{update.storyTitle}</h3>
+              <StoryUpdateView update={update} />
+            </article>
+          ))}
+        </section>
+      )}
 
       {eventNotes.length > 0 && (
         <section className="mb-5">
@@ -196,10 +178,10 @@ export function ReviewPage({ onGoToday }: { onGoToday: () => void }): React.JSX.
         </section>
       )}
 
-      {decisions.length === 0 && eventNotes.length === 0 ? (
+      {decisions.length === 0 && eventNotes.length === 0 && storyUpdates.length === 0 ? (
         <div className="card grid min-h-[240px] place-items-center px-6 py-10 text-center">
           <div>
-            <p className="text-[13px] font-medium text-ink">这周还没有判断记录</p>
+            <p className="text-[13px] font-medium text-ink">最近 7 天还没有判断记录</p>
             <p className="mt-2 max-w-[44ch] text-[11.5px] leading-relaxed text-ink-3">
               在今天的内容下面点「＋ 记下我的判断」，写一句“这件事会改变什么”。下周这里就会出现可回看的东西。
             </p>
@@ -208,8 +190,9 @@ export function ReviewPage({ onGoToday }: { onGoToday: () => void }): React.JSX.
             </button>
           </div>
         </div>
-      ) : (
+      ) : decisions.length > 0 && (
         <div className="space-y-2.5">
+          <h2 className="text-[12px] font-semibold text-ink">内容判断</h2>
           {decisions.map((d) => (
             <article key={d.itemId} className="card px-5 py-4">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -233,7 +216,7 @@ export function ReviewPage({ onGoToday }: { onGoToday: () => void }): React.JSX.
         </div>
       )}
 
-      <p className="mt-4 text-[10.5px] text-ink-3">只显示本机记录；不出设备。</p>
+      <p className="mt-4 text-[10.5px] text-ink-3">判断按最后更新时间统计，仅显示本机记录。</p>
     </div>
   )
 }

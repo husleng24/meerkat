@@ -5,6 +5,7 @@
  * 密码在 email-secret.ts 里用 safeStorage 加密，settings 只存主机/账号/收件人。
  */
 import nodemailer from 'nodemailer'
+import type { BriefStatus } from '../app/no-change'
 import type { Store } from '../core/ports/store'
 import { buildPushText } from './push'
 import { getSmtpPassword, hasSmtpPassword } from './email-secret'
@@ -91,12 +92,12 @@ export function buildEmailMessage(
   topicName: string,
   date: string,
   markdown: string,
-  noChange: boolean
+  outcome: BriefStatus
 ): { subject: string; text: string } {
-  const status = noChange ? '无变化' : '简报'
+  const status = outcome.noChange ? '无变化' : '简报'
   return {
     subject: `Meerkat · ${topicName} · ${date} · ${status}`,
-    text: buildPushText(topicName, date, markdown, noChange)
+    text: buildPushText(topicName, date, markdown, outcome)
   }
 }
 
@@ -136,11 +137,11 @@ export async function deliverBriefEmail(
   topicName: string,
   date: string,
   markdown: string,
-  noChange: boolean
+  outcome: BriefStatus
 ): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
   const config = readEmailConfig(store)
   if (!config.enabled || !config.host || !config.to) return { ok: false, skipped: true }
-  const result = await sendEmail(config, getSmtpPassword(), buildEmailMessage(topicName, date, markdown, noChange))
+  const result = await sendEmail(config, getSmtpPassword(), buildEmailMessage(topicName, date, markdown, outcome))
   store.settings.set(KEYS.lastAt, Date.now())
   store.settings.set(KEYS.lastError, result.ok ? '' : (result.error ?? '邮件发送失败'))
   return result

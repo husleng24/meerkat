@@ -6,6 +6,8 @@
  * - 误判可以靠关键词调整，不需要重新跑一遍 LLM；
  * - 先解决「一眼看出结构」，不追求语义完美。
  */
+import type { TimelineEntry } from '../core/ports/store'
+
 export type EntityEvent =
   | 'funding'
   | 'product'
@@ -60,18 +62,12 @@ export interface EntityPeriod {
   previousByEvent: Record<EntityEvent, number>
 }
 
-export interface EventTimelineItem {
-  id: string
-  title: string
-  url: string
-  summary: string
-  at: number
-  sourceName: string
+export interface EventTimelineItem extends TimelineEntry {
   event: EntityEvent
 }
 
 export interface EntityEventCluster {
-  /** 稳定 key：实体 + 事件类型 + 最早一条的日期；新内容进来但窗口不分裂时不变 */
+  /** 新聚类取首篇报道生成的键，已有个人记录时沿用保存的键。 */
   key: string
   title: string
   event: EntityEvent
@@ -137,6 +133,26 @@ function sharesToken(a: string, b: string): boolean {
   return at.some((t) => bt.has(t))
 }
 
+export function eventKeyForItem(entityId: string, item: EventTimelineItem): string {
+  const anchor = titleTokens(item.title)[0] ?? item.id.slice(0, 8)
+  return `${entityId}:${item.event}:${dateOf(item.at)}:${anchor}`
+}
+
+export function eventCluster(key: string, items: EventTimelineItem[]): EntityEventCluster {
+  const newest = items[0]!
+  return {
+    key,
+    title: newest.title,
+    event: newest.event,
+    items,
+    sourceCount: new Set(items.map((i) => i.sourceName)).size,
+    latestAt: newest.at,
+    earliestAt: items[items.length - 1]!.at
+  }
+}
+
+export const EVENT_GAP_MS = 3 * 86_400_000
+
 /**
  * 事件页：同一实体、同一事件类型、间隔不超过 3 天，且标题有共同实词的内容归为一组。
  * 加实词重叠是为了避免把「ChatGPT for Accounting」「ChatGPT for Sales」合并成同一个事件。
@@ -144,33 +160,37 @@ function sharesToken(a: string, b: string): boolean {
 export function buildEntityEventClusters(
   entityId: string,
   items: EventTimelineItem[],
-  gapMs = 3 * 86_400_000
+  { gapMs = EVENT_GAP_MS, fixed = [], reserved = [] }: {
+    gapMs?: number
+    fixed?: EntityEventCluster[]
+    reserved?: string[]
+  } = {}
 ): EntityEventCluster[] {
   const sorted = [...items].sort((a, b) => b.at - a.at)
-  const byEvent = new Map<EntityEvent, EventTimelineItem[][]>()
+  // 先放已保存的成员，再匹配新报道。即使首篇被补录或标题被修改，也不会拆散原事件。
+  const groups = fixed.map(({ key, event, items }) => ({ key, event, items: [...items] }))
   for (const item of sorted) {
-    const groups = byEvent.get(item.event) ?? []
     const target = groups.find(
-      (g) => g[0]!.at - item.at <= gapMs && (sharesToken(g[0]!.title, item.title) || titleTokens(g[0]!.title).length === 0)
+      (g) => g.event === item.event && Math.abs(g.items[0]!.at - item.at) <= gapMs &&
+        (sharesToken(g.items[0]!.title, item.title) || titleTokens(g.items[0]!.title).length === 0)
     )
-    if (target) target.push(item)
-    else groups.push([item])
-    byEvent.set(item.event, groups)
+    if (target) target.items.push(item)
+    else groups.push({ key: '', event: item.event, items: [item] })
   }
-  const groups = [...byEvent.values()].flat().sort((a, b) => b[0]!.at - a[0]!.at)
-  return groups.map((group) => {
-    const newest = group[0]!
-    const oldest = group[group.length - 1]!
-    const sources = new Set(group.map((i) => i.sourceName))
-    const anchor = titleTokens(oldest.title)[0] ?? oldest.id.slice(0, 8)
-    return {
-      key: `${entityId}:${newest.event}:${dateOf(oldest.at)}:${anchor}`,
-      title: newest.title,
-      event: newest.event,
-      items: group,
-      sourceCount: sources.size,
-      latestAt: newest.at,
-      earliestAt: oldest.at
+  const keys = new Set([...reserved, ...fixed.map((c) => c.key)])
+  return groups.map(({ key, items, event }) => {
+    if (key) items.sort((a, b) => b.at - a.at)
+    else {
+      const oldest = items[items.length - 1]!
+      key = eventKeyForItem(entityId, oldest)
+      if (keys.has(key)) {
+        // 报道拆分后重新聚类时，原事件可能仍占用这条报道派生的键。
+        const base = `${entityId}:${event}:item:${oldest.id}`
+        key = base
+        for (let n = 2; keys.has(key); n++) key = `${base}:${n}`
+      }
+      keys.add(key)
     }
-  })
+    return { ...eventCluster(key, items), event }
+  }).sort((a, b) => b.latestAt - a.latestAt)
 }

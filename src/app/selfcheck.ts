@@ -1,16 +1,8 @@
-/**
- * 自检：判定"应用能不能正常工作"的基础设施检查。
- *
- * 刻意不 import electron——环境通过 SelfCheckEnv 注入。
- * 这样同一份检查既能被 `Meerkat --verify` 用，也能被普通 Node 脚本跑，
- * 从而在"Electron 完全起不来"的机器上依然能验证数据层与资源布局。
- */
-import { join } from 'node:path'
-import { createStore } from '../adapters/store-sqlite/store'
-import { seedSources } from './seed-sources'
-import { describeNext, type ScheduleConfig } from './schedule'
-import { summarizeHealth } from './source-health'
 import type { Source } from '../core/domain/types'
+import type { Store } from '../core/ports/store'
+import { seedSources } from './seed-sources'
+import { describeNext, describeSchedule } from './schedule'
+import { summarizeHealth } from './source-health'
 
 export interface Check {
   name: string
@@ -21,18 +13,14 @@ export interface Check {
 export interface SelfCheckEnv {
   appVersion: string
   versions: { electron?: string; node: string; modules?: string }
-  userDataDir: string
-  documentsDir: string
-  /** 读 resources/ 下的文本文件；不存在返回 undefined */
   readResource: (rel: string) => string | undefined
-  /** resources/ 目录的真实位置（用于报告） */
   resourceDirLabel: string
-  /** 解析 brand/ 下的文件路径；不存在返回 undefined */
   brandFile: (file: string) => string | undefined
-  /** 图片探测：不依赖 electron.nativeImage，用文件头判断 */
   imageInfo: (path: string) => { ok: boolean; width?: number; height?: number; error?: string }
-  /** 检查目录可写 */
-  ensureWritableDir: (dir: string) => { ok: boolean; error?: string }
+  /** Supply a fresh, disposable store for the duration of the synchronous probe. */
+  withProbeStore: (probe: (store: Store) => void) => void
+  /** Only the desktop host knows where to inspect an existing user database. */
+  inspectUserDatabase?: () => string
   now: number
 }
 
@@ -42,13 +30,78 @@ export interface SelfCheckResult {
   lines: string[]
 }
 
-function run(env: SelfCheckEnv): SelfCheckResult {
+type AddCheck = (name: string, check: () => string) => void
+
+function probeStorage(store: Store, seed: Source[], now: number, add: AddCheck): void {
+  add('临时数据库打开与迁移', () => {
+    const version = store.schemaVersion()
+    if (version < 1) throw new Error(`schema 版本异常: ${version}`)
+    return `schema v${version}`
+  })
+
+  add('源入库与健康度', () => {
+    const added = seedSources(store, seed)
+    const list = store.sources.list()
+    if (list.length === 0) throw new Error('源表为空')
+    const h = summarizeHealth(list)
+    return `共 ${h.total}（本次新增 ${added}）· 正常 ${h.ok} · 未抓取 ${h.unknown}`
+  })
+
+  const id = `selfcheck-${now}`
+  add('条目表可写（中文 + FTS）', () => {
+    const src = store.sources.list()[0]
+    if (!src) throw new Error('没有可用源')
+    store.items.upsertMany([
+      {
+        id,
+        sourceId: src.id,
+        title: '自检条目：中文检索验证',
+        url: `https://example.invalid/${id}`,
+        summary: '这是一条自检写入的条目',
+        bucket: 'product',
+        score: 1,
+        formulaVersion: 1,
+        alsoIn: [],
+        fetchedAt: now
+      }
+    ])
+    const hit = store.items.search('中文检索', { limit: 5 })
+    if (!hit.some((i) => i.id === id)) throw new Error('写入成功但 FTS 检索不到')
+    return `写入并检索命中（${hit.length} 条）`
+  })
+
+  add('标志位可写（已读/收藏）', () => {
+    store.flags.set(id, { isRead: true, isSaved: true })
+    const f = store.flags.get(id)
+    if (!f?.isRead || !f?.isSaved) throw new Error('标志位读回不一致')
+    store.flags.set(id, { isSaved: false })
+    if (store.flags.get(id)?.isSaved !== false) throw new Error('取消收藏未生效')
+    return '写入、读回、取消均一致'
+  })
+
+  add('默认主题排程可读', () => {
+    const topic = store.topics.list()[0]
+    if (!topic) throw new Error('没有默认主题')
+    return `${describeSchedule(topic)} · 下次 ${describeNext(now, topic)}`
+  })
+
+  add('临时库简报可读', () => {
+    if (store.briefs.latest()) throw new Error('临时库不应有简报')
+    return '新库无简报'
+  })
+}
+
+/** Collect independent failures while keeping writes confined to the disposable store. */
+export function runSelfCheck(env: SelfCheckEnv): SelfCheckResult {
   const checks: Check[] = []
-  const add = (name: string, fn: () => string): void => {
+  const fail = (name: string, error: unknown): void => {
+    checks.push({ name, ok: false, detail: error instanceof Error ? error.message : String(error) })
+  }
+  const add: AddCheck = (name, check) => {
     try {
-      checks.push({ name, ok: true, detail: fn() })
-    } catch (e) {
-      checks.push({ name, ok: false, detail: e instanceof Error ? e.message : String(e) })
+      checks.push({ name, ok: true, detail: check() })
+    } catch (error) {
+      fail(name, error)
     }
   }
 
@@ -57,12 +110,6 @@ function run(env: SelfCheckEnv): SelfCheckResult {
     if (env.versions.electron) parts.unshift(`Electron ${env.versions.electron}`)
     if (env.versions.modules) parts.push(`ABI ${env.versions.modules}`)
     return parts.join(' / ')
-  })
-
-  add('userData 目录可写', () => {
-    const r = env.ensureWritableDir(env.userDataDir)
-    if (!r.ok) throw new Error(r.error ?? '不可写')
-    return env.userDataDir
   })
 
   add('资源目录定位', () => env.resourceDirLabel)
@@ -98,80 +145,14 @@ function run(env: SelfCheckEnv): SelfCheckResult {
     throw new Error('找不到头部图标')
   })
 
-  const holder: { store: ReturnType<typeof createStore> | null } = { store: null }
+  if (env.inspectUserDatabase) add('用户数据库（只读）', env.inspectUserDatabase)
+  try {
+    env.withProbeStore((store) => probeStorage(store, seed, env.now, add))
+  } catch (error) {
+    fail('临时数据库检查', error)
+  }
 
-  add('数据库打开与迁移', () => {
-    holder.store = createStore(join(env.userDataDir, 'meerkat.db'))
-    const v = holder.store.schemaVersion()
-    if (v < 1) throw new Error(`schema 版本异常: ${v}`)
-    return `schema v${v}`
-  })
-
-  add('源入库与健康度', () => {
-    const store = holder.store
-    if (!store) throw new Error('数据库未打开')
-    const added = seedSources(store, seed)
-    const list = store.sources.list()
-    if (list.length === 0) throw new Error('源表为空')
-    const h = summarizeHealth(list)
-    return `共 ${h.total}（本次新增 ${added}）· 正常 ${h.ok} · 未抓取 ${h.unknown}`
-  })
-
-  const probeId = `selfcheck-${env.now}`
-
-  add('条目表可写（中文 + FTS）', () => {
-    const store = holder.store
-    if (!store) throw new Error('数据库未打开')
-    const src = store.sources.list()[0]
-    if (!src) throw new Error('没有可用源')
-    const id = probeId
-    store.items.upsertMany([
-      {
-        id,
-        sourceId: src.id,
-        title: '自检条目：中文检索验证',
-        url: `https://example.invalid/${id}`,
-        summary: '这是一条自检写入的条目',
-        bucket: 'product',
-        score: 1,
-        formulaVersion: 1,
-        alsoIn: [],
-        fetchedAt: env.now
-      }
-    ])
-    const hit = store.items.search('中文检索', { limit: 5 })
-    if (!hit.some((i) => i.id === id)) throw new Error('写入成功但 FTS 检索不到')
-    return `写入并检索命中（${hit.length} 条）`
-  })
-
-  add('标志位可写（已读/收藏）', () => {
-    const store = holder.store
-    if (!store) throw new Error('数据库未打开')
-    store.flags.set(probeId, { isRead: true, isSaved: true })
-    const f = store.flags.get(probeId)
-    if (!f?.isRead || !f?.isSaved) throw new Error('标志位读回不一致')
-    store.flags.set(probeId, { isSaved: false })
-    if (store.flags.get(probeId)?.isSaved !== false) throw new Error('取消收藏未生效')
-    return '写入、读回、取消均一致'
-  })
-
-  add('定时排程可读', () => {
-    const store = holder.store
-    if (!store) throw new Error('数据库未打开')
-    const cfg = store.settings.get<ScheduleConfig>('schedule.config') ?? { enabled: true, hour: 8, minute: 30 }
-    return `每天 ${String(cfg.hour).padStart(2, '0')}:${String(cfg.minute).padStart(2, '0')} · 下次 ${describeNext(env.now, cfg)}`
-  })
-
-  add('今日简报存在', () => {
-    const store = holder.store
-    if (!store) throw new Error('数据库未打开')
-    const b = store.briefs.latest()
-    if (!b) return '尚无简报（首次运行属正常）'
-    return `${b.date} · ${b.markdown.length} 字符 · 链接校验 ${b.linkCheck ?? '—'}`
-  })
-
-  holder.store?.close()
-
+  const ok = checks.every((c) => c.ok)
   const lines = [
     '# Meerkat 自检报告',
     `生成时间：${new Date(env.now).toISOString()}`,
@@ -179,12 +160,8 @@ function run(env: SelfCheckEnv): SelfCheckResult {
     '',
     ...checks.map((c) => `${c.ok ? '✅' : '❌'} ${c.name} — ${c.detail}`),
     '',
-    checks.every((c) => c.ok) ? '结论：基础设施自检全部通过。' : '结论：存在失败项，见上面 ❌。'
+    ok ? '结论：基础设施自检全部通过。' : '结论：存在失败项，见上面 ❌。'
   ]
 
-  return { checks, ok: checks.every((c) => c.ok), lines }
-}
-
-export function runSelfCheck(env: SelfCheckEnv): SelfCheckResult {
-  return run(env)
+  return { checks, ok, lines }
 }

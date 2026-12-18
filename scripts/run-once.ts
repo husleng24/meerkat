@@ -1,28 +1,34 @@
-/**
- * 端到端跑一次采集：真实网络 → 归一/去重/打分 → 落库 → 打印摘要。
- *
- * 这个脚本现在只是 runCollect 的薄壳——采集逻辑只有一份实现，
- * 桌面应用的"立即采集"和定时任务走的也是同一份（见 src/app/run-collect.ts）。
- *
- * 运行：pnpm run-once
- */
-import { readFileSync } from 'node:fs'
+/** Collect once into the local acceptance database used by compose-once. */
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createStore } from '../src/adapters/store-sqlite/store'
 import { fetchSource } from '../src/adapters/sources'
 import { runCollect, COLLECT_DEFAULTS } from '../src/app/run-collect'
+import { seedSources } from '../src/app/seed-sources'
+import { DEFAULT_TOPIC_ID, seedDefaultMembership } from '../src/app/topics'
+import type { Store } from '../src/core/ports/store'
 import { BUCKET_LABEL } from '../src/core/domain/types'
 import type { Bucket, Source } from '../src/core/domain/types'
 
 const ROOT = join(__dirname, '..')
 
 async function main(): Promise<void> {
+  mkdirSync(join(ROOT, 'data'), { recursive: true })
   const store = createStore(join(ROOT, 'data', 'meerkat.db'))
+  try {
+    const seed = JSON.parse(readFileSync(join(ROOT, 'resources', 'sources.json'), 'utf8')) as Source[]
+    seedSources(store, seed)
+    // Earlier CLI databases have sources but no assignments. Preserve explicit memberships.
+    if (store.topics.list().length === 1 && !store.topics.sourceIds(DEFAULT_TOPIC_ID).length) {
+      seedDefaultMembership(store)
+    }
+    await collect(store)
+  } finally {
+    store.close()
+  }
+}
 
-  // 首启灌入源配置（与主进程 seedSources 等价）
-  const seed = JSON.parse(readFileSync(join(ROOT, 'resources', 'sources.json'), 'utf8')) as Source[]
-  store.sources.upsertMany(seed)
-
+async function collect(store: Store): Promise<void> {
   const started = Date.now()
   const result = await runCollect(
     { store, fetchSource },
@@ -42,7 +48,7 @@ async function main(): Promise<void> {
   }
 
   console.log(`\n=== 管线 ===`)
-  console.log(`  原始 ${result.nRaw} 条，窗口外丢弃 ${result.nFiltered} 条，去重截断后 ${result.nKept} 条`)
+  console.log(`  原始 ${result.nRaw} 条，窗口外丢弃 ${result.nFiltered} 条，去重后 ${result.nKept} 条`)
 
   const byBucket = new Map<Bucket, number>()
   for (const it of result.items) byBucket.set(it.bucket, (byBucket.get(it.bucket) ?? 0) + 1)
@@ -62,7 +68,6 @@ async function main(): Promise<void> {
   console.log(`  schema  v${store.schemaVersion()}`)
   const hit = store.items.search('Gemini', { limit: 3 })
   console.log(`  FTS "Gemini": ${hit.length} 条`)
-  store.close()
 
   console.log(`\n总耗时 ${((Date.now() - started) / 1000).toFixed(1)}s`)
   const failed = result.sourceStats.filter((s) => !s.ok)

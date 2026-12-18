@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { briefFileName, briefTitle } from '../src/app/brief-identity'
+import { briefDay, briefFileName, briefTitle } from '../src/app/brief-identity'
+
+it('北京时间跨年时日期、星期和零点一致', () => {
+  expect(briefDay(Date.parse('2026-10-30T04:00:00Z')).weekday).toBe('周五')
+  const nextYear = Date.parse('2026-12-31T16:00:00Z')
+  expect(briefDay(nextYear - 1)).toMatchObject({ date: '2026-12-31', weekday: '周四', start: nextYear - 86_400_000 })
+  expect(briefDay(nextYear)).toMatchObject({ date: '2027-01-01', weekday: '周五', start: nextYear })
+})
 
 describe('简报标题', () => {
   it('带上主题名，多主题下才能分辨归属', () => {

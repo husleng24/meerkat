@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ONBOARDING_DIRECTIONS,
-  type OnboardingDirection
-} from '../../../app/onboarding'
-import type { RunNowPayload, TopicPayload } from '../lib/ipc-types'
+import { useEffect, useState } from 'react'
+import { ONBOARDING_DIRECTIONS } from '../../../app/onboarding'
+import type { OnboardingStatusPayload, RunNowPayload } from '../lib/ipc-types'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent)
 
@@ -11,20 +8,11 @@ type Phase = 'choose' | 'running' | 'done' | 'error'
 
 interface Props {
   mode: 'first-run' | 'replay'
-  topics: TopicPayload[]
-  /** 浏览器预览里没有 IPC；只影响文案和补源能力 */
-  topicsAvailable: boolean
-  activeDomain?: string
-  createTopic: (input: {
-    id: string
-    name: string
-    domainId?: string
-    editorialFocus?: string
-  }) => Promise<string | null>
+  sourcePreviews: OnboardingStatusPayload['sourcePreviews'] | null
   onPickTopic: (id: string) => void
   startRun: (topicId: string) => Promise<RunNowPayload>
-  complete: (input: { skipped: boolean }) => Promise<boolean>
-  onDone: () => void
+  complete: (input: { skipped: true }) => Promise<boolean>
+  onDone: (target?: 'sources') => void
 }
 
 function formatElapsed(seconds: number): string {
@@ -41,18 +29,6 @@ function todayLabel(): string {
   }
 }
 
-/** 已有主题但一个源都没有：先用推荐源补上，避免首跑出空简报 */
-async function ensureExistingSources(topic: TopicPayload): Promise<void> {
-  if (topic.sourceCount > 0) return
-  const sourcesApi = window.meerkat?.sources
-  const topicsApi = window.meerkat?.topics
-  if (!sourcesApi || !topicsApi) throw new Error('预览模式下不可用')
-  const rec = await sourcesApi.recommend({ topicId: topic.id })
-  if (rec.length === 0) throw new Error(`「${topic.name}」还没有可用源，先在设置里加源`)
-  const r = await topicsApi.setSources({ topicId: topic.id, sourceIds: rec.map((x) => x.id) })
-  if (!r.ok) throw new Error(r.error ?? `「${topic.name}」补源失败`)
-}
-
 /**
  * 首启引导：单屏选方向 → 运行 → 完成/失败。
  *
@@ -61,25 +37,19 @@ async function ensureExistingSources(topic: TopicPayload): Promise<void> {
  */
 export function Onboarding({
   mode,
-  topics,
-  topicsAvailable,
-  activeDomain,
-  createTopic,
+  sourcePreviews,
   onPickTopic,
   startRun,
   complete,
   onDone
 }: Props): React.JSX.Element {
-  const [picked, setPicked] = useState<Set<string>>(
-    () => new Set([ONBOARDING_DIRECTIONS[0]!.id])
-  )
+  const [picked, setPicked] = useState(ONBOARDING_DIRECTIONS[0]!)
+  const count = sourcePreviews?.[picked.id]?.count ?? 0
   const [phase, setPhase] = useState<Phase>('choose')
   const [busy, setBusy] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<RunNowPayload | null>(null)
-  const [runTopicId, setRunTopicId] = useState('')
-  const [runTopicName, setRunTopicName] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [progress, setProgress] = useState<{
     done: number
@@ -87,26 +57,16 @@ export function Onboarding({
     name: string
     ok: boolean
   } | null>(null)
-  const runTopicRef = useRef('')
-
   const replay = mode === 'replay'
-  const ordered = useMemo(
-    () => ONBOARDING_DIRECTIONS.filter((d) => picked.has(d.id)),
-    [picked]
-  )
-  const runTopic = useMemo(
-    () => topics.find((t) => t.id === runTopicId),
-    [topics, runTopicId]
-  )
 
   useEffect(() => {
     const off = window.meerkat?.onRunProgress?.((p) => {
       // 只认本轮主题；定时任务或其他主题的进度不能混进来
-      if (runTopicRef.current && p.topicId && p.topicId !== runTopicRef.current) return
+      if (p.topicId && p.topicId !== picked.id) return
       setProgress({ done: p.done, total: p.total, name: p.name, ok: p.ok })
     })
     return off
-  }, [])
+  }, [picked.id])
 
   useEffect(() => {
     if (phase !== 'running') return
@@ -118,87 +78,36 @@ export function Onboarding({
     return () => clearInterval(timer)
   }, [phase])
 
-  const existingOf = (d: OnboardingDirection): TopicPayload | undefined =>
-    topics.find((t) => t.id === d.id)
-
-  const countLabel = (d: OnboardingDirection): string => {
-    if (!topicsAvailable) return '示例'
-    const existing = existingOf(d)
-    return existing ? `${existing.sourceCount} 个源` : '推荐约 8 个源'
-  }
-
-  const toggle = (id: string): void => {
-    if (busy || phase !== 'choose') return
-    setPicked((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
   const run = async (): Promise<void> => {
     if (busy) return
     if (replay) {
       onDone()
       return
     }
-    if (ordered.length === 0) return
+    if (count === 0) return
 
     setBusy(true)
     setCancelling(false)
     setError('')
+    setProgress(null)
+    setPhase('running')
     try {
-      const ids: string[] = []
-      for (const d of ordered) {
-        const existing = existingOf(d)
-        if (existing) {
-          await ensureExistingSources(existing)
-          ids.push(existing.id)
-          continue
-        }
-        const id = await createTopic({
-          id: d.id,
-          name: d.name,
-          ...(activeDomain ? { domainId: activeDomain } : {}),
-          ...(d.editorialFocus ? { editorialFocus: d.editorialFocus } : {})
-        })
-        if (!id) throw new Error(`「${d.name}」创建失败，请重试`)
-        ids.push(id)
-      }
-
-      const first = ordered[0]!
-      const firstId = ids[0]!
-      onPickTopic(firstId)
-      setRunTopicId(firstId)
-      runTopicRef.current = firstId
-      setRunTopicName(first.name)
-      setProgress(null)
-      setCancelling(false)
-      setPhase('running')
-
-      const res = await startRun(firstId)
+      const res = await startRun(picked.id)
       if (!res.ok) {
         if (res.error === '已取消') {
-          setCancelling(false)
-          setProgress(null)
           setPhase('choose')
-          setElapsed(0)
           return
         }
-        setCancelling(false)
-        setError(res.error ?? '生成第一份简报时出错了')
-        setPhase('error')
-        return
+        throw new Error(res.error ?? '生成第一份简报时出错了')
       }
-      setCancelling(false)
+      onPickTopic(picked.id)
       setResult(res)
       setPhase('done')
     } catch (e) {
-      setCancelling(false)
       setError(e instanceof Error ? e.message : String(e))
       setPhase('error')
     } finally {
+      setCancelling(false)
       setBusy(false)
     }
   }
@@ -210,7 +119,7 @@ export function Onboarding({
       await complete({ skipped: true })
     } finally {
       setBusy(false)
-      onDone()
+      onDone(count === 0 ? 'sources' : undefined)
     }
   }
 
@@ -224,43 +133,12 @@ export function Onboarding({
     }
   }
 
-  const retry = (): void => {
-    setError('')
-    setPhase('choose')
-    void run()
-  }
-
-  const primaryLabel = replay
-    ? '关闭预览'
-    : phase === 'done'
-      ? '去读简报'
-      : phase === 'error'
-        ? '重试'
-        : busy
-          ? '准备中…'
-          : '生成第一份简报'
-
-  const onPrimary = (): void => {
-    if (phase === 'done') {
-      onDone()
-      return
-    }
-    if (phase === 'error') {
-      retry()
-      return
-    }
-    if (phase === 'running') return
-    void run()
-  }
-
   const degraded = result?.degraded === true
   const failedSources =
     result && typeof result.nSources === 'number' && typeof result.nOk === 'number'
       ? Math.max(0, result.nSources - result.nOk)
       : 0
   const hasLinkCheck = typeof result?.linkTotal === 'number' && result.linkTotal > 0
-  const sourceLine =
-    runTopic && runTopic.sourceCount > 0 ? ` ${runTopic.sourceCount} 个源` : '公开信号源'
   const progressPct =
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.done / progress.total) * 100))
@@ -309,21 +187,22 @@ export function Onboarding({
 
               <section className="mt-8" aria-labelledby="directions-title">
                 <h2 id="directions-title" className="text-[13.5px] font-semibold text-ink">
-                  先盯哪些方向？
+                  先盯哪个方向？
                 </h2>
                 <p className="mt-1 text-[11.5px] text-ink-3">
-                  选一个或多个；每个方向有自己的源和简报，之后随时可改。
+                  选一个方向生成第一份简报，之后可以再添加主题。
                 </p>
 
                 <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {ONBOARDING_DIRECTIONS.map((d) => {
-                    const on = picked.has(d.id)
+                    const on = picked.id === d.id
+                    const preview = sourcePreviews?.[d.id]
                     return (
                       <button
                         key={d.id}
                         type="button"
                         aria-pressed={on}
-                        onClick={() => toggle(d.id)}
+                        onClick={() => setPicked(d)}
                         disabled={busy}
                         className={[
                           'relative flex min-h-[98px] flex-col items-start rounded-[14px] border px-4 py-3.5 text-left transition-colors disabled:opacity-60',
@@ -353,8 +232,8 @@ export function Onboarding({
                         </span>
                         <span className="text-[13.5px] font-semibold text-ink">{d.name}</span>
                         <span className="mt-1 text-[11.5px] leading-[1.5] text-ink-3">{d.desc}</span>
-                        <span className="mt-auto pt-2.5 text-[10.5px] tabular-nums text-ink-3">
-                          {countLabel(d)}
+                        <span className="mt-auto max-w-full truncate pt-2.5 text-[11px] tabular-nums text-ink-2">
+                          {preview ? [`${preview.count} 个源`, ...preview.examples].join(' · ') : '示例'}
                         </span>
                       </button>
                     )
@@ -370,22 +249,24 @@ export function Onboarding({
                     disabled={busy}
                     className="text-[12.5px] text-ink-3 transition-colors hover:text-ink disabled:opacity-40"
                   >
-                    跳过，先进入
+                    {count === 0 ? '跳过，去添加源' : '跳过，先进入'}
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={onPrimary}
-                  disabled={busy || (!replay && ordered.length === 0)}
+                  onClick={() => void run()}
+                  disabled={busy || (!replay && count === 0)}
                   className="ml-auto h-11 rounded-[11px] bg-ink px-6 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
-                  {primaryLabel}
+                  {replay ? '关闭预览' : '生成第一份简报'}
                 </button>
               </div>
               <p className="mt-3 text-right text-[11px] text-ink-3">
                 {replay
                   ? '回看模式：只展示，不写任何数据。'
-                  : '第一份大约需要 1–2 分钟；不接模型也能出「仅聚合」版。'}
+                  : count === 0
+                    ? '该方向没有可用源，请改选方向或先添加事实源。'
+                    : '第一份大约需要 1–2 分钟，不接模型也能出「仅聚合」版。'}
               </p>
             </>
           )}
@@ -396,7 +277,7 @@ export function Onboarding({
                 正在生成第一份简报
               </h1>
               <p className="mt-3 text-[13.5px] leading-[1.75] text-ink-2">
-                抓取「{runTopicName}」的{sourceLine}，通常 1–2 分钟。可以最小化窗口，采集会在后台继续。
+                抓取「{picked.name}」的 {count} 个源，通常 1–2 分钟。可以最小化窗口，采集会在后台继续。
               </p>
 
               <div className="mt-7 rounded-[14px] border border-rule bg-white p-5">
@@ -449,7 +330,7 @@ export function Onboarding({
                 第一份简报好了
               </h1>
               <p className="mt-3 text-[13.5px] leading-[1.75] text-ink-2">
-                「{runTopicName}」· {todayLabel()} · {result?.nKept ?? 0} 条。之后每天按排程自动跑；也可以在报头点「更新」。
+                「{picked.name}」· {todayLabel()} · {result?.nKept ?? 0} 条。可在报头点「更新」，或在设置里调整定时采集。
               </p>
 
               <div className="mt-7 rounded-[14px] border border-rule bg-white p-5">
@@ -476,7 +357,13 @@ export function Onboarding({
                   </div>
                 </div>
 
-                {degraded && (
+                {result?.notice && (
+                  <p className="mt-4 rounded-[10px] bg-cream px-3 py-2.5 text-[11.5px] leading-[1.65] text-ink-2">
+                    {result.notice}
+                  </p>
+                )}
+
+                {!result?.notice && degraded && (
                   <div className="mt-4 flex items-start gap-2.5 rounded-[10px] bg-cream px-3 py-2.5">
                     <span className="mt-0.5 inline-block rounded-[5px] bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold leading-[1.4] text-accent">
                       仅聚合
@@ -487,13 +374,13 @@ export function Onboarding({
                   </div>
                 )}
 
-                {failedSources > 0 && (
+                {!result?.notice && failedSources > 0 && (
                   <p className="mt-3 text-[11.5px] leading-[1.65] text-ink-3">
                     {failedSources} 个源这次没成功，可在「事实源」页看原因。
                   </p>
                 )}
 
-                {result?.noChange === true && (
+                {!result?.notice && result?.noChange === true && (
                   <p className="mt-3 text-[11.5px] leading-[1.65] text-ink-3">
                     今天没有值得改变判断的变化；明天到点再跑。
                   </p>
@@ -503,7 +390,7 @@ export function Onboarding({
               <div className="mt-7 flex items-center">
                 <button
                   type="button"
-                  onClick={onDone}
+                  onClick={() => onDone()}
                   className="ml-auto h-11 rounded-[11px] bg-ink px-6 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90"
                 >
                   去读简报
@@ -542,7 +429,15 @@ export function Onboarding({
                 </button>
                 <button
                   type="button"
-                  onClick={onPrimary}
+                  onClick={() => setPhase('choose')}
+                  disabled={busy}
+                  className="text-[12.5px] text-ink-2 transition-colors hover:text-ink disabled:opacity-40"
+                >
+                  改选方向
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void run()}
                   disabled={busy}
                   className="ml-auto h-11 rounded-[11px] bg-ink px-6 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >

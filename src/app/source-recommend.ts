@@ -10,7 +10,7 @@
  *  - 新建主题：语料 = 同领域其他主题的源与标题（此时新主题还没有任何源）
  */
 import type { Store } from '../core/ports/store'
-import { overlap, tokenize } from './text-match'
+import { overlap, tokenize } from '../core/pipeline/text-match'
 
 export interface SourceRecommendation {
   id: string

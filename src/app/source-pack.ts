@@ -2,13 +2,15 @@
  * Source pack：把「源 + 主题归属」变成可导出的 JSON。
  *
  * 设计取舍：
- * - 不导出排程（hour/minute）——排程是个人习惯，导入时保留本机值；
+ * - 不导出排程（开关与时间）——排程是个人习惯，导入时保留本机值；
  * - 不导出健康度/时间戳——那些是本机运行状态，不是配置；
- * - 身份优先按 id，其次按规范化 URL，最后按名称（同名覆盖）；
+ * - 源按 id、订阅地址或频道识别，允许不同订阅使用相同的名称；
  * - 导入只增不删：不碰包里没有的源/主题。
  */
 import {
   BUCKET_LABEL,
+  SOURCE_KINDS,
+  sourceFormat,
   type Bucket,
   type Domain,
   type Source,
@@ -16,8 +18,9 @@ import {
   type Tier,
   type Topic
 } from '../core/domain/types'
-import { canonicalUrl } from '../core/pipeline/text'
 import type { Store } from '../core/ports/store'
+import { DEFAULT_SCHEDULE } from './schedule'
+import { MAX_SOURCE_ID_LENGTH, subscriptionKey } from './source-edit'
 
 export const PACK_FORMAT = 'meerkat/source-pack'
 export const PACK_VERSION = 1
@@ -46,7 +49,6 @@ export interface PackTopic {
   id: string
   name: string
   domainId: string
-  enabled?: boolean
   /** 主题的编辑重点；只影响选题与解读 */
   focus?: string
   /** 主题收录的源 id，顺序即导出时的顺序 */
@@ -61,18 +63,6 @@ export interface SourcePack {
   topics: PackTopic[]
   sources: PackSource[]
 }
-
-const KINDS: readonly SourceKind[] = [
-  'rss',
-  'atom',
-  'arxiv',
-  'hn',
-  'youtube',
-  'github-trending',
-  'hfpapers',
-  'anthropic',
-  'html'
-]
 
 const MAX_SOURCES = 500
 const MAX_TOPICS = 100
@@ -131,16 +121,17 @@ function assertHttpUrl(url: string | undefined, label: string): void {
 function parseSource(raw: unknown, index: number): PackSource {
   const r = record(raw, `sources[${index}]`)
   const kind = str(r['kind'], `sources[${index}].kind`, 30) as SourceKind
-  if (!KINDS.includes(kind)) fail(`sources[${index}].kind 不支持：${kind}`)
+  if (!SOURCE_KINDS.includes(kind)) fail(`sources[${index}].kind 不支持：${kind}`)
   const tier = optInt(r['tier'], `sources[${index}].tier`, 1, 3)
   if (tier === undefined) fail(`sources[${index}].tier 必须是 1–3`)
   const bucketHint = str(r['bucketHint'], `sources[${index}].bucketHint`, 30) as Bucket
   if (!(bucketHint in BUCKET_LABEL)) fail(`sources[${index}].bucketHint 未知：${bucketHint}`)
   const url = optStr(r['url'], `sources[${index}].url`)
+  if (sourceFormat(kind) === 'html' && !url) fail(`sources[${index}].url 不能为空`)
   assertHttpUrl(url, `sources[${index}].url`)
   const windowHours = optInt(r['windowHours'], `sources[${index}].windowHours`, 1, 24 * 30)
   return {
-    id: str(r['id'], `sources[${index}].id`, 80),
+    id: str(r['id'], `sources[${index}].id`, MAX_SOURCE_ID_LENGTH),
     name: str(r['name'], `sources[${index}].name`, 80),
     kind,
     tier: tier as Tier,
@@ -168,7 +159,7 @@ function parseSource(raw: unknown, index: number): PackSource {
 function parseTopic(raw: unknown, index: number): PackTopic {
   const r = record(raw, `topics[${index}]`)
   const sources = list(r['sources'], `topics[${index}].sources`, MAX_SOURCES).map((v, j) =>
-    str(v, `topics[${index}].sources[${j}]`, 80)
+    str(v, `topics[${index}].sources[${j}]`, MAX_SOURCE_ID_LENGTH)
   )
   return {
     id: str(r['id'], `topics[${index}].id`, 40),
@@ -177,9 +168,6 @@ function parseTopic(raw: unknown, index: number): PackTopic {
     sources,
     ...(optStr(r['focus'], `topics[${index}].focus`, 200) !== undefined
       ? { focus: optStr(r['focus'], `topics[${index}].focus`, 200)! }
-      : {}),
-    ...(optBool(r['enabled'], `topics[${index}].enabled`) !== undefined
-      ? { enabled: optBool(r['enabled'], `topics[${index}].enabled`)! }
       : {})
   }
 }
@@ -204,18 +192,19 @@ export function parsePack(raw: unknown): SourcePack {
     domainIds.add(d.id)
   }
   const sourceIds = new Set<string>()
-  const sourceNames = new Set<string>()
-  const sourceUrls = new Set<string>()
+  const subscriptions = new Map<string, PackSource>()
   for (const s of sources) {
     if (sourceIds.has(s.id)) fail(`源 id 重复：${s.id}`)
-    if (sourceNames.has(s.name)) fail(`源名称重复：${s.name}`)
-    if (s.url !== undefined) {
-      const key = canonicalUrl(s.url)
-      if (sourceUrls.has(key)) fail(`源 URL 重复：${s.url}`)
-      sourceUrls.add(key)
+    const key = subscriptionKey(s)
+    if (key) {
+      const other = subscriptions.get(key)
+      if (other) {
+        const reason = s.kind === 'youtube' ? '频道重复' : '源 URL 重复'
+        fail(`${reason}：「${other.name}」（${other.id}）与「${s.name}」（${s.id}）。请让相关主题共用一条订阅，或按主题分别导出。`)
+      }
+      subscriptions.set(key, s)
     }
     sourceIds.add(s.id)
-    sourceNames.add(s.name)
   }
   const topicIds = new Set<string>()
   const topicNames = new Set<string>()
@@ -279,7 +268,8 @@ export function buildPack(store: Store, scope: PackScope, now = Date.now()): Sou
   }
 
   const sourceIdSet = new Set(sources.map((s) => s.id))
-  return {
+  // 在选择保存路径前按导入规则检查，避免写出无法恢复的文件。
+  return parsePack({
     format: PACK_FORMAT,
     version: PACK_VERSION,
     exportedAt: new Date(now).toISOString(),
@@ -288,12 +278,11 @@ export function buildPack(store: Store, scope: PackScope, now = Date.now()): Sou
       id: t.id,
       name: t.name,
       domainId: t.domainId,
-      enabled: t.enabled,
       ...(t.editorialFocus ? { focus: t.editorialFocus } : {}),
       sources: store.topics.sourceIds(t.id).filter((id) => sourceIdSet.has(id))
     })),
     sources: sources.map(packSource)
-  }
+  })
 }
 
 export type PlanAction = 'create' | 'update'
@@ -322,20 +311,27 @@ const count = (entries: PlanEntry[], kind: PlanEntry['kind']): { create: number;
   update: entries.filter((e) => e.kind === kind && e.action === 'update').length
 })
 
-/**
- * 覆盖同名：主题按 id 或名称匹配后，源归属整组替换；排程保留本机值。
- * 源按 id → 规范化 URL → 名称匹配；健康度不参与匹配，也不会被覆盖。
- */
+/** Resolve against the current store without writing. Each local record may have only one incoming owner. */
 export function planImport(store: Store, pack: SourcePack, now = Date.now()): ImportPlan {
   const entries: PlanEntry[] = []
   const domainIdMap = new Map<string, string>()
   const sourceIdMap = new Map<string, string>()
+  const claimedBy = new Map<string, string>()
+
+  function claimTarget(kind: '领域' | '源' | '主题', incoming: { id: string; name: string }, targetId: string): void {
+    const key = `${kind}:${targetId}`
+    const first = claimedBy.get(key)
+    const label = `「${incoming.name}」（${incoming.id}）`
+    if (first) fail(`${kind}归属冲突：${first} 与 ${label} 指向同一个本机${kind}（${targetId}）`)
+    claimedBy.set(key, label)
+  }
 
   const existingDomains = store.domains.list()
   const domainPlans: ImportPlan['domains'] = []
   for (const pd of pack.domains) {
     const existing = store.domains.get(pd.id) ?? existingDomains.find((d) => d.name === pd.name)
     const id = existing?.id ?? pd.id
+    claimTarget('领域', pd, id)
     domainIdMap.set(pd.id, id)
     const action: PlanAction = existing ? 'update' : 'create'
     const domain: Domain = existing
@@ -350,40 +346,34 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
     })
   }
 
-  const existingSources = store.sources.list()
+  const subscriptions = new Map<string, Source | null>()
+  for (const source of store.sources.list()) {
+    const key = subscriptionKey(source)
+    if (key) subscriptions.set(key, subscriptions.has(key) ? null : source)
+  }
   const sourcePlans: ImportPlan['sources'] = []
   for (const ps of pack.sources) {
     const byId = store.sources.get(ps.id)
-    const byUrl = existingSources.find(
-      (s) => s.url !== undefined && ps.url !== undefined && canonicalUrl(s.url) === canonicalUrl(ps.url)
-    )
-    const byName = existingSources.find((s) => s.name === ps.name)
-    const existing = byId ?? byUrl ?? byName
+    const key = subscriptionKey(ps)
+    const bySubscription = key ? subscriptions.get(key) : undefined
+    if (bySubscription === null || (byId && bySubscription && byId.id !== bySubscription.id)) {
+      fail(`源「${ps.name}」的订阅与本机记录冲突，请核对源 id、地址或频道`)
+    }
+    const existing = byId ?? bySubscription
     const id = existing?.id ?? ps.id
+    if (existing && sourceFormat(existing.kind) !== sourceFormat(ps.kind)) {
+      fail(`源「${ps.name}」与本机源类型冲突：${id}`)
+    }
+    claimTarget('源', ps, id)
     sourceIdMap.set(ps.id, id)
     const action: PlanAction = existing ? 'update' : 'create'
+    // parseSource omits health data and absent options so the local values survive.
     const source: Source = {
+      ...existing,
+      ...ps,
       id,
-      name: ps.name,
-      kind: ps.kind,
-      tier: ps.tier,
-      bucketHint: ps.bucketHint,
       enabled: ps.enabled ?? existing?.enabled ?? true,
-      failStreak: existing?.failStreak ?? 0,
-      ...(ps.url !== undefined ? { url: ps.url } : existing?.url !== undefined ? { url: existing.url } : {}),
-      ...(ps.channelId !== undefined
-        ? { channelId: ps.channelId }
-        : existing?.channelId !== undefined
-          ? { channelId: existing.channelId }
-          : {}),
-      ...(ps.parser !== undefined ? { parser: ps.parser } : existing?.parser !== undefined ? { parser: existing.parser } : {}),
-      ...(ps.windowHours !== undefined
-        ? { windowHours: ps.windowHours }
-        : existing?.windowHours !== undefined
-          ? { windowHours: existing.windowHours }
-          : {}),
-      ...(ps.alwaysKeep ?? existing?.alwaysKeep ? { alwaysKeep: true } : {}),
-      ...(ps.insecure ?? existing?.insecure ? { insecure: true } : {})
+      failStreak: existing?.failStreak ?? 0
     }
     sourcePlans.push({ action, source })
     entries.push({
@@ -391,7 +381,7 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
       action,
       label: ps.name,
       ...(existing
-        ? { detail: byId ? '按 id 覆盖元数据' : byUrl ? '按 URL 覆盖元数据' : '按名称覆盖' }
+        ? { detail: byId ? '按 id 覆盖元数据' : ps.kind === 'youtube' ? '按频道覆盖元数据' : '按 URL 覆盖元数据' }
         : {})
     })
   }
@@ -400,6 +390,7 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
   const topicPlans: ImportPlan['topics'] = []
   for (const pt of pack.topics) {
     const existing = store.topics.get(pt.id) ?? existingTopics.find((t) => t.name === pt.name)
+    claimTarget('主题', pt, existing?.id ?? pt.id)
     const action: PlanAction = existing ? 'update' : 'create'
     const domainId = domainIdMap.get(pt.domainId) ?? store.domains.get(pt.domainId)?.id
     if (!domainId) fail(`主题「${pt.name}」引用了不存在的领域：${pt.domainId}`)
@@ -413,22 +404,15 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
           ...existing,
           name: pt.name,
           domainId,
-          enabled: pt.enabled ?? existing.enabled,
-          ...(pt.focus !== undefined
-            ? { editorialFocus: pt.focus }
-            : existing.editorialFocus !== undefined
-              ? { editorialFocus: existing.editorialFocus }
-              : {}),
+          ...(pt.focus !== undefined ? { editorialFocus: pt.focus } : {}),
           updatedAt: now
         }
       : {
           id: pt.id,
           name: pt.name,
           domainId,
-          enabled: pt.enabled ?? true,
+          ...DEFAULT_SCHEDULE,
           ...(pt.focus !== undefined ? { editorialFocus: pt.focus } : {}),
-          hour: 8,
-          minute: 30,
           createdAt: now,
           updatedAt: now
         }

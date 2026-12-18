@@ -98,7 +98,9 @@ export function TimelinePage({ current, onOpen, topicId }: Props): React.JSX.Ele
                   ) : degraded ? (
                     <span className="rounded bg-alert/10 px-1.5 py-0.5 text-[10px] text-alert">降级</span>
                   ) : (
-                    <span className="rounded bg-cream px-1.5 py-0.5 text-[10px] text-ink/60">{r.model}</span>
+                    <span className="rounded bg-cream px-1.5 py-0.5 text-[10px] text-ink/60">
+                      {r.model === 'incomplete' ? '覆盖不全' : r.model === 'short' ? '简讯' : r.model}
+                    </span>
                   )}
                 </span>
               </div>

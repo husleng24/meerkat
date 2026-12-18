@@ -1,0 +1,229 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { SettingsPage } from '../src/renderer/src/components/SettingsPage'
+import type { RunNowPayload, RunProgressPayload, SchedulePayload } from '../src/renderer/src/lib/ipc-types'
+
+const morning = { enabled: true, hour: 4, minute: 52, lastRunAt: null }
+const noon = { enabled: true, hour: 11, minute: 10, lastRunAt: null }
+const topics = ['a', 'b'].map((id) => ({
+  id, name: '主题' + id, domainId: 'ai', ...morning, sourceCount: 1, hasBrief: false, todayCount: 0, unreadCount: 0
+}))
+
+function desktop() {
+  const updates = new Set<() => void>()
+  const progress = new Set<(p: RunProgressPayload) => void>()
+  return {
+    schedule: {
+      get: vi.fn(async (id: string): Promise<SchedulePayload> => id === 'a' ? morning : noon),
+      set: vi.fn(async (_input: unknown): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
+    },
+    runNow: vi.fn(async (_id: string): Promise<RunNowPayload> => ({ ok: true, nOk: 1, nSources: 1, nKept: 4 })),
+    composeNow: vi.fn(async (_id: string): Promise<RunNowPayload> => ({ ok: true, nKept: 2, degraded: true })),
+    cancelRun: vi.fn(async () => ({ ok: true, cancelled: true })),
+    onBriefUpdated(fn: () => void) {
+      updates.add(fn)
+      return () => updates.delete(fn)
+    },
+    onRunProgress(fn: (p: RunProgressPayload) => void) {
+      progress.add(fn)
+      return () => progress.delete(fn)
+    },
+    updated: () => updates.forEach((fn) => fn()),
+    report: (id: string) => progress.forEach((fn) => fn({
+      topicId: id, done: 1, total: 3, name: '来源' + id, ok: true, n: 1
+    }))
+  }
+}
+
+let api: ReturnType<typeof desktop>
+let host: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  api = desktop()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('meerkat', api)
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+})
+
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+async function show(topicId: string) {
+  await act(async () => root.render(
+    <SettingsPage topicId={topicId} topics={topics} domains={[{ id: 'ai', name: 'AI', createdAt: 1, topicCount: 2 }]}
+      onPickTopic={vi.fn()} onTopicsChanged={vi.fn()} onDomainsChanged={vi.fn()}
+      onCreateDomain={vi.fn()} onRenameDomain={vi.fn()} onRemoveDomain={vi.fn()} />
+  ))
+}
+
+function section(name: string) {
+  return [...host.querySelectorAll('section')].find((el) => el.querySelector('h2')?.textContent === name)!
+}
+const schedule = () => section('每日排程')
+const manual = () => section('手动运行')
+const toggle = () => schedule().querySelector<HTMLButtonElement>('button[aria-pressed]')
+const hours = () => [...schedule().querySelectorAll('input')].map((field) => field.value)
+async function click(name: string) {
+  const button = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)
+  expect(button, name).toBeDefined()
+  await act(async () => button!.click())
+}
+
+it('主题读取期间和失败后都不允许用旧排程保存，重试后只提交新主题的可编辑字段', async () => {
+  await show('a')
+  expect(hours()).toEqual(['4', '52'])
+  const read = Promise.withResolvers<SchedulePayload>()
+  api.schedule.get.mockReturnValueOnce(read.promise)
+  await show('b')
+  expect(hours()).toEqual([])
+  await act(async () => toggle()?.click())
+  await act(async () => read.reject(new Error('读取失败')))
+  expect(schedule().textContent).toContain('排程加载失败')
+  await act(async () => toggle()?.click())
+  expect(api.schedule.set).not.toHaveBeenCalled()
+  await click('重试')
+  expect(hours()).toEqual(['11', '10'])
+  await act(async () => toggle()!.click())
+  expect(api.schedule.set.mock.calls).toEqual([[{ topicId: 'b', enabled: false, hour: 11, minute: 10 }]])
+})
+
+it('切换回同一主题后，首次读取的晚到结果不能覆盖新排程', async () => {
+  const read = Promise.withResolvers<SchedulePayload>()
+  api.schedule.get.mockReturnValueOnce(read.promise)
+  await show('a')
+  await show('b')
+  await show('a')
+  await act(async () => read.resolve(noon))
+  expect(hours()).toEqual(['4', '52'])
+})
+
+it('保存被拒或抛错后保留已确认的排程，过期失败不能污染别的主题', async () => {
+  await show('a')
+  api.schedule.set.mockResolvedValueOnce({ ok: false, error: '主题不可写' })
+  await act(async () => toggle()!.click())
+  expect(schedule().textContent).toContain('主题不可写')
+  expect(toggle()!.getAttribute('aria-pressed')).toBe('true')
+  api.schedule.set.mockRejectedValueOnce(new Error('写盘失败'))
+  await act(async () => toggle()!.click())
+  expect(schedule().textContent).toContain('写盘失败')
+  expect(toggle()!.getAttribute('aria-pressed')).toBe('true')
+  const write = Promise.withResolvers<{ ok: boolean; error: string }>()
+  api.schedule.set.mockReturnValueOnce(write.promise)
+  await act(async () => toggle()!.click())
+  await act(async () => toggle()!.click())
+  expect(api.schedule.set).toHaveBeenCalledTimes(3)
+  await show('b')
+  await act(async () => write.resolve({ ok: false, error: '过期失败' }))
+  expect(host.textContent).not.toContain('过期失败')
+  expect(hours()).toEqual(['11', '10'])
+})
+
+it('立即采集和重新成稿都使用当前主题，上次运行取主进程的采集记录', async () => {
+  await show('a')
+  await show('b')
+  expect(manual().textContent).toContain('主题b')
+  expect(schedule().textContent).toContain('主题b')
+  const at = Date.UTC(2026, 9, 10, 10, 30)
+  api.runNow.mockImplementationOnce(async () => {
+    api.schedule.get.mockResolvedValue({ ...noon, lastRunAt: at })
+    api.updated()
+    return { ok: true, notice: '本次仅部分来源成功' }
+  })
+  await click('立即采集')
+  expect(api.runNow.mock.calls).toEqual([['b']])
+  expect(manual().textContent).toContain('本次仅部分来源成功')
+  const formatted = new Date(at).toLocaleString('zh-CN', { hour12: false })
+  expect(schedule().textContent).toContain(formatted)
+  await click('重新成稿')
+  expect(api.composeNow.mock.calls).toEqual([['b']])
+  expect(manual().textContent).toContain('复用 2 条素材（简报已降级）')
+  expect(schedule().textContent).toContain(formatted)
+})
+
+it.each([{ ok: true, notice: '甲主题完成' }, { ok: false, error: '甲主题失败' }])(
+  '切换主题后旧采集的进度和结果不修改当前页面 %#', async (result) => {
+    const pending = Promise.withResolvers<RunNowPayload>()
+    api.runNow.mockReturnValueOnce(pending.promise)
+    await show('a')
+    await click('立即采集')
+    await act(async () => api.report('b'))
+    expect(manual().textContent).not.toContain('来源b')
+    await act(async () => api.report('a'))
+    expect(manual().textContent).toContain('来源a')
+    await show('b')
+    await act(async () => api.report('a'))
+    expect(manual().textContent).not.toContain('来源a')
+    expect(manual().textContent).not.toContain('取消')
+    await click('立即采集')
+    expect(api.runNow).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve(result))
+    expect(host.textContent).not.toContain('甲主题')
+    expect(schedule().textContent).toContain('从未运行')
+    await click('立即采集')
+    expect(api.runNow.mock.calls).toEqual([['a'], ['b']])
+  }
+)
+
+it('未选主题时不提交隐式默认主题，切回正在运行的主题仍可取消', async () => {
+  await show('')
+  expect(api.schedule.get).not.toHaveBeenCalled()
+  for (const button of manual().querySelectorAll('button')) {
+    if (button.textContent === '立即采集' || button.textContent === '重新成稿') await act(async () => button.click())
+  }
+  expect(api.runNow).not.toHaveBeenCalled()
+  expect(api.composeNow).not.toHaveBeenCalled()
+  const pending = Promise.withResolvers<RunNowPayload>()
+  api.runNow.mockReturnValueOnce(pending.promise)
+  await show('a')
+  await click('立即采集')
+  await show('b')
+  await show('a')
+  await click('取消')
+  expect(api.cancelRun).toHaveBeenCalledOnce()
+  expect(manual().textContent).toContain('已请求取消')
+  await act(async () => pending.resolve({ ok: false, error: '已取消' }))
+  expect(manual().textContent).toContain('已取消')
+})
+
+it('取消回执迟到时不覆盖下一次任务的结果', async () => {
+  const request = Promise.withResolvers<RunNowPayload>()
+  const cancel = Promise.withResolvers<{ ok: boolean; cancelled: boolean }>()
+  api.runNow.mockReturnValueOnce(request.promise)
+  api.cancelRun.mockReturnValueOnce(cancel.promise)
+  await show('a')
+  await click('立即采集')
+  await click('取消')
+  await act(async () => request.resolve({ ok: false, error: '已取消' }))
+  await click('重新成稿')
+  await act(async () => cancel.resolve({ ok: true, cancelled: true }))
+  expect(manual().textContent).toContain('复用 2 条素材')
+  expect(manual().textContent).not.toContain('已请求取消')
+})
+
+it('保存期间收到简报更新，保留输入，保存失败也不回退主进程记录的时间', async () => {
+  await show('b')
+  const write = Promise.withResolvers<{ ok: boolean; error: string }>()
+  api.schedule.set.mockReturnValueOnce(write.promise)
+  const hour = schedule().querySelector('input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(hour, '13')
+    hour.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(api.schedule.set).toHaveBeenCalledExactlyOnceWith({ topicId: 'b', enabled: true, hour: 13, minute: 10 })
+  const at = Date.UTC(2026, 10, 8, 5, 30)
+  api.schedule.get.mockResolvedValue({ ...noon, lastRunAt: at })
+  await act(async () => api.updated())
+  expect(hours()).toEqual(['13', '10'])
+  await act(async () => write.resolve({ ok: false, error: '未保存' }))
+  expect(hours()).toEqual(['11', '10'])
+  expect(schedule().textContent).toContain(new Date(at).toLocaleString('zh-CN', { hour12: false }))
+  expect(schedule().textContent).toContain('未保存')
+})

@@ -177,6 +177,27 @@ describe('dedupe', () => {
     expect(state.kept).toHaveLength(1)
   })
 
+  it.each([
+    'Orbit 3.9 自托管正式版已支持 SAML 登录',
+    'Orbit 3.8 云端正式版已支持 SAML 登录',
+    'Orbit 3.8 自托管测试版已支持 SAML 登录',
+    'Orbit 3.8 自托管正式版撤回支持 SAML 登录'
+  ])('近似标题中的明确版本、范围或阶段冲突仍保留两份证据 · %s', (title) => {
+    const original = item({ url: 'https://example.org/a', title: 'Orbit 3.8 自托管正式版已支持 SAML 登录' })
+    const changed = item({ url: 'https://example.org/b', title })
+    const out = dedupeAll([{ item: original, sourceName: '公告' }, { item: changed, sourceName: '快讯' }])
+    expect(out.map((row) => row.title)).toEqual([original.title, title])
+    expect(out[0]!.alsoIn).toEqual([])
+  })
+
+  it('同一网址仍只保留一条，不因标题里出现不同版本而重复', () => {
+    const url = 'https://example.org/changelog'
+    const out = dedupeAll(['3.8', '3.9'].map((v) => ({
+      item: item({ url, title: `Orbit ${v} 自托管正式版已支持 SAML 登录` }), sourceName: '公告'
+    })))
+    expect(out).toHaveLength(1)
+  })
+
   it('不相关标题不会误合并', () => {
     const state = createDedupeState()
     absorb(state, { item: item({ id: 'a', url: 'https://one.com/a', title: 'Gemini 4 Carbon launches', score: 30 }), sourceName: 'A' })
@@ -226,7 +247,7 @@ describe('run 编排', () => {
           items: [raw({}, 0), raw({ url: 'https://example.com/old', publishedAt: T - 100 * HOUR }, 1)]
         }
       ],
-      { now: T, windowHours: 48, maxItems: 80, arxivKeep: 6 }
+      { now: T, windowHours: 48, arxivKeep: 6 }
     )
     expect(r.items).toHaveLength(1)
     expect(r.nFiltered).toBe(1)
@@ -240,7 +261,7 @@ describe('run 编排', () => {
           items: [raw({ url: 'https://example.com/mid', publishedAt: T - 72 * HOUR }, 2)]
         }
       ],
-      { now: T, windowHours: 48, maxItems: 80, arxivKeep: 6 }
+      { now: T, windowHours: 48, arxivKeep: 6 }
     )
     expect(r.items).toHaveLength(1)
   })
@@ -249,18 +270,18 @@ describe('run 编排', () => {
     const items = Array.from({ length: 10 }, (_, i) => raw({}, i))
     const r = buildCandidates(
       [{ source: src({ id: 'arxiv', name: 'arXiv', kind: 'arxiv', tier: 2 }), items }],
-      { now: T, windowHours: 48, maxItems: 80, arxivKeep: 3 }
+      { now: T, windowHours: 48, arxivKeep: 3 }
     )
     expect(r.items).toHaveLength(3)
   })
 
-  it('全局截断生效且按分数降序', () => {
+  it('完整保留去重结果且按分数降序', () => {
     const items = Array.from({ length: 5 }, (_, i) => raw({}, i))
     const r = buildCandidates(
       [{ source: src({ id: 's1', name: 'S1' }), items }],
-      { now: T, windowHours: 48, maxItems: 2, arxivKeep: 6 }
+      { now: T, windowHours: 48, arxivKeep: 6 }
     )
-    expect(r.items).toHaveLength(2)
+    expect(r.items).toHaveLength(5)
     expect(r.items[0]!.score).toBeGreaterThanOrEqual(r.items[1]!.score)
   })
 })

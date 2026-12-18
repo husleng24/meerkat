@@ -1,14 +1,18 @@
 import type { DB } from './db'
 import { openDatabase, schemaVersion } from './db'
+import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
+import type { ReviewedDecision, StorySummary } from '../../core/ports/store'
+import { comparisonKey, describeStoryUpdate, factIndex, storyChangeKey } from '../../core/domain/story'
+import { inspect } from '../../core/domain/story-claim'
 import type {
   Store, SourceStore, ItemStore, BriefStore, RunStore, FlagStore, SettingsStore, SearchOptions, TopicStore,
-  DomainStore, ChatStore, StoryStore, VideoStore, DecisionStore, EntityStore, EventNoteStore, ManualEventStore,
-  PromptProfileStore
+  DomainStore, ChatStore, StoryStore, StoryPatch, VideoStore, DecisionStore, EntityStore, EventNoteStore, ManualEventStore,
+  PromptProfileStore, SourceRemovalImpact, TopicRemovalImpact, TimelineEntry, TimelineQuery
 } from '../../core/ports/store'
 import type {
   Domain,
   Item, ItemFlags, Brief, RunRecord, Source, SourceKind, Bucket, Tier, Topic, ChatThread, ChatStoredMessage, ChatRole, Story, PromptProfile, PromptProfileVersion, PromptEvaluation,
-  VideoCreator, VideoReport, DecisionNote, Entity, EventNote, ManualEvent
+  VideoCreator, VideoReport, DecisionNote, Entity, EventNote, ManualEvent, StoryBasis, StoryEvidence, StoryUpdate
 } from '../../core/domain/types'
 
 const now = (): number => Date.now()
@@ -48,9 +52,18 @@ interface ChatThreadRow {
 }
 interface StoryRow {
   id: string; title: string; query: string; aliases_json: string
+  event_key: string | null; members_json: string | null
+  watch_json: string | null; coverage_warning: string | null
   topic_id: string; item_id: string | null; thread_id: string | null
   status: string; miss_count: number; last_match_at: number | null
   last_prompt_at: number | null; created_at: number; updated_at: number
+}
+interface StoryUpdateRow { story_id: string; batch_id: number; at: number; detail_json: string }
+interface BasisRow { watch_revision: number; judgment_revision: string | null }
+type StorySummaryRow = StoryRow & BasisRow & (StoryUpdateRow | { detail_json: null }) & {
+  judgment: string | null; item_count: number; has_earlier: number
+  latest_title: string | null; latest_at: number | null; node_count: number
+  event_title: string | null; event_date: string | null
 }
 
 interface VideoCreatorRow {
@@ -82,6 +95,7 @@ interface EventNoteRow {
 
 interface ManualEventRow {
   id: string; entity_id: string; title: string; event: string
+  event_key: string | null
   item_ids_json: string; created_at: number; updated_at: number
 }
 
@@ -180,12 +194,23 @@ const toStory = (r: StoryRow): Story => ({
   topicId: r.topic_id,
   ...(r.item_id !== null ? { itemId: r.item_id } : {}),
   ...(r.thread_id !== null ? { threadId: r.thread_id } : {}),
+  ...(r.event_key !== null ? { eventKey: r.event_key } : {}),
+  ...(r.members_json ? { members: JSON.parse(r.members_json) as Story['members'] } : {}),
+  ...(r.watch_json ? { watch: JSON.parse(r.watch_json) as Story['watch'] } : {}),
+  ...(r.coverage_warning ? { coverageWarning: r.coverage_warning } : {}),
   status: r.status === 'paused' || r.status === 'archived' ? r.status : 'active',
   missCount: r.miss_count,
   ...(r.last_match_at !== null ? { lastMatchAt: r.last_match_at } : {}),
   ...(r.last_prompt_at !== null ? { lastPromptAt: r.last_prompt_at } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at
+})
+
+const toStoryUpdate = (r: StoryUpdateRow): StoryUpdate => ({
+  ...JSON.parse(r.detail_json),
+  storyId: r.story_id,
+  batchId: r.batch_id,
+  at: r.at
 })
 
 const toVideoCreator = (r: VideoCreatorRow): VideoCreator => ({
@@ -244,6 +269,7 @@ const toEventNote = (r: EventNoteRow): EventNote => ({
 const toManualEvent = (r: ManualEventRow): ManualEvent => ({
   id: r.id,
   entityId: r.entity_id,
+  ...(r.event_key !== null ? { eventKey: r.event_key } : {}),
   title: r.title,
   event: r.event,
   itemIds: safeParseArray(r.item_ids_json),
@@ -309,6 +335,13 @@ function ftsPhrase(q: string): string {
   return `"${q.replace(/"/g, '""')}"`
 }
 
+/** 快照保留事件身份，是否仍有个人记录以引用方为准。 */
+const REFERENCED_EVENT_KEYS = `
+  SELECT event_key FROM event_notes
+  UNION SELECT event_key FROM chat_threads WHERE event_key IS NOT NULL
+  UNION SELECT event_key FROM stories WHERE event_key IS NOT NULL
+`
+
 class SqliteSourceStore implements SourceStore {
   constructor(private db: DB) {}
 
@@ -354,8 +387,39 @@ class SqliteSourceStore implements SourceStore {
       }
     })(list)
   }
-  remove(id: string): void {
-    this.db.prepare('DELETE FROM sources WHERE id = ?').run(id)
+  removalImpact(id: string): SourceRemovalImpact {
+    // 同时保留事件全体成员、评论锚点和后续跟踪报道。旧手动事件的键由 id 派生。
+    const counts = this.db.prepare(`
+      WITH linked_items(item_id) AS (
+        SELECT member.value FROM manual_events m, json_each(m.item_ids_json) member
+        WHERE COALESCE(m.event_key, 'manual:' || m.id) IN (${REFERENCED_EVENT_KEYS})
+        UNION SELECT item_id FROM chat_threads WHERE item_id IS NOT NULL
+        UNION SELECT item_id FROM stories WHERE item_id IS NOT NULL
+        UNION SELECT item_id FROM story_items
+      )
+      SELECT COUNT(*) AS items, COUNT(d.item_id) AS decisions,
+             COALESCE(SUM(f.is_saved), 0) AS saved, COUNT(l.item_id) AS linkedItems
+      FROM item_sources i
+      LEFT JOIN decision_notes d ON d.item_id = i.item_id
+      LEFT JOIN item_flags f ON f.item_id = i.item_id
+      LEFT JOIN linked_items l ON l.item_id = i.item_id
+      WHERE i.source_id = ?
+    `).get(id) as Omit<SourceRemovalImpact, 'action'>
+    return { ...counts, action: counts.decisions || counts.saved || counts.linkedItems ? 'archive' : 'delete' }
+  }
+  remove(id: string): SourceRemovalImpact {
+    return this.db.transaction(() => {
+      // 预览后可能新增个人记录，必须在删除事务内重新核实。
+      const impact = this.removalImpact(id)
+      if (impact.action === 'archive') {
+        this.db.prepare('UPDATE sources SET enabled = 0, updated_at = ? WHERE id = ?').run(now(), id)
+        this.db.prepare('DELETE FROM topic_sources WHERE source_id = ?').run(id)
+      } else {
+        new SqliteItemStore(this.db).replaceSource(id)
+        this.db.prepare('DELETE FROM sources WHERE id = ?').run(id)
+      }
+      return impact
+    })()
   }
   recordSuccess(id: string, itemCount: number, ms: number): void {
     this.db
@@ -374,42 +438,117 @@ class SqliteSourceStore implements SourceStore {
   }
 }
 
+type Observation = Item & { changedAt: number }
+
+function sourceItemKey(item: Item): string {
+  return JSON.stringify([item.id, item.sourceId])
+}
+
+function sameContent(a: Item, b: Item): boolean {
+  return a.title === b.title && a.summary === b.summary && a.url === b.url
+}
+
 class SqliteItemStore implements ItemStore {
   constructor(private db: DB) {}
 
+  recordCollection(observations: Item[], displayed: Item[], batchId?: number): string[] {
+    if (!observations.length) return []
+    const ids = [...new Set(observations.map((item) => item.id))]
+    const bySource = new Map<string, Item[]>()
+    // Preserve the brief's representative within its source only.
+    for (const item of [...displayed, ...observations]) {
+      const key = sourceItemKey(item)
+      const entries = bySource.get(key) ?? []
+      if (!entries.some((e) => sameContent(e, item))) entries.push(item)
+      bySource.set(key, entries)
+    }
+    this.db.transaction(() => {
+      const prior = new Map<string, Observation[]>()
+      for (const item of this.trackingCandidates(ids)) {
+        const key = sourceItemKey(item)
+        const previous = prior.get(key) ?? []
+        previous.push(item)
+        prior.set(key, previous)
+      }
+      const save = this.reportWriter()
+      for (const [key, items] of bySource) {
+        const previous = prior.get(key)
+        const reports = items.map((item) => ({
+          ...item, changedAt: previous?.find((p) => sameContent(p, item))?.changedAt ?? item.fetchedAt
+        }))
+        save(reports, batchId)
+      }
+    })()
+    return ids
+  }
+
   upsertMany(items: Item[]): number {
-    if (items.length === 0) return 0
-    const stmt = this.db.prepare(`
+    this.recordCollection(items, [])
+    return items.length
+  }
+
+  private reportWriter() {
+    const primary = this.db.prepare(`
       INSERT INTO items (id,source_id,title,url,author,published_at,summary,bucket,score,
-                         formula_version,points,comments,also_in,fetched_at)
-      VALUES (@id,@source_id,@title,@url,@author,@published_at,@summary,@bucket,@score,
-              @formula_version,@points,@comments,@also_in,@fetched_at)
+                         formula_version,points,comments,also_in,fetched_at,variants_json,content_updated_at,batch_id)
+      VALUES (@id,@sourceId,@title,@url,@author,@publishedAt,@summary,@bucket,@score,
+              @formulaVersion,@points,@comments,@alsoIn,@fetchedAt,@variants,@changedAt,@batchId)
       ON CONFLICT(id) DO UPDATE SET
+        variants_json=excluded.variants_json, content_updated_at=excluded.content_updated_at,
         title=excluded.title, url=excluded.url, author=excluded.author,
         published_at=excluded.published_at, summary=excluded.summary, bucket=excluded.bucket,
         score=excluded.score, formula_version=excluded.formula_version,
         points=excluded.points, comments=excluded.comments, also_in=excluded.also_in,
-        fetched_at=excluded.fetched_at
+        fetched_at=excluded.fetched_at, batch_id=excluded.batch_id
+      WHERE items.source_id = excluded.source_id
     `)
-    const tx = this.db.transaction((rows: Item[]) => {
-      for (const it of rows) {
-        stmt.run({
-          id: it.id, source_id: it.sourceId, title: it.title, url: it.url,
-          author: it.author ?? null, published_at: it.publishedAt ?? null,
-          summary: it.summary, bucket: it.bucket, score: it.score,
-          formula_version: it.formulaVersion, points: it.points ?? null,
-          comments: it.comments ?? null, also_in: JSON.stringify(it.alsoIn),
-          fetched_at: it.fetchedAt
-        })
-      }
-      return rows.length
-    })
-    return tx(items)
+    const copy = this.db.prepare(`
+      INSERT INTO item_source_copies(item_id, source_id, batch_id, reports_json) VALUES (?, ?, ?, ?)
+      ON CONFLICT(item_id, source_id) DO UPDATE SET
+        batch_id=excluded.batch_id, reports_json=excluded.reports_json
+    `)
+    return (reports: Observation[], batchId?: number) => {
+      const item = reports[0]!
+      const result = primary.run({
+        ...item, author: item.author ?? null, publishedAt: item.publishedAt ?? null,
+        points: item.points ?? null, comments: item.comments ?? null, alsoIn: JSON.stringify(item.alsoIn),
+        variants: reports.length > 1 ? JSON.stringify(reports.slice(1)) : null, batchId: batchId ?? null
+      })
+      if (!result.changes) copy.run(item.id, item.sourceId, batchId ?? null, JSON.stringify(reports))
+    }
   }
 
-  get(id: string): Item | undefined {
+  /** Preserve shared articles before cascading a source deletion. */
+  replaceSource(id: string): void {
+    const rows = this.db.prepare(`
+      SELECT c.* FROM items i JOIN item_source_copies c ON c.item_id = i.id
+      WHERE i.source_id = ? ORDER BY c.item_id, c.source_id
+    `).all(id) as Array<{ item_id: string; source_id: string; batch_id: number | null; reports_json: string }>
+    if (!rows.length) return
+    const promote = this.db.prepare('UPDATE items SET source_id = ? WHERE id = ? AND source_id = ?')
+    const remove = this.db.prepare('DELETE FROM item_source_copies WHERE item_id = ? AND source_id = ?')
+    const save = this.reportWriter()
+    for (const row of rows) {
+      if (!promote.run(row.source_id, row.item_id, id).changes) continue
+      save(JSON.parse(row.reports_json), row.batch_id ?? undefined)
+      remove.run(row.item_id, row.source_id)
+    }
+  }
+
+  get(id: string, topicId?: string): Item | undefined {
+    if (topicId !== undefined) return this.representatives([id], topicId).get(id)
     const r = this.db.prepare('SELECT * FROM items WHERE id = ?').get(id) as ItemRow | undefined
     return r ? toItem(r) : undefined
+  }
+
+  idsByUrls(urls: string[]): Record<string, string> {
+    if (!urls.length) return {}
+    const rows = this.db.prepare(`
+      SELECT url, id FROM items WHERE url IN (SELECT value FROM json_each(?))
+      ORDER BY fetched_at, id
+    `).all(JSON.stringify(urls)) as { url: string; id: string }[]
+    // 同一地址有多个版本且缺少原始引用时，取最近一次抓取的记录。
+    return Object.fromEntries(rows.map(({ url, id }) => [url, id]))
   }
 
   since(ts: number, limit = 500): Item[] {
@@ -417,6 +556,121 @@ class SqliteItemStore implements ItemStore {
       .prepare('SELECT * FROM items WHERE COALESCE(published_at, fetched_at) >= ? ORDER BY score DESC LIMIT ?')
       .all(ts, limit) as ItemRow[]
     return rows.map(toItem)
+  }
+
+  existingIds(ids: string[]): Set<string> {
+    if (!ids.length) return new Set()
+    const rows = this.db.prepare('SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?))')
+      .pluck().all(JSON.stringify(ids)) as string[]
+    return new Set(rows)
+  }
+
+  archivedIds(ids: string[]): Set<string> {
+    if (!ids.length) return new Set()
+    const rows = this.db.prepare(`
+      SELECT i.item_id AS id FROM item_sources i JOIN sources s ON s.id = i.source_id
+      WHERE i.item_id IN (SELECT value FROM json_each(?))
+      GROUP BY i.item_id
+      HAVING MAX(s.enabled OR EXISTS (SELECT 1 FROM topic_sources WHERE source_id = s.id)) = 0
+    `).all(JSON.stringify(ids)) as Array<{ id: string }>
+    return new Set(rows.map((row) => row.id))
+  }
+
+  origins(ids: string[]) {
+    if (!ids.length) return []
+    const rows = this.db.prepare(`
+      SELECT item_id, source_id FROM item_sources WHERE item_id IN (SELECT value FROM json_each(?))
+      ORDER BY item_id, source_id
+    `).all(JSON.stringify(ids)) as Array<{ item_id: string; source_id: string }>
+    const sources = new Map(ids.map((id) => [id, [] as string[]]))
+    for (const row of rows) sources.get(row.item_id)!.push(row.source_id)
+    return [...sources].map(([itemId, sourceIds]) => ({ itemId, sourceIds }))
+  }
+
+  trackingCandidates(ids: string[], sourceIds?: string[], batchId?: number): Observation[] {
+    if (!ids.length) return []
+    const rows = this.db.prepare(`
+      SELECT i.*, r.reports_json FROM item_sources r JOIN items i ON i.id = r.item_id
+      WHERE r.item_id IN (SELECT value FROM json_each(@ids))
+        AND (@sources IS NULL OR r.source_id IN (SELECT value FROM json_each(@sources)))
+        AND (@batch IS NULL OR r.batch_id = @batch OR (
+          r.batch_id IS NULL AND NOT EXISTS (
+            SELECT 1 FROM item_sources other WHERE other.item_id = r.item_id AND other.batch_id IS NOT NULL
+          )
+        ))
+      ORDER BY r.item_id, r.source_id
+    `).all({
+      ids: JSON.stringify(ids), sources: sourceIds ? JSON.stringify(sourceIds) : null, batch: batchId ?? null
+    }) as Array<ItemRow & { content_updated_at: number | null; variants_json: string | null; reports_json: string | null }>
+    return rows.flatMap((row) => {
+      if (row.reports_json) return JSON.parse(row.reports_json) as Observation[]
+      const variants: Observation[] = row.variants_json ? JSON.parse(row.variants_json) : []
+      return [{ ...toItem(row), changedAt: row.content_updated_at ?? row.fetched_at }, ...variants]
+    })
+  }
+
+  private activeSources(topicId?: string): string[] | undefined {
+    if (topicId === undefined) return
+    return this.db.prepare(
+      'SELECT s.id FROM topic_sources t JOIN sources s ON s.id = t.source_id WHERE t.topic_id = ? AND s.enabled = 1'
+    ).pluck().all(topicId) as string[]
+  }
+
+  representatives(ids: string[], topicId?: string): Map<string, Observation> {
+    const sources = new Set(this.activeSources(topicId))
+    const byId = new Map<string, Observation>()
+    // Candidates are ordered by source ID, with the displayed variant first on a tie.
+    for (const item of this.trackingCandidates(ids)) {
+      const prior = byId.get(item.id)
+      if (prior) {
+        const preferred = Number(sources.has(item.sourceId)) - Number(sources.has(prior.sourceId))
+        if (preferred < 0 || (preferred === 0 && item.fetchedAt <= prior.fetchedAt)) continue
+      }
+      byId.set(item.id, item)
+    }
+    return byId
+  }
+
+  relatedReports(keywords: string[], topicId?: string): Item[] {
+    if (!keywords.length) return []
+    const sources = this.activeSources(topicId)
+    if (sources?.length === 0) return []
+    const perKeyword = 50
+    const terms = keywords.map(k => k.toLowerCase())
+    const ids = new Set<string>()
+    for (const keyword of keywords) {
+      for (const hit of this.search(keyword, { limit: perKeyword, sort: 'time' }, sources)) ids.add(hit.id)
+    }
+    // Only the primary report is indexed by FTS. Check secondary copies once for all keywords.
+    const copies = this.db.prepare(`
+      SELECT item_id FROM item_source_copies
+      WHERE (@sources IS NULL OR source_id IN (SELECT value FROM json_each(@sources)))
+        AND EXISTS (
+          SELECT 1 FROM json_each(@keywords)
+          WHERE instr(lower(reports_json->>'$[0].title'), value) OR instr(lower(reports_json->>'$[0].summary'), value)
+        )
+      ORDER BY COALESCE(reports_json->>'$[0].publishedAt', reports_json->>'$[0].fetchedAt') DESC
+      LIMIT @limit
+    `).pluck().all({
+      sources: sources ? JSON.stringify(sources) : null,
+      keywords: JSON.stringify(terms), limit: perKeyword * keywords.length
+    }) as string[]
+    for (const id of copies) ids.add(id)
+    // A matching older copy must not pull in an unrelated revision.
+    return [...this.representatives([...ids], topicId).values()].filter(item => {
+      const text = (item.title + '\n' + item.summary).toLowerCase()
+      return terms.some(term => text.includes(term))
+    })
+  }
+
+  forTopicSince(topicId: string, ts: number): Item[] {
+    const rows = this.db.prepare(`
+      SELECT i.*, r.reports_json FROM item_sources r JOIN items i ON i.id = r.item_id
+      JOIN topic_sources s ON s.source_id = r.source_id
+      WHERE s.topic_id = ? AND COALESCE(r.reports_json->>'$[0].publishedAt',
+        r.reports_json->>'$[0].fetchedAt', i.published_at, i.fetched_at) >= ?
+    `).all(topicId, ts) as Array<ItemRow & { reports_json: string | null }>
+    return rows.map((row) => row.reports_json ? JSON.parse(row.reports_json)[0] as Item : toItem(row))
   }
 
   /** 已推送按 (主题, 条目) 记：A 主题推过的，B 主题仍可以推 */
@@ -465,7 +719,13 @@ class SqliteItemStore implements ItemStore {
     })(ids)
   }
 
-  search(query: string, opts: SearchOptions = {}): Item[] {
+  recentTitles(sourceId: string, limit: number): string[] {
+    return this.db.prepare(`
+      SELECT title FROM items WHERE source_id = ?
+      ORDER BY COALESCE(published_at, fetched_at) DESC, id LIMIT ?
+    `).pluck().all(sourceId, limit) as string[]
+  }
+  search(query: string, opts: SearchOptions = {}, sources?: string[]): Item[] {
     const q = query.trim()
     if (!q) return []
     const limit = opts.limit ?? 50
@@ -473,6 +733,10 @@ class SqliteItemStore implements ItemStore {
     // 筛选条件对两条查询路径是同一套，只是表别名不同
     const filters: string[] = []
     const filterArgs: unknown[] = []
+    if (sources) {
+      filters.push('i.source_id IN (SELECT value FROM json_each(?))')
+      filterArgs.push(JSON.stringify(sources))
+    }
     if (opts.bucket) {
       filters.push('i.bucket = ?')
       filterArgs.push(opts.bucket)
@@ -511,6 +775,18 @@ class SqliteItemStore implements ItemStore {
       .prepare('SELECT * FROM items ORDER BY COALESCE(published_at, fetched_at) DESC LIMIT ?')
       .all(limit) as ItemRow[]
     return rows.map(toItem)
+  }
+
+  *textBatches(): Iterable<Array<Pick<Item, 'id' | 'title' | 'summary'>>> {
+    // id 唯一且已建索引；不要用发布时间作游标，同一秒可能有多条内容。
+    const next = this.db.prepare('SELECT id, title, summary FROM items WHERE id > ? ORDER BY id LIMIT 500')
+    let after = ''
+    while (true) {
+      const rows = next.all(after) as Array<Pick<Item, 'id' | 'title' | 'summary'>>
+      if (!rows.length) return
+      yield rows
+      after = rows[rows.length - 1]!.id
+    }
   }
 
   count(): number {
@@ -569,6 +845,21 @@ class SqliteBriefStore implements BriefStore {
     ) as BriefRow[]
     return rows.map(toBrief)
   }
+  editions(from: string, through: string): Pick<Brief, 'date' | 'topicId' | 'model' | 'irJson'>[] {
+    const rows = this.db.prepare(`
+      SELECT date, topic_id, model, ir_json FROM (
+        SELECT date, topic_id, model, ir_json,
+               ROW_NUMBER() OVER (PARTITION BY date, topic_id ORDER BY created_at DESC, rowid DESC) AS revision
+        FROM briefs WHERE date BETWEEN ? AND ?
+      ) WHERE revision = 1
+    `).all(from, through) as Pick<BriefRow, 'date' | 'topic_id' | 'model' | 'ir_json'>[]
+    return rows.map((row) => ({
+      date: row.date,
+      topicId: row.topic_id,
+      model: row.model,
+      ...(row.ir_json !== null ? { irJson: row.ir_json } : {})
+    }))
+  }
   count(): number {
     return int((this.db.prepare('SELECT COUNT(*) c FROM briefs').get() as { c: number }).c)
   }
@@ -606,8 +897,22 @@ class SqliteTopicStore implements TopicStore {
         created_at: t.createdAt, updated_at: t.updatedAt
       })
   }
+  removalImpact(id: string): TopicRemovalImpact {
+    return this.db.prepare(`
+      SELECT (SELECT COUNT(*) FROM briefs WHERE topic_id = @id) AS briefs,
+             (SELECT COUNT(*) FROM prompt_evaluations WHERE topic_id = @id) AS evaluations,
+             (SELECT COUNT(*) FROM chat_threads WHERE topic_id = @id) AS threads,
+             (SELECT COUNT(*) FROM stories WHERE topic_id = @id) AS stories
+    `).get({ id }) as TopicRemovalImpact
+  }
   remove(id: string): void {
-    this.db.prepare('DELETE FROM topics WHERE id = ?').run(id)
+    this.db.transaction(() => {
+      // 旧表未通过外键关联主题，显式清除。会话、跟踪和条目关联由外键级联删除。
+      this.db.prepare('DELETE FROM briefs WHERE topic_id = ?').run(id)
+      this.db.prepare('DELETE FROM prompt_evaluations WHERE topic_id = ?').run(id)
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?)').run(lastRunKey(id), skippedSlotKey(id))
+      this.db.prepare('DELETE FROM topics WHERE id = ?').run(id)
+    })()
   }
   sourceIds(topicId: string): string[] {
     const rows = this.db.prepare('SELECT source_id FROM topic_sources WHERE topic_id = ?').all(topicId) as {
@@ -685,6 +990,12 @@ class SqliteFlagStore implements FlagStore {
   get(itemId: string): ItemFlags | undefined {
     const r = this.db.prepare('SELECT * FROM item_flags WHERE item_id = ?').get(itemId) as FlagRow | undefined
     return r ? toFlags(r) : undefined
+  }
+  getMany(itemIds: string[]): ItemFlags[] {
+    if (!itemIds.length) return []
+    const rows = this.db.prepare('SELECT * FROM item_flags WHERE item_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(itemIds)) as FlagRow[]
+    return rows.map(toFlags)
   }
   set(itemId: string, patch: Partial<Omit<ItemFlags, 'itemId'>>): void {
     const cur = this.get(itemId) ?? { itemId, isRead: false, isSaved: false, isHidden: false }
@@ -817,11 +1128,14 @@ class SqliteChatStore implements ChatStore {
       .run(patch.title ?? cur.title, patch.model ?? cur.model, patch.updatedAt ?? Date.now(), id)
   }
   remove(id: string): void {
-    this.db.prepare('DELETE FROM chat_threads WHERE id = ?').run(id)
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE stories SET thread_id = NULL WHERE thread_id = ?').run(id)
+      this.db.prepare('DELETE FROM chat_threads WHERE id = ?').run(id)
+    })()
   }
   messages(threadId: string): ChatStoredMessage[] {
     const rows = this.db
-      .prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at ASC')
+      .prepare('SELECT * FROM chat_messages WHERE thread_id = ? ORDER BY created_at, rowid')
       .all(threadId) as ChatMessageRow[]
     return rows.map(toChatMessage)
   }
@@ -845,14 +1159,89 @@ class SqliteChatStore implements ChatStore {
   }
 }
 
+function toBasis(row: BasisRow): StoryBasis {
+  return { ruleRevision: row.watch_revision, ...(row.judgment_revision ? { judgmentRevision: row.judgment_revision } : {}) }
+}
+
+const updatesWithBasis = `
+  SELECT u.story_id, u.batch_id, u.at, u.detail_json, c.story_title, c.watch_revision, c.judgment_revision
+  FROM story_updates u JOIN story_context c ON c.story_id = u.story_id
+`
+
+function toUpdateInfo(row: StoryUpdateRow & BasisRow) {
+  return describeStoryUpdate(toStoryUpdate(row), toBasis(row))
+}
+
+// The partial index skips messages without a timeline, including malformed legacy JSON.
+const latestTimeline = `JOIN chat_messages m ON m.rowid = (
+  SELECT rowid FROM chat_messages WHERE thread_id = s.thread_id AND has_timeline
+  ORDER BY created_at DESC, rowid DESC LIMIT 1
+)`
+
 class SqliteStoryStore implements StoryStore {
   constructor(private db: DB) {}
+  basis(id: string): StoryBasis {
+    const row = this.db.prepare('SELECT watch_revision, judgment_revision FROM story_context WHERE story_id = ?')
+      .get(id) as BasisRow | undefined
+    if (!row) throw new Error('跟踪不存在')
+    return toBasis(row)
+  }
+  summaries(): StorySummary[] {
+    const rows = this.db.prepare(`
+      SELECT s.*, c.judgment, c.judgment_revision,
+        (SELECT COUNT(*) FROM story_items WHERE story_id = s.id) AS item_count,
+        i.title AS latest_title, i.added_at AS latest_at,
+        u.story_id, u.batch_id, u.at, u.detail_json,
+        EXISTS(SELECT 1 FROM story_updates WHERE story_id = s.id LIMIT 1 OFFSET 1) AS has_earlier,
+        COALESCE(json_array_length(m.context_json, '$.timeline.phases'), 0) AS node_count,
+        json_extract(m.context_json, '$.timeline.phases[#-1].headline') AS event_title,
+        json_extract(m.context_json, '$.timeline.phases[#-1].date') AS event_date
+      FROM stories s
+      JOIN story_context c ON c.story_id = s.id
+      LEFT JOIN story_items i ON i.rowid = (
+        SELECT rowid FROM story_items WHERE story_id = s.id ORDER BY added_at DESC, rowid DESC LIMIT 1
+      )
+      LEFT JOIN story_updates u ON u.rowid = (
+        SELECT rowid FROM story_updates WHERE story_id = s.id ORDER BY batch_id DESC, rowid DESC LIMIT 1
+      )
+      LEFT ${latestTimeline}
+      ORDER BY s.updated_at DESC
+    `).all() as StorySummaryRow[]
+    return rows.map((r) => ({
+      ...toStory(r),
+      ...(r.judgment ? { judgment: r.judgment } : {}),
+      updates: r.detail_json !== null ? [toUpdateInfo(r)] : [],
+      hasEarlier: bool(r.has_earlier),
+      itemCount: r.item_count,
+      nodeCount: r.node_count,
+      ...(r.latest_title !== null && r.latest_at !== null ? { latest: { title: r.latest_title, at: r.latest_at } } : {}),
+      ...(typeof r.event_title === 'string' ? {
+        latestEvent: { title: r.event_title, date: typeof r.event_date === 'string' ? r.event_date : '' }
+      } : {})
+    }))
+  }
+  earlierUpdates(id: string) {
+    const rows = this.db.prepare(`
+      ${updatesWithBasis}
+      WHERE u.story_id = ? ORDER BY u.batch_id DESC, u.rowid DESC LIMIT 4 OFFSET 1
+    `).all(id) as Array<StoryUpdateRow & BasisRow>
+    return rows.map(toUpdateInfo)
+  }
+  timeline(id: string) {
+    const row = this.db.prepare(`
+      SELECT json_extract(m.context_json, '$.timeline') AS timeline
+      FROM stories s ${latestTimeline} WHERE s.id = ?
+    `).get(id) as { timeline: string } | undefined
+    return row && { storyId: id, timeline: JSON.parse(row.timeline) as unknown }
+  }
   create(story: Story): void {
     this.db
       .prepare(
         `INSERT INTO stories
-         (id,title,query,aliases_json,topic_id,item_id,thread_id,status,miss_count,last_match_at,last_prompt_at,created_at,updated_at)
-         VALUES (@id,@title,@query,@aliases_json,@topic_id,@item_id,@thread_id,@status,@miss_count,@last_match_at,@last_prompt_at,@created_at,@updated_at)`
+         (id,title,query,aliases_json,topic_id,item_id,thread_id,event_key,members_json,watch_json,coverage_warning,
+          status,miss_count,last_match_at,last_prompt_at,created_at,updated_at)
+         VALUES (@id,@title,@query,@aliases_json,@topic_id,@item_id,@thread_id,@event_key,@members,@watch_json,@coverage_warning,
+          @status,@miss_count,@last_match_at,@last_prompt_at,@created_at,@updated_at)`
       )
       .run({
         id: story.id,
@@ -862,6 +1251,10 @@ class SqliteStoryStore implements StoryStore {
         topic_id: story.topicId,
         item_id: story.itemId ?? null,
         thread_id: story.threadId ?? null,
+        event_key: story.eventKey ?? null,
+        members: story.members ? JSON.stringify(story.members) : null,
+        watch_json: story.watch ? JSON.stringify(story.watch) : null,
+        coverage_warning: story.coverageWarning || null,
         status: story.status,
         miss_count: story.missCount,
         last_match_at: story.lastMatchAt ?? null,
@@ -888,27 +1281,27 @@ class SqliteStoryStore implements StoryStore {
       .get(threadId) as StoryRow | undefined
     return r ? toStory(r) : undefined
   }
-  update(
-    id: string,
-    patch: Partial<Pick<Story, 'status' | 'missCount' | 'lastMatchAt' | 'lastPromptAt' | 'updatedAt' | 'title' | 'aliases'>>
-  ): void {
-    const cur = this.get(id)
-    if (!cur) return
-    this.db
-      .prepare(
-        `UPDATE stories SET status=?, miss_count=?, last_match_at=?, last_prompt_at=?, updated_at=?, title=?, aliases_json=?
-         WHERE id=?`
-      )
-      .run(
-        patch.status ?? cur.status,
-        patch.missCount ?? cur.missCount,
-        patch.lastMatchAt ?? cur.lastMatchAt ?? null,
-        patch.lastPromptAt ?? cur.lastPromptAt ?? null,
-        patch.updatedAt ?? Date.now(),
-        patch.title ?? cur.title,
-        JSON.stringify(patch.aliases ?? cur.aliases),
-        id
-      )
+  update(id: string, patch: StoryPatch): void {
+    this.db.prepare(`
+      UPDATE stories SET status=COALESCE(@status,status), miss_count=COALESCE(@missCount,miss_count),
+        last_match_at=COALESCE(@lastMatchAt,last_match_at), last_prompt_at=COALESCE(@lastPromptAt,last_prompt_at),
+        title=COALESCE(@title,title), aliases_json=COALESCE(@aliases,aliases_json),
+        thread_id=CASE WHEN @setThread THEN @threadId ELSE thread_id END,
+        watch_revision=watch_revision + (@watch IS NOT NULL AND
+          json_extract(@watch, '$.mode', '$.condition') IS NOT json_extract(watch_json, '$.mode', '$.condition')),
+        watch_json=COALESCE(@watch,watch_json), coverage_warning=NULLIF(COALESCE(@warning,coverage_warning),''),
+        members_json=COALESCE(@members,members_json),
+        updated_at=@updatedAt
+      WHERE id=@id
+    `).run({
+      id, status: patch.status ?? null, missCount: patch.missCount ?? null,
+      lastMatchAt: patch.lastMatchAt ?? null, lastPromptAt: patch.lastPromptAt ?? null,
+      title: patch.title ?? null, aliases: patch.aliases ? JSON.stringify(patch.aliases) : null,
+      setThread: Number('threadId' in patch), threadId: patch.threadId ?? null,
+      watch: patch.watch ? JSON.stringify(patch.watch) : null,
+      members: patch.members ? JSON.stringify(patch.members) : null,
+      warning: patch.coverageWarning ?? null, updatedAt: patch.updatedAt ?? Date.now()
+    })
   }
   itemIds(storyId: string): string[] {
     return (this.db.prepare('SELECT item_id FROM story_items WHERE story_id = ?').all(storyId) as Array<{ item_id: string }>).map(
@@ -916,23 +1309,114 @@ class SqliteStoryStore implements StoryStore {
     )
   }
   latestItem(storyId: string): { title: string; at: number } | undefined {
-    const r = this.db
-      .prepare(
-        `SELECT i.title AS title, si.added_at AS at
-         FROM story_items si
-         JOIN items i ON i.id = si.item_id
-         WHERE si.story_id = ?
-         ORDER BY si.added_at DESC, COALESCE(i.published_at, i.fetched_at) DESC
-         LIMIT 1`
-      )
-      .get(storyId) as { title: string; at: number } | undefined
-    return r
+    return this.db.prepare(`
+      SELECT title, added_at AS at FROM story_items
+      WHERE story_id = ? ORDER BY added_at DESC, rowid DESC LIMIT 1
+    `).get(storyId) as { title: string; at: number } | undefined
   }
   addItems(storyId: string, itemIds: string[], ts: number): number {
-    const stmt = this.db.prepare('INSERT OR IGNORE INTO story_items (story_id,item_id,added_at) VALUES (?,?,?)')
-    let added = 0
-    for (const id of itemIds) added += stmt.run(storyId, id, ts).changes
-    return added
+    if (!itemIds.length) return 0
+    const topicId = this.get(storyId)?.topicId
+    const byId = new SqliteItemStore(this.db).representatives(itemIds, topicId)
+    const names = new Map((this.db.prepare('SELECT id,name FROM sources').all() as Array<{ id: string; name: string }>)
+      .map((row) => [row.id, row.name]))
+    if (byId.size !== new Set(itemIds).size) throw new Error('跟踪的原始条目已不存在')
+    const evidence = [...byId.values()].sort((a, b) =>
+      (a.publishedAt ?? a.fetchedAt) - (b.publishedAt ?? b.fetchedAt) || a.id.localeCompare(b.id)
+    ).map((item) => ({
+      itemId: item.id, title: item.title, summary: item.summary, url: item.url,
+      sourceId: item.sourceId, sourceName: names.get(item.sourceId) ?? item.sourceId,
+      observedAt: item.changedAt, ...(item.publishedAt === undefined ? {} : { publishedAt: item.publishedAt })
+    }))
+    return this.recordEvidence(storyId, evidence.map(row => ({ evidence: row, fact: inspect(row) })), ts)
+  }
+  recordEvidence(storyId: string, observations: Parameters<StoryStore['recordEvidence']>[1], ts: number): number {
+    if (!observations.length) return 0
+    const rows = observations.map(({ evidence, fact }) => ({ ...evidence, ...factIndex(fact) }))
+    return this.db.prepare(`
+      INSERT INTO story_items (story_id, item_id, added_at, title, summary, url, source_name, published_at, observed_at,
+                               source_id, origin_source_id, comparison_key, state_key)
+      SELECT ?, value->>'itemId', ?, value->>'title', value->>'summary', value->>'url',
+             value->>'sourceName', value->>'publishedAt', value->>'observedAt',
+             value->>'sourceId', value->>'sourceId', value->>'comparisonKey', value->>'stateKey'
+      FROM json_each(?) WHERE true
+      ON CONFLICT(story_id, item_id) DO UPDATE SET
+        added_at = excluded.added_at, title = excluded.title, summary = excluded.summary,
+        url = excluded.url, source_name = excluded.source_name, source_id = excluded.source_id,
+        comparison_key = excluded.comparison_key, state_key = excluded.state_key,
+        published_at = excluded.published_at, observed_at = excluded.observed_at
+      WHERE excluded.added_at >= story_items.added_at AND
+        (story_items.title, story_items.summary, story_items.url) <> (excluded.title, excluded.summary, excluded.url)
+    `).run(storyId, ts, JSON.stringify(rows)).changes
+  }
+  evidence(storyId: string, itemIds?: string[]): StoryEvidence[] {
+    if (!itemIds) return this.snapshots(storyId)
+    if (!itemIds.length) return []
+    return this.snapshots(storyId, `rowid IN (
+      SELECT rowid FROM story_items WHERE story_id = @storyId AND item_id IN (SELECT value FROM json_each(@keys))
+    )`, itemIds)
+  }
+  // For a subset, resolve rowids before sorting. An outer story_id predicate can
+  // otherwise make SQLite walk the watch's entire chronological index.
+  private snapshots(storyId: string, filter = 'story_id = @storyId', keys?: string[]): StoryEvidence[] {
+    const rows = this.db.prepare(`
+      SELECT item_id AS itemId, title, summary, url, source_name AS sourceName, source_id AS sourceId,
+             origin_source_id AS originSourceId,
+             published_at AS publishedAt, COALESCE(observed_at, added_at) AS observedAt
+      FROM story_items WHERE ${filter} ORDER BY added_at DESC, rowid DESC
+    `).all({ storyId, keys: JSON.stringify(keys) }) as Array<Omit<StoryEvidence, 'publishedAt'> & { publishedAt: number | null }>
+    return rows.map(({ publishedAt, ...row }) => publishedAt === null ? row : { ...row, publishedAt })
+  }
+  comparison(storyId: string, { subjects, targetIds, reportIds }: Parameters<StoryStore['comparison']>[1]) {
+    const keys = [...new Set(subjects.map(comparisonKey))]
+    // SQLite takes rowid from the row with the earliest observation. Reprints cannot
+    // move a change past a later correction. Only this representative needs its text.
+    const known = this.snapshots(storyId, `rowid IN (
+      SELECT rowid FROM (
+        SELECT rowid, MIN(observed_at) FROM story_items WHERE story_id = @storyId
+          AND comparison_key IN (SELECT value FROM json_each(@keys))
+        GROUP BY comparison_key, state_key
+      )
+    )`, keys)
+    // An earlier release of another version can supply context but cannot suppress a new one.
+    const rows = this.db.prepare(`
+      SELECT story_id, batch_id, at, detail_json FROM story_updates WHERE rowid IN (
+        SELECT rowid FROM story_updates
+        WHERE story_id = @storyId AND comparison_key IN (SELECT value FROM json_each(@keys))
+        UNION
+        SELECT rowid FROM story_updates WHERE story_id = @storyId AND item_id IN (SELECT value FROM json_each(@reports))
+        UNION
+        SELECT (SELECT rowid FROM story_updates WHERE story_id = @storyId
+                AND COALESCE(detail_json->>'targetId', '') = t.value
+                ORDER BY batch_id DESC, rowid DESC LIMIT 1)
+        FROM json_each(@targets) t
+      ) ORDER BY batch_id DESC, rowid DESC
+    `).all({
+      storyId, keys: JSON.stringify(keys), targets: JSON.stringify([...targetIds, '']), reports: JSON.stringify(reportIds)
+    }) as StoryUpdateRow[]
+    return { known, history: rows.map(toStoryUpdate) }
+  }
+  addUpdate({ storyId, batchId, at, ...detail }: StoryUpdate): void {
+    this.db.prepare(`
+      INSERT INTO story_updates(story_id, batch_id, at, item_id, change_key, detail_json, comparison_key)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(story_id, batch_id, change_key) DO NOTHING
+    `).run(storyId, batchId, at, detail.evidence.itemId, storyChangeKey(detail), JSON.stringify(detail),
+      comparisonKey(detail.subject ?? inspect(detail.evidence) ?? {}))
+  }
+  updates(storyId: string, limit = -1): StoryUpdate[] {
+    const rows = this.db.prepare(`
+      SELECT story_id, batch_id, at, detail_json FROM story_updates
+      WHERE story_id = ? ORDER BY batch_id DESC, rowid DESC LIMIT ?
+    `).all(storyId, limit) as StoryUpdateRow[]
+    return rows.map(toStoryUpdate)
+  }
+  updatesSince(since: number) {
+    const rows = this.db.prepare(`
+      ${updatesWithBasis}
+      WHERE u.at >= ? ORDER BY u.at DESC, u.rowid DESC
+    `).all(since) as Array<StoryUpdateRow & BasisRow & { story_title: string }>
+    return rows.map((r) => ({ ...toUpdateInfo(r), storyTitle: r.story_title }))
   }
   remove(id: string): void {
     this.db.prepare('DELETE FROM stories WHERE id = ?').run(id)
@@ -1047,12 +1531,33 @@ class SqliteDecisionStore implements DecisionStore {
     return rows.map(toDecision)
   }
 
+  review(from: number, until: number, limit = -1): ReviewedDecision[] {
+    const rows = this.db.prepare(`
+      SELECT d.*, i.title, i.url, i.published_at, COALESCE(s.name, i.source_id) AS source_name
+      FROM decision_notes d
+      LEFT JOIN items i ON i.id = d.item_id
+      LEFT JOIN sources s ON s.id = i.source_id
+      WHERE d.updated_at >= ? AND d.updated_at < ?
+      ORDER BY d.updated_at DESC LIMIT ?
+    `).all(from, until, limit) as Array<DecisionRow & {
+      title: string | null; url: string | null; published_at: number | null; source_name: string | null
+    }>
+    return rows.map((row) => ({
+      ...toDecision(row),
+      ...(row.title !== null ? { title: row.title } : {}),
+      ...(row.url !== null ? { url: row.url } : {}),
+      ...(row.published_at !== null ? { publishedAt: row.published_at } : {}),
+      ...(row.source_name !== null ? { sourceName: row.source_name } : {})
+    }))
+  }
+
   upsert(note: DecisionNote): void {
     this.db
       .prepare(
-        `INSERT INTO decision_notes (item_id,note,verify_at,created_at,updated_at)
-         VALUES (@item_id,@note,@verify_at,@created_at,@updated_at)
+        `INSERT INTO decision_notes (item_id,note,verify_at,created_at,updated_at,revision)
+         VALUES (@item_id,@note,@verify_at,@created_at,@updated_at,hex(randomblob(16)))
          ON CONFLICT(item_id) DO UPDATE SET note=excluded.note, verify_at=excluded.verify_at,
+           revision=CASE WHEN note IS excluded.note THEN revision ELSE excluded.revision END,
            updated_at=excluded.updated_at`
       )
       .run({
@@ -1111,8 +1616,9 @@ class SqliteEntityStore implements EntityStore {
     })(itemIds)
   }
 
-  clearLinks(): void {
-    this.db.prepare('DELETE FROM item_entities').run()
+  clearLinks(entityId?: string): void {
+    if (entityId === undefined) this.db.prepare('DELETE FROM item_entities').run()
+    else this.db.prepare('DELETE FROM item_entities WHERE entity_id = ?').run(entityId)
   }
 
   itemIds(entityId: string): string[] {
@@ -1125,6 +1631,32 @@ class SqliteEntityStore implements EntityStore {
       )
       .all(entityId) as Array<{ item_id: string }>
     return rows.map((r) => r.item_id)
+  }
+
+  timeline(entityId: string, { limit, windows, extraIds }: TimelineQuery): TimelineEntry[] {
+    // 恢复时由日期窗口驱动时间索引，再查实体归属。普通阅读按实体取最近若干条。
+    const linked = windows ? `
+        SELECT i.id AS item_id FROM json_each(@windows) w
+        CROSS JOIN items i CROSS JOIN item_entities ie
+        WHERE COALESCE(i.published_at, i.fetched_at) >= json_extract(w.value, '$[0]')
+          AND COALESCE(i.published_at, i.fetched_at) < json_extract(w.value, '$[1]')
+          AND ie.entity_id = @entityId AND ie.item_id = i.id
+      ` : `
+        SELECT ie.item_id FROM item_entities ie JOIN items i ON i.id = ie.item_id
+        WHERE ie.entity_id = @entityId
+        ORDER BY COALESCE(i.published_at, i.fetched_at) DESC, ie.item_id
+        LIMIT @limit
+      `
+    return this.db.prepare(`
+      WITH linked AS (${linked})
+      SELECT i.id, i.title, i.summary, i.url, COALESCE(i.published_at, i.fetched_at) AS at,
+             COALESCE(s.name, i.source_id) AS sourceName
+      FROM items i JOIN sources s ON s.id = i.source_id
+      WHERE i.id IN (SELECT item_id FROM linked UNION ALL SELECT value FROM json_each(@extraIds))
+      ORDER BY at DESC, i.id
+    `).all({
+      entityId, limit: limit ?? -1, windows: windows ? JSON.stringify(windows) : null, extraIds: JSON.stringify(extraIds)
+    }) as TimelineEntry[]
   }
 
   counts(): Array<{ entityId: string; count: number; latestAt: number }> {
@@ -1154,18 +1686,23 @@ class SqliteEventNoteStore implements EventNoteStore {
   }
 
   recent(sinceTs: number, limit = 100): EventNote[] {
+    return this.review(sinceTs, Number.MAX_SAFE_INTEGER, limit)
+  }
+
+  review(from: number, until: number, limit = -1): EventNote[] {
     const rows = this.db
-      .prepare('SELECT * FROM event_notes WHERE updated_at >= ? ORDER BY updated_at DESC LIMIT ?')
-      .all(sinceTs, limit) as EventNoteRow[]
+      .prepare('SELECT * FROM event_notes WHERE updated_at >= ? AND updated_at < ? ORDER BY updated_at DESC LIMIT ?')
+      .all(from, until, limit) as EventNoteRow[]
     return rows.map(toEventNote)
   }
 
   upsert(note: EventNote): void {
     this.db
       .prepare(
-        `INSERT INTO event_notes (event_key,note,entity_id,title,event_type,latest_at,created_at,updated_at)
-         VALUES (@event_key,@note,@entity_id,@title,@event_type,@latest_at,@created_at,@updated_at)
+        `INSERT INTO event_notes (event_key,note,entity_id,title,event_type,latest_at,created_at,updated_at,revision)
+         VALUES (@event_key,@note,@entity_id,@title,@event_type,@latest_at,@created_at,@updated_at,hex(randomblob(16)))
          ON CONFLICT(event_key) DO UPDATE SET note=excluded.note, entity_id=excluded.entity_id,
+           revision=CASE WHEN note IS excluded.note THEN revision ELSE excluded.revision END,
            title=excluded.title, event_type=excluded.event_type, latest_at=excluded.latest_at,
            updated_at=excluded.updated_at`
       )
@@ -1203,17 +1740,35 @@ class SqliteManualEventStore implements ManualEventStore {
     return r ? toManualEvent(r) : undefined
   }
 
+  byKey(eventKey: string): ManualEvent | undefined {
+    const r = this.db.prepare('SELECT * FROM manual_events WHERE event_key = ?').get(eventKey) as ManualEventRow | undefined
+    return r ? toManualEvent(r) : undefined
+  }
+
+  referencedKeys(): Set<string> {
+    return new Set(this.db.prepare(REFERENCED_EVENT_KEYS).pluck().all() as string[])
+  }
+
+  unboundKeys(): string[] {
+    const rows = this.db.prepare(`
+      ${REFERENCED_EVENT_KEYS}
+      EXCEPT SELECT event_key FROM manual_events WHERE event_key IS NOT NULL
+    `).all() as Array<{ event_key: string }>
+    return rows.map((r) => r.event_key)
+  }
+
   upsert(event: ManualEvent): void {
     this.db
       .prepare(
-        `INSERT INTO manual_events (id,entity_id,title,event,item_ids_json,created_at,updated_at)
-         VALUES (@id,@entity_id,@title,@event,@item_ids_json,@created_at,@updated_at)
-         ON CONFLICT(id) DO UPDATE SET title=excluded.title, event=excluded.event,
+        `INSERT INTO manual_events (id,entity_id,title,event_key,event,item_ids_json,created_at,updated_at)
+         VALUES (@id,@entity_id,@title,@event_key,@event,@item_ids_json,@created_at,@updated_at)
+         ON CONFLICT(id) DO UPDATE SET event_key=excluded.event_key, title=excluded.title, event=excluded.event,
            item_ids_json=excluded.item_ids_json, updated_at=excluded.updated_at`
       )
       .run({
         id: event.id,
         entity_id: event.entityId,
+        event_key: event.eventKey ?? null,
         title: event.title,
         event: event.event,
         item_ids_json: JSON.stringify(event.itemIds),
@@ -1301,7 +1856,7 @@ class SqlitePromptStore implements PromptProfileStore {
         .prepare('SELECT * FROM prompt_evaluations WHERE topic_id = ? ORDER BY created_at DESC LIMIT ?')
         .all(topicId, limit) as Array<{
         id: string; topic_id: string; profile_id: string; profile_name: string; profile_version: number
-        rating: number; notes: string | null; metrics_json: string; created_at: number
+        rating: number; notes: string | null; metrics_json: string; created_at: number; trial_json: string | null
       }>
     ).map((r) => ({
       id: r.id,
@@ -1312,6 +1867,7 @@ class SqlitePromptStore implements PromptProfileStore {
       rating: r.rating,
       ...(r.notes ? { notes: r.notes } : {}),
       metrics: JSON.parse(r.metrics_json) as Record<string, number>,
+      ...(r.trial_json ? { trial: JSON.parse(r.trial_json) as PromptEvaluation['trial'] } : {}),
       createdAt: r.created_at
     }))
   }
@@ -1319,8 +1875,8 @@ class SqlitePromptStore implements PromptProfileStore {
     this.db
       .prepare(
         `INSERT INTO prompt_evaluations
-         (id,topic_id,profile_id,profile_name,profile_version,rating,notes,metrics_json,created_at)
-         VALUES (@id,@topic_id,@profile_id,@profile_name,@profile_version,@rating,@notes,@metrics_json,@created_at)`
+         (id,topic_id,profile_id,profile_name,profile_version,rating,notes,metrics_json,created_at,trial_json)
+         VALUES (@id,@topic_id,@profile_id,@profile_name,@profile_version,@rating,@notes,@metrics_json,@created_at,@trial_json)`
       )
       .run({
         id: e.id,
@@ -1331,6 +1887,7 @@ class SqlitePromptStore implements PromptProfileStore {
         rating: e.rating,
         notes: e.notes ?? null,
         metrics_json: JSON.stringify(e.metrics),
+        trial_json: e.trial ? JSON.stringify(e.trial) : null,
         created_at: e.createdAt
       })
   }

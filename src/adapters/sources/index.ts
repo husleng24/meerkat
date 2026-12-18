@@ -2,7 +2,7 @@
  * 抓取器注册表：kind → Fetcher。
  * 加一个站点原则上只改 sources.yaml（声明式）；只有结构特殊的才在这里加命令式解析器。
  */
-import type { Source } from '../../core/domain/types'
+import { sourceFormat, type Source } from '../../core/domain/types'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
 import { rssFetcher } from './rss'
 import { youtubeFetcher } from './youtube'
@@ -20,7 +20,8 @@ const ALL: Fetcher[] = [
 ]
 
 export function fetcherFor(source: Source): Fetcher | undefined {
-  return ALL.find((f) => f.kinds.includes(source.kind))
+  const format = sourceFormat(source.kind)
+  return ALL.find((f) => f.kinds.includes(format))
 }
 
 export async function fetchSource(source: Source, ctx: FetchContext): Promise<FetchResult> {

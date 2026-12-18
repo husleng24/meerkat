@@ -1,6 +1,10 @@
 import Database from 'better-sqlite3'
 import type { Database as DB } from 'better-sqlite3'
 import { MIGRATIONS } from './schema'
+import { reportVersionKey } from '../../core/pipeline/change'
+import { inspect } from '../../core/domain/story-claim'
+import { comparisonKey, factIndex } from '../../core/domain/story'
+import type { StoryUpdate } from '../../core/domain/types'
 
 export type { DB }
 
@@ -30,6 +34,15 @@ export function openDatabase(file: string, opts: OpenDatabaseOptions = {}): DB {
 /** 幂等迁移：只跑 user_version 之后的版本 */
 export function migrate(db: DB): void {
   const current = db.pragma('user_version', { simple: true }) as number
+  if (current < 27) db.function('report_version', { deterministic: true }, reportVersionKey)
+  if (current < 31) {
+    db.function('story_fact_index', (itemId: string, title: string, summary: string) =>
+      JSON.stringify(factIndex(inspect({ itemId, title, summary }))))
+    db.function('story_update_index', (json: string) => {
+      const { subject, evidence } = JSON.parse(json) as StoryUpdate
+      return comparisonKey(subject ?? inspect(evidence) ?? {})
+    })
+  }
   const pending = MIGRATIONS.filter((m) => m.version > current).sort((a, b) => a.version - b.version)
   if (pending.length === 0) return
 

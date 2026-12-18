@@ -35,10 +35,10 @@ function input(over: Partial<DiagnosticInput> = {}): DiagnosticInput {
     dbPath: `${HOME}\\AppData\\Roaming\\Meerkat\\meerkat.db`,
     schemaVersion: 1,
     homeDir: HOME,
-    userDataDir: `${HOME}\\AppData\\Roaming\\Meerkat`,
     schedule: { enabled: true, hour: 8, minute: 30 },
     lastRunAt: Date.parse('2026-10-30T00:30:00Z'),
-    model: 'deepseek-flash',
+    configuredModel: { provider: 'deepseek', model: 'deepseek-flash' },
+    latestBrief: undefined,
     runs: [
       { startedAt: Date.parse('2026-10-30T00:30:00Z'), finishedAt: Date.parse('2026-10-30T00:30:31Z'), nSources: 35, nRaw: 170, nKept: 80 },
       { startedAt: Date.parse('2026-10-29T00:30:00Z'), finishedAt: Date.parse('2026-10-29T00:30:40Z'), nSources: 35, nRaw: 0, nKept: 0, errors: 'Reddit: HTTP 429' }
@@ -113,6 +113,15 @@ describe('buildDiagnostic', () => {
   it('日志尾部已脱敏', () => {
     const joined = b.logTail.join('\n')
     expect(joined).not.toContain('sk-abcdef1234567890')
+  })
+
+  it('自定义模型、历史模型与失效源名称同样脱敏', () => {
+    const bundle = buildDiagnostic(input({
+      configuredModel: { provider: 'openai', model: `${HOME}\\sk-abcd01234567` },
+      latestBrief: { model: `${HOME}\\private@example.org` },
+      sources: [src({ name: 'archive@example.org', failStreak: 4 })]
+    }))
+    expect(JSON.stringify(bundle)).not.toMatch(/zhangsan|abcd01234567|example\.org/i)
   })
 
   it('源健康度分类正确', () => {
