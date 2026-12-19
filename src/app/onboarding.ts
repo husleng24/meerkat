@@ -10,6 +10,7 @@
  */
 import type { Store } from '../core/ports/store'
 import { DEFAULT_SCHEDULE } from './schedule'
+import { topicNameError } from './topics'
 
 export const ONBOARDING_VERSION = 1
 export const ONBOARDING_KEY = 'onboarding.state'
@@ -114,6 +115,8 @@ export function prepareOnboarding(store: Store, topicId: string): void {
   store.transaction(() => {
     const created = !store.topics.get(topicId)
     if (created) {
+      const error = topicNameError(direction, store.topics.list())
+      if (error) throw new Error(error)
       store.topics.upsert({
         id: topicId,
         name: direction.name,

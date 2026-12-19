@@ -8,13 +8,14 @@ import type { EventTimeline } from '../../../app/event-timeline'
 import type { StoryNotice } from '../../../app/story-reminder'
 import type { WeeklyReview } from '../../../app/weekly-review'
 import type { SourceReplacement } from '../../../app/topics'
+import type { AddSourceResult, NewSourceInput } from '../../../app/source-edit'
 import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
 import type { StorySummary } from '../../../core/ports/store'
 import type { StoryUpdateInfo } from '../../../core/domain/story'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
 export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
 import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
-import type { BriefTrace, PromptEvaluation, SelectionPolicy, Source } from '../../../core/domain/types'
+import type { BriefKind, BriefTrace, PromptEvaluation, SelectionPolicy, Source } from '../../../core/domain/types'
 
 export interface ProbeProgress {
   id: string
@@ -64,13 +65,7 @@ export interface SourcesBridge {
   toggle: (id: string, enabled: boolean) => Promise<{ ok: boolean; error?: string }>
   test: (id: string) => Promise<{ ok: boolean; n?: number; ms?: number; error?: string }>
   testAll: () => Promise<{ ok: boolean; summary: string }>
-  add: (input: {
-    name: string
-    url?: string
-    kind: string
-    tier: number
-    bucketHint: string
-  }) => Promise<{ ok: boolean; id?: string; error?: string }>
+  add: (input: NewSourceInput) => Promise<AddSourceResult>
   recentTitles: (id: string) => Promise<string[]>
   removalImpact: (id: string) => Promise<SourceRemovalImpact | null>
   remove: (id: string) => Promise<SourceRemovalResult>
@@ -87,6 +82,8 @@ export interface SourcesBridge {
   applyPack: (pack: SourcePack) => Promise<SourcePackApplyResult>
 }
 
+export type SearchResult = SearchHit[] | { ok: false; error: string }
+
 export interface SearchHit {
   id: string
   title: string
@@ -100,19 +97,25 @@ export interface SearchHit {
 
 export interface BriefPayload {
   date: string
-  topicId?: string
-  createdAt?: number
+  topicId: string
+  createdAt: number
+  revision: string
+  kind: BriefKind
   markdown: string
   model: string
   linkCheck?: string
-  /** 这期明确判定「今天没有变化」 */
-  noChange?: boolean
   /** URL → 条目 id，供界面反查后持久化已读/收藏 */
   urlToId?: Record<string, string>
   /** 这期引用了哪些条目、各自来源；旧简报没有 */
   trace?: BriefTrace
   /** 上一期（日期更早的最近一份）；首期为 null，界面据此隐藏「和昨天比」 */
   previous?: { date: string; markdown: string } | null
+}
+
+export interface BriefListEntry extends Pick<BriefPayload, 'date' | 'createdAt' | 'kind' | 'model'> {
+  linkCheck: string
+  chars: number
+  summary: string
 }
 
 export interface ItemFlagState {
@@ -633,6 +636,7 @@ export interface RunProgressPayload {
 /** 手动采集 / 首启生成第一份简报的统一返回 */
 export interface RunNowPayload {
   ok: boolean
+  date?: string
   nKept?: number
   nOk?: number
   nSources?: number
@@ -745,19 +749,7 @@ export interface MeerkatBridge {
   briefLatest?: (topicId?: string) => Promise<BriefPayload | null>
   reviewWeek?: () => Promise<WeeklyReview>
   briefByDate?: (date: string, topicId?: string) => Promise<BriefPayload | null>
-  briefList?: (
-    topicId?: string
-  ) => Promise<
-    Array<{
-      date: string
-      model: string
-      noChange?: boolean
-      linkCheck: string
-      chars: number
-      summary: string
-      createdAt: number
-    }>
-  >
+  briefList?: (topicId?: string) => Promise<BriefListEntry[]>
   sources?: SourcesBridge
   flags?: FlagsBridge
   items?: {
@@ -768,7 +760,7 @@ export interface MeerkatBridge {
       /** 只搜最近 N 天 */
       days?: number
       sort?: 'score' | 'time'
-    }) => Promise<SearchHit[]>
+    }) => Promise<SearchResult>
   }
   key?: {
     all: () => Promise<KeyStatusPayload[]>

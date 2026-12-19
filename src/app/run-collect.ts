@@ -45,10 +45,43 @@ export interface CollectResult {
   elapsedMs: number
 }
 
-const DEFAULTS = { windowHours: 48, arxivKeep: 6, concurrency: 6 } as const
+export const COLLECT_DEFAULTS = { windowHours: 48, arxivKeep: 6, concurrency: 6 } as const
+
+// Health and presentation fields can change independently of the request.
+function currentSource(store: Store, requested: Source): Source | undefined {
+  const current = store.sources.get(requested.id)
+  if (!current) return
+  const fields = ['createdAt', 'enabled', 'kind', 'url', 'channelId', 'parser', 'windowHours', 'insecure', 'alwaysKeep'] as const
+  return fields.every(key => current[key] === requested[key]) ? current : undefined
+}
+
+async function fetchReport(deps: CollectDeps, source: Source, ctx: FetchContext): Promise<FetchResult> {
+  try {
+    return await deps.fetchSource(source, { ...ctx, windowHours: source.windowHours ?? ctx.windowHours })
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e), ms: 0 }
+  }
+}
+
+// Called inside the transaction publishing a probe or an entire collection.
+function recordFetch(store: Store, requested: Source, result: FetchResult): { source: Source; result: FetchResult } {
+  const source = currentSource(store, requested)
+  if (!source) {
+    return { source: requested, result: { ok: false, error: '来源配置已变更，本次结果未采用', ms: result.ms } }
+  }
+  if (result.ok) store.sources.recordSuccess(source.id, result.items.length, result.ms)
+  else store.sources.recordFailure(source.id, result.error)
+  return { source, result }
+}
+
+/** Return only a probe result whose source still matches when health is committed. */
+export async function probeSource(deps: CollectDeps, source: Source, now: number): Promise<FetchResult> {
+  const result = await fetchReport(deps, source, { now, windowHours: COLLECT_DEFAULTS.windowHours })
+  return deps.store.transaction(() => recordFetch(deps.store, source, result).result)
+}
 
 export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promise<CollectResult & { observedAt: number; itemIds: string[] }> {
-  const { store, fetchSource, clock = Date.now } = deps
+  const { store, clock = Date.now } = deps
   const started = opts.now
   const allowed = opts.sourceIds ? new Set(opts.sourceIds) : null
   const sources = store.sources.list().filter((s) => s.enabled && (allowed === null || allowed.has(s.id)))
@@ -56,9 +89,7 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
 
   store.runs.start({ id: runId, startedAt: started, nSources: sources.length, nRaw: 0, nKept: 0 })
 
-  const batches: SourceBatch[] = []
-  const stats: BriefSourceStats[] = []
-  let done = 0
+  const responses: Array<{ source: Source; result: FetchResult; observedAt: number }> = []
   let cursor = 0
 
   const worker = async (): Promise<void> => {
@@ -67,30 +98,18 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
       const i = cursor++
       if (i >= sources.length) return
       const source = sources[i]!
-      let res: FetchResult
-      try {
-        res = await fetchSource(source, {
-          now: opts.now,
-          windowHours: source.windowHours ?? opts.windowHours,
-          ...(opts.signal ? { signal: opts.signal } : {})
-        })
-      } catch (e) {
-        res = { ok: false, error: e instanceof Error ? e.message : String(e), ms: 0 }
-      }
-
-      // A cancelled fetch may throw or return a result. Neither affects source health.
+      const result = await fetchReport(deps, source, {
+        now: opts.now, windowHours: opts.windowHours, ...(opts.signal ? { signal: opts.signal } : {})
+      })
       if (opts.signal?.aborted) return
-      if (res.ok) {
-        store.sources.recordSuccess(source.id, res.items.length, res.ms)
-        batches.push({ source, items: res.items, observedAt: clock() })
-        stats.push({ sourceId: source.id, name: source.name, ok: true, n: res.items.length, note: '' })
-      } else {
-        store.sources.recordFailure(source.id, res.error)
-        stats.push({ sourceId: source.id, name: source.name, ok: false, n: 0, note: res.error.slice(0, 80) })
+      responses.push({ source, result, observedAt: clock() })
+      if (opts.onProgress) {
+        const current = currentSource(store, source)
+        opts.onProgress({
+          done: responses.length, total: sources.length, name: current?.name ?? source.name,
+          ok: !!current && result.ok, n: current && result.ok ? result.items.length : 0
+        })
       }
-
-      done += 1
-      opts.onProgress?.({ done, total: sources.length, name: source.name, ok: res.ok, n: res.ok ? res.items.length : 0 })
     }
   }
 
@@ -107,36 +126,48 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
     throw new RunCancelledError('collect')
   }
 
-  const built = buildCandidates(batches, {
-    now: opts.now,
-    windowHours: opts.windowHours,
-    arxivKeep: opts.arxivKeep
+  // A source can change while the other workers finish. Publish health and evidence together.
+  return store.transaction(() => {
+    const batches: SourceBatch[] = []
+    const stats: BriefSourceStats[] = []
+    for (const response of responses) {
+      const { source, result } = recordFetch(store, response.source, response.result)
+      if (result.ok) batches.push({ source, items: result.items, observedAt: response.observedAt })
+      stats.push({
+        sourceId: source.id, name: source.name, ok: result.ok,
+        n: result.ok ? result.items.length : 0, note: result.ok ? '' : result.error.slice(0, 80)
+      })
+    }
+
+    const built = buildCandidates(batches, {
+      now: opts.now,
+      windowHours: opts.windowHours,
+      arxivKeep: opts.arxivKeep
+    })
+
+    const observedAt = clock()
+    const itemIds = store.items.recordCollection(built.observations, built.items, opts.now)
+
+    const errors = stats.filter((s) => !s.ok).map((s) => `${s.name}: ${s.note}`)
+    store.runs.finish(runId, {
+      finishedAt: Date.now(),
+      nRaw: built.nRaw,
+      nKept: built.items.length,
+      errorsJson: JSON.stringify(errors)
+    })
+
+    return {
+      runId,
+      nSources: sources.length,
+      nOk: stats.filter((s) => s.ok).length,
+      nRaw: built.nRaw,
+      nFiltered: built.nFiltered,
+      nKept: built.items.length,
+      items: built.items,
+      sourceStats: stats,
+      elapsedMs: Date.now() - opts.now,
+      observedAt,
+      itemIds
+    }
   })
-
-  const observedAt = clock()
-  const itemIds = store.items.recordCollection(built.observations, built.items, opts.now)
-
-  const errors = stats.filter((s) => !s.ok).map((s) => `${s.name}: ${s.note}`)
-  store.runs.finish(runId, {
-    finishedAt: Date.now(),
-    nRaw: built.nRaw,
-    nKept: built.items.length,
-    errorsJson: JSON.stringify(errors)
-  })
-
-  return {
-    runId,
-    nSources: sources.length,
-    nOk: stats.filter((s) => s.ok).length,
-    nRaw: built.nRaw,
-    nFiltered: built.nFiltered,
-    nKept: built.items.length,
-    items: built.items,
-    sourceStats: stats,
-    elapsedMs: Date.now() - opts.now,
-    observedAt,
-    itemIds
-  }
 }
-
-export const COLLECT_DEFAULTS = DEFAULTS

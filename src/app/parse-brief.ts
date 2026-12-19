@@ -9,6 +9,8 @@
  * 解析必须容错：模型偶尔会把链接写成别的样子，这时宁可展示纯文本，也不能白屏。
  */
 
+import { replaceLinks } from './brief-links'
+
 export interface BriefLink {
   label: string
   url: string
@@ -42,7 +44,15 @@ export interface ParsedBrief {
 }
 
 const ITEM_RE = /^-\s+\*\*(.+?)\*\*(.*)$/
-const LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g
+function cardLinks(line: string) {
+  const links: BriefLink[] = []
+  const rest = replaceLinks(line, (url, label) => {
+    if (!label) return undefined
+    links.push({ label, url })
+    return ''
+  })
+  return { links, rest }
+}
 const H2_RE = /^##\s+(.+?)\s*$/
 
 /** 从 "标题（10-29）" 里拆出日期 */
@@ -148,13 +158,9 @@ export function parseBrief(md: string): ParsedBrief {
         key: `s${sectionIndex}-i${section.items.length}`,
         title,
         body: stripEmphasis(itemMatch[2] ?? ''),
-        links: [],
+        links: cardLinks(itemMatch[2] ?? '').links,
         sectionIndex,
         ...(dateLabel ? { dateLabel } : {})
-      }
-      // 同一行里也可能已经带了链接
-      for (const lm of (itemMatch[2] ?? '').matchAll(LINK_RE)) {
-        item.links.push({ label: lm[1]!, url: lm[2]! })
       }
       continue
     }
@@ -162,11 +168,10 @@ export function parseBrief(md: string): ParsedBrief {
     if (item) {
       const trimmed = line.trim()
       if (trimmed === '') continue
-      // 链接续行：形如 "  [源名](url) · [源名](url)"
-      const links = [...trimmed.matchAll(LINK_RE)]
-      if (links.length > 0 && /^[[\s]/.test(trimmed)) {
-        for (const lm of links) item.links.push({ label: lm[1]!, url: lm[2]! })
-        const rest = trimmed.replace(LINK_RE, '').replace(/[·、\s]/g, '')
+      const row = trimmed.startsWith('[') ? cardLinks(trimmed) : undefined
+      if (row?.links.length) {
+        item.links.push(...row.links)
+        const rest = row.rest.replace(/[·、\s]/g, '')
         if (rest) item.body += ' ' + rest
       } else {
         item.body += (item.body ? ' ' : '') + trimmed

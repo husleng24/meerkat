@@ -178,8 +178,43 @@ describe('全文检索', () => {
     expect(r.map((x) => x.id)).toEqual(['a'])
   })
 
-  it('短查询（<3 字符）走 LIKE 兜底', () => {
+  it('短查询按 Unicode 字符数走字面量检索，通配符只匹配自身', () => {
     expect(s.items.search('85').map((x) => x.id)).toEqual(['b'])
+    s.items.upsertMany([item('d', { title: '🚀新版本_路径\\' })])
+    expect(s.items.search('%').map((x) => x.id)).toEqual(['b'])
+    for (const q of ['_', '\\', '🚀新']) {
+      expect(s.items.search(q).map((x) => x.id)).toEqual(['d'])
+    }
+    expect(s.items.search('🚀新版').map(x => x.id)).toEqual(['d'])
+    expect(s.items.search('4 支').map(x => x.id)).toEqual(['c'])
+  })
+
+  it('搜索与样例来自实际报道，先筛选再按文章去重、排序和截断', () => {
+    s.sources.upsert(src('s2'))
+    const first = item('shared', { title: '共同消息 Alpha', score: 30, publishedAt: T - 5 })
+    const second = item('shared', {
+      sourceId: 's2', title: '共同消息 Beta', summary: '独家报道 33%', bucket: 'research', score: 20, publishedAt: T
+    })
+    const older = item('other', { sourceId: 's2', title: '共同消息 Gamma', score: 15, publishedAt: T - 2 })
+    s.items.recordCollection([first, second, older], [first, older], T)
+    expect(s.items.recentTitles('s2', 1)).toEqual([second.title])
+    expect(s.items.search('独家报道')).toEqual([second])
+    expect(s.items.search('%', { sourceId: 's2' })).toEqual([second])
+    expect(s.items.search('bE', { sourceId: 's2' })).toEqual([second])
+    expect(s.items.search('消息 bETA')).toEqual([second])
+    expect(s.items.search('消息 aLPHA')).toEqual([first])
+    expect(s.items.search('共同消息', { sourceId: 's2', limit: 1 })).toEqual([second])
+    expect(s.items.search('共同消息', { bucket: 'research', sinceTs: T })).toEqual([second])
+    expect(s.items.search('共同消息')).toEqual([first, older])
+    expect(s.items.search('共同消息', { sort: 'time' })).toEqual([second, older])
+    expect(s.items.search('Alpha', { sourceId: 's2' })).toEqual([])
+    s.sources.remove('s1')
+    expect(s.items.search('Alpha')).toEqual([])
+    expect(s.items.search('独家报道')).toEqual([second])
+    expect(s.items.search('消息 bETA')).toEqual([second])
+    expect(s.items.recentTitles('s2', 1)).toEqual([second.title])
+    s.sources.remove('s2')
+    expect(s.items.search('独家报道')).toEqual([])
   })
 
   it('空查询返回空数组', () => {

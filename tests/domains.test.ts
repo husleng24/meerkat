@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LATEST_VERSION, MIGRATIONS } from '../src/adapters/store-sqlite/schema'
 import { createMemoryStore, createStore } from '../src/adapters/store-sqlite/store'
+import { threadBriefStale } from '../src/main/chat'
 import { bootstrapEntities } from '../src/app/entities'
 import { entityEvents, restoreEventBindings } from '../src/app/event-identity'
 import * as events from '../src/app/entity-events'
@@ -54,6 +55,27 @@ function makeV19(file: string) {
   }
   return old
 }
+
+it('旧简报对话迁移后没有伪造修订，仍按时间判断过期', () => {
+  const file = tempDb()
+  const old = makeV19(file)
+  old.exec(`
+    UPDATE briefs SET created_at = 10;
+    INSERT INTO chat_threads (id,topic_id,title,model,scope,brief_date,created_at,updated_at)
+      VALUES ('old','chip','简报问答','model','brief','2026-11-01',11,11);
+  `)
+  old.close()
+  const store = createStore(file)
+  try {
+    const thread = store.chat.get('old')!
+    expect(thread.briefRevision).toBeUndefined()
+    expect(threadBriefStale(store, thread)).toBe(false)
+    store.briefs.save({ ...store.briefs.latest('chip')!, createdAt: 12 })
+    expect(threadBriefStale(store, thread)).toBe(true)
+  } finally {
+    store.close()
+  }
+})
 
 it('v19 判断和评论升级后绑定同一事件，重启和补录仍可找回', () => {
   const file = tempDb()
@@ -140,9 +162,9 @@ it('恢复窗口跨日但没有匹配报道时，重启不重复分类，改标�
     s.sources.upsert({ id: 's', name: '来源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true, failStreak: 0 })
     s.entities.upsert({ id: 'acme', name: 'Acme', aliases: ['Acme'], kind: 'company', createdAt: 1, updatedAt: 1 })
     const article = { id: 'a', sourceId: 's', title: 'Summer launches', url: 'https://example.org/a',
-      summary: '', bucket: 'product' as const, score: 1, formulaVersion: 1, alsoIn: [], fetchedAt: at }
+      summary: 'Acme', bucket: 'product' as const, score: 1, formulaVersion: 1, alsoIn: [], fetchedAt: at }
     s.items.upsertMany([article, { ...article, id: 'b', url: 'https://example.org/b', fetchedAt: at + 86_400_000 }])
-    s.entities.link('acme', ['a', 'b'])
+    expect(s.entities.itemIds('acme')).toEqual(['b', 'a'])
     s.eventNotes.upsert({ eventKey: key, note: '旧判断', createdAt: 1, updatedAt: 1 })
     restoreEventBindings(s)
     expect(s.manualEvents.byKey(key)).toBeUndefined()

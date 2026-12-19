@@ -11,8 +11,9 @@ import { matchesChatTarget, useChatSession, type ChatTarget } from '../lib/useCh
 
 interface Props {
   topicId: string
-  /** 当前简报日期，用作默认上下文 */
-  briefDate: string
+  /** Do not open a default thread while the edition is still loading. */
+  briefDate: string | null
+  revision?: string
   /** 有没有上一期：没有就藏起「和昨天比」 */
   hasPrevious: boolean
 }
@@ -36,7 +37,7 @@ function CommentCoverage({ target }: { target: Exclude<ChatTarget, { scope: 'bri
 }
 
 /** 面板选择当前对话对象，加载、重试与发送交由会话模块处理。 */
-export function ChatWidget({ topicId, briefDate, hasPrevious }: Props): React.JSX.Element {
+export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props): React.JSX.Element {
   const [open, setOpen] = useState(() => readFlag(OPEN_KEY, false))
   const [comment, setComment] = useState<Exclude<ChatTarget, { scope: 'brief' }> | null>(null)
   const [models, setModels] = useState<ChatModelPayload[]>([])
@@ -48,9 +49,11 @@ export function ChatWidget({ topicId, briefDate, hasPrevious }: Props): React.JS
   const api = window.meerkat?.chat
 
   const actions = useMemo(() => visibleActions(hasPrevious), [hasPrevious])
-  const brief = useMemo<ChatTarget>(() => ({ scope: 'brief', topicId, briefDate }), [topicId, briefDate])
+  const brief = useMemo<ChatTarget>(() => ({ scope: 'brief', topicId, briefDate: briefDate ?? '' }), [topicId, briefDate])
   const target = comment ?? brief
-  const { thread, messages, error, sending, canSend, send, retry, restart } = useChatSession(open ? target : null, model)
+  const { thread, messages, error, sending, canSend, send, retry, restart } = useChatSession(
+    open && (comment || briefDate !== null) ? target : null, model, comment ? undefined : revision
+  )
   const eventContext = target.scope === 'event' ? target : null
   const itemContext = target.scope === 'item' ? target : null
   const draft = input && matchesChatTarget(target, input.target) ? input.text : ''
@@ -154,20 +157,20 @@ export function ChatWidget({ topicId, briefDate, hasPrevious }: Props): React.JS
     return () => window.removeEventListener('keydown', onKey)
   }, [toggle])
 
-  const submit = (actionId?: ChatActionId) => {
+  const submit = async (actionId?: ChatActionId) => {
     const text = actionId ? actionPrompt(actionId) : draft.trim()
     if (!canSend || !text) return
-    setDraft('')
-    void send({
+    const sent = await send({
       text, actionId, model,
       includePrevious: target.scope === 'brief' && (includePrevious || actionId === 'compare')
     })
+    if (sent && !actionId) setInput(current => current === input ? null : current)
   }
 
   const onComposerKey = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault()
-      submit()
+      void submit()
     }
     if (e.key === 'Escape') {
       e.preventDefault()
@@ -213,7 +216,7 @@ export function ChatWidget({ topicId, briefDate, hasPrevious }: Props): React.JS
                 ? `事件 · ${eventContext.title}`
                 : itemContext
                   ? `新闻 · ${itemContext.title}`
-                  : `今日简报 · ${briefDate || '—'}`}
+                  : `简报 · ${briefDate || '—'}`}
             </span>
             {target.scope !== 'brief' && (
               <span className="break-all text-[11px] font-medium text-accent">主题 · <TopicName id={target.topicId} /></span>
@@ -318,7 +321,7 @@ export function ChatWidget({ topicId, briefDate, hasPrevious }: Props): React.JS
                 key={a.id}
                 title={a.hint}
                 disabled={!canSend}
-                onClick={() => submit(a.id)}
+                onClick={() => void submit(a.id)}
                 className="rounded-full bg-accent-soft px-2.5 py-1 text-[10.5px] text-accent transition-opacity hover:opacity-80 disabled:opacity-40"
               >
                 {a.label}
@@ -353,7 +356,7 @@ export function ChatWidget({ topicId, briefDate, hasPrevious }: Props): React.JS
                 </button>
               ) : (
                 <button
-                  onClick={() => submit()}
+                  onClick={() => void submit()}
                   disabled={!canSend || !draft.trim()}
                   className="rounded-lg bg-ink px-3 py-1 text-[10.5px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >

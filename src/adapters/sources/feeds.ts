@@ -2,7 +2,7 @@
  * arXiv、Hacker News、GitHub Trending 三个结构化抓取器。
  * 放在一个文件里：它们各自只有几十行，拆开反而增加跳转成本（见 ARCHITECTURE 的"不建浅模块"）。
  */
-import type { RawItem, Source } from '../../core/domain/types'
+import { arxivCategories, type RawItem, type Source } from '../../core/domain/types'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
 import { httpGet, httpGetJson } from '../http/client'
 import { parseFeed } from './rss'
@@ -15,8 +15,7 @@ export const arxivFetcher: Fetcher = {
   kinds: ['arxiv'],
   async fetch(source: Source, ctx: FetchContext): Promise<FetchResult> {
     const started = Date.now()
-    const cats = source.parser ? source.parser.split(',') : ['cs.AI', 'cs.CL', 'cs.LG']
-    const q = cats.map((c) => `cat:${c.trim()}`).join('+OR+')
+    const q = arxivCategories(source.parser).map((c) => `cat:${c}`).join('+OR+')
     const url = `https://export.arxiv.org/api/query?search_query=${q}&sortBy=submittedDate&sortOrder=descending&max_results=120`
     try {
       const res = await httpGet(url, { timeoutMs: 40_000, retries: 1, ...(ctx.signal ? { signal: ctx.signal } : {}) })

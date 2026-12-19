@@ -19,7 +19,7 @@ function predicate(text: string) {
 }
 
 function subjectParts(text: string) {
-  return text.replace(version, ' ').replace(deployment, ' ').replace(negative, ' ')
+  return text.replace(selfWithdrawal, ' ').replace(version, ' ').replace(deployment, ' ').replace(negative, ' ')
     .replace(/\b(?:but |currently )?(?:only(?: in| for)?|limited to)\b/g, ' ')
     .replace(/快讯|计划|支持|正式版?|上线|推出|发布|版本|暂缓|提醒我|告诉我|我认为|公告|测试版?|公测|内测|进入|开放|试用|官方|登录|已经|目前|暂时|等待|如果|不再|停止|撤回|撤销|更正|完成|新增|增加|添加|重新|恢复|现已|可用|开源|灰度|下架|取消|修正|否认|确认/g, ' ')
     .replace(/\b(plans?|planning|will|upcoming|launch(?:es|ed)?|releases?|released|unveils?|now|available|officially|supports?|supported|version|is|it|to|not|yet|when|beta|preview|trial|stable|ga|no longer|withdraws?|withdrawn|completed?|already|does|has|the)\b/g, ' ')
@@ -28,6 +28,8 @@ function subjectParts(text: string) {
 
 function subjects(parts: string[]) {
   const tokens = new Set<string>()
+  // A leading brand can be a single letter. Keep the general search tokenizer unchanged.
+  if (parts[0] && /^[a-z]$/.test(parts[0])) tokens.add(parts[0])
   for (const part of parts) for (const token of tokenize(part)) tokens.add(token)
   return tokens
 }
@@ -35,13 +37,27 @@ function subjects(parts: string[]) {
 function target(text: string) {
   const parts = subjectParts(text)
   return {
-    actor: tokenize(parts[0] ?? ''), terms: subjects(parts),
+    actor: subjects(parts.slice(0, 1)), terms: subjects(parts),
     version: text.match(version)?.[1], scope: text.match(deployment)?.[0]
   }
 }
 
 function current(text: string) {
   return !historical.test(text) && !pending.test(text) && classifyClaim(text) === 'fact'
+}
+
+/** A product may precede the verb while its newly supported feature follows it. */
+function actionObject(claim: string, subject: ReturnType<typeof target>, action: ReturnType<typeof predicate>) {
+  const verb = action === 'support' && support.exec(claim)
+  if (verb) {
+    const after = claim.slice(verb.index + verb[0].length)
+    const parts = subjectParts(after)
+    const feature = parts.find(part => /^[a-z]/.test(part)) ?? parts.find(part => tokenize(part).size > 0)
+    if (feature) return feature
+  }
+  // In constructions like "SAML support" the feature precedes the verb.
+  const terms = [...subject.terms].filter(term => /^[a-z]/.test(term) && !subject.actor.has(term))
+  return action === 'support' ? terms.at(-1) : terms[0]
 }
 
 /** A qualifier about another product, version or deployment cannot overturn the headline. */
@@ -51,7 +67,7 @@ function aboutHeadline(part: string, lead: ReturnType<typeof target>, revises: b
   if (scope && lead.scope && scope !== lead.scope) return false
   if (partVersion && lead.version && partVersion !== lead.version) return false
   if (revises) return subjectParts(part).every((word) => !/^[a-z]/.test(word) || lead.terms.has(word))
-  const actor = part.match(/^[a-z][a-z0-9]+/)?.[0]
+  const actor = part.match(/^[a-z][a-z0-9]*/)?.[0]
   return !actor || lead.terms.has(actor)
 }
 
@@ -88,12 +104,17 @@ export function inspect(row: Pick<StoryEvidence, 'itemId' | 'title' | 'summary'>
   if (!phase || (claim.includes('自托管') && claim.includes('云端'))) return
   const action = predicate(claim)
   if (phase === 'negative' && (!action || phases.trial.test(claim))) return
+  const retractsThisReport = phase === 'correction' && selfWithdrawal.test(claim)
+  // Only the prefix names the withdrawing party. The suffix can specify a version or feature.
+  const titleTerms = retractsThisReport
+    ? target(lead.split(selfWithdrawal)[0]!.replace(/宣布/g, ' ')).terms
+    : subject.terms
   return {
     ...currentTarget, itemId: row.itemId,
-    object: [...currentTarget.terms].find((term) => /^[a-z]/.test(term) && !currentTarget.actor.has(term)),
+    object: retractsThisReport && action !== 'support' ? undefined : actionObject(claim, currentTarget, action),
     phase: phase === 'restored' ? 'release' : phase, restored: phase === 'restored',
-    headline: titleKey(headline), titleTerms: subject.terms, action, withdrawn: withdrawal.test(claim),
-    retractsThisReport: phase === 'correction' && selfWithdrawal.test(claim),
+    headline: titleKey(headline), titleTerms, action, withdrawn: withdrawal.test(claim),
+    retractsThisReport,
     denied: phase === 'negative' || /否认|\b(denies|denied)\b/.test(claim)
   } as const
 }
@@ -130,7 +151,7 @@ function topicMatcher(story: WatchTarget) {
     .filter((terms) => terms.size > 0 && !contains(mentioned, terms))
   function matches(fact: Subject) {
     if (!focus.size) return false
-    const named = contains(fact.actor, entity)
+    const named = entity.size > 0 && contains(fact.actor, entity)
     if (!named && !alternatives.some((a) => contains(fact.actor, a))) return false
     const required = named ? focus : other
     return overlap(required, fact.terms) >= required.size * MIN_TOPIC_OVERLAP &&

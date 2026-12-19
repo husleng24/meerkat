@@ -13,12 +13,14 @@ import { z } from 'zod'
 import { createStore } from '../adapters/store-sqlite/store'
 import { fetchSource } from '../adapters/sources'
 import { summarizeProbe, type ProbeResult } from '../app/source-health'
+import { probeSource } from '../app/run-collect'
 import { isValidSchedule } from '../app/schedule'
-import { validateSource } from '../app/source-edit'
+import { addSource, validateSource } from '../app/source-edit'
 import { applyImport, buildPack, parsePack, planImport } from '../app/source-pack'
 import { briefKind } from '../app/brief-trace'
+import { briefRevision } from '../app/brief-revision'
 import { seedSources as seedSourcesFrom } from '../app/seed-sources'
-import { replaceTopicSource, seedDefaultMembership } from '../app/topics'
+import { MAX_TOPIC_SOURCES, replaceTopicSource, seedDefaultMembership, topicNameError } from '../app/topics'
 import { seedVideoTopic } from '../app/seed-video-topic'
 import {
   grandfatherOnboarding, markOnboardingComplete, onboardingSourcePreviews,
@@ -44,7 +46,7 @@ import { loadBuiltinPrompt } from './prompts'
 import { resolveSelectionPolicy } from '../app/selection-policy'
 import { BUCKETS } from '../core/domain/types'
 import { TrialRatings } from './prompt-eval'
-import { recomposeDaily, runDaily, type DailyDeps, type DailyOutcome } from './daily'
+import { recomposeDaily, runDaily, type DailyDeps, type DailyOutcome, type RecomposeOutcome } from './daily'
 import { checkForUpdate, type UpdateCheckResult } from './update-check'
 import {
   buildPushText,
@@ -97,7 +99,6 @@ import { exportDiagnostic } from './diagnostic'
 import { composeFeedback, copyFeedback, saveFeedback } from './feedback'
 import { allKeyStatuses, clearApiKey, importFromDsh, keyStatus, setApiKey } from './keystore'
 import type { Store } from '../core/ports/store'
-import type { Source } from '../core/domain/types'
 
 let store: Store | null = null
 
@@ -135,9 +136,9 @@ export function seedSources(s: Store): number {
   const file = resourcePath('sources.json')
   if (!existsSync(file)) return 0
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Source[]
-    return seedSourcesFrom(s, parsed)
-  } catch {
+    return seedSourcesFrom(s, JSON.parse(readFileSync(file, 'utf8')))
+  } catch (err) {
+    log('warn', `初始化来源失败：${err instanceof Error ? err.message : String(err)}`)
     return 0
   }
 }
@@ -145,12 +146,14 @@ export function seedSources(s: Store): number {
 const toggleSchema = z.object({ id: z.string().min(1), enabled: z.boolean() })
 const sourceIdSchema = z.string().min(1)
 const MAX_SOURCE_PACK_BYTES = 2 * 1024 * 1024
+const topicIdSchema = z.string().min(1).max(40)
 const newSourceSchema = z.object({
   name: z.string().min(1).max(80),
   url: z.string().max(500).optional(),
   kind: z.string().min(2).max(30),
   tier: z.number().int(),
-  bucketHint: z.string().min(2).max(30)
+  bucketHint: z.string().min(2).max(30),
+  topicIds: z.array(topicIdSchema).optional()
 })
 const updateSourceSchema = z.object({
   id: z.string().min(1),
@@ -168,7 +171,6 @@ const feedbackTextSchema = z.object({
   title: z.string().min(1).max(200),
   body: z.string().min(1).max(20_000)
 })
-const topicIdSchema = z.string().min(1).max(40)
 const providerIdSchema = z.enum(['deepseek', 'openai', 'anthropic'])
 const chatEnsureSchema = z.object({
   topicId: topicIdSchema,
@@ -216,9 +218,10 @@ const chatSendSchema = z.object({
   model: z.string().max(40).optional(),
   includePrevious: z.boolean().optional()
 })
+const topicNameSchema = z.string().trim().min(1).max(30)
 const topicCreateSchema = z.object({
-  id: z.string().min(1).max(40),
-  name: z.string().min(1).max(30),
+  id: z.string().trim().min(1).max(40),
+  name: topicNameSchema,
   /** 所属领域；不传落到默认领域 */
   domainId: z.string().min(1).max(40).optional(),
   /** 新主题默认收录的源；不传走推荐源（8 个） */
@@ -243,8 +246,8 @@ const selectionPolicySchema = z.object({
   suppressKeywords: z.array(z.string()).max(50)
 })
 const topicUpdateSchema = z.object({
-  id: z.string().min(1).max(40),
-  name: z.string().min(1).max(30).optional(),
+  id: topicIdSchema,
+  name: topicNameSchema.optional(),
   enabled: z.boolean().optional(),
   editorialFocus: z.string().max(200).optional(),
   promptProfileId: z.string().max(80).nullable().optional(),
@@ -301,10 +304,9 @@ const exportRequestSchema = z.discriminatedUnion('format', [
   })
 ])
 const searchSchema = z.object({
-  q: z.string().max(200),
-  bucket: z.string().max(30).optional(),
-  sourceId: z.string().max(80).optional(),
-  /** 只搜最近 N 天；不传就是全部 */
+  q: z.string().regex(/^[^\0]{0,200}$/u),
+  bucket: z.enum(BUCKETS).optional(),
+  sourceId: sourceIdSchema.max(80).optional(),
   days: z.number().int().min(1).max(3650).optional(),
   sort: z.enum(['score', 'time']).optional()
 })
@@ -378,12 +380,13 @@ export function chatDeps(): ChatDeps {
   return configuredProviders(store)
 }
 
-function runResult(out: DailyOutcome) {
+function runResult(out: DailyOutcome | RecomposeOutcome) {
   return {
     ok: true as const,
-    nKept: out.collect.nKept,
-    nOk: out.collect.nOk,
-    nSources: out.collect.nSources,
+    date: out.date,
+    ...(out.kind === 'collect'
+      ? { nKept: out.collect.nKept, nOk: out.collect.nOk, nSources: out.collect.nSources }
+      : { nKept: out.reuse.items.length }),
     degraded: out.degraded,
     noChange: out.noChange,
     ...(out.notice ? { notice: out.notice } : {}),
@@ -471,10 +474,11 @@ export function registerIpc(): void {
       date: b.date,
       topicId: b.topicId,
       createdAt: b.createdAt,
+      revision: briefRevision(b),
       markdown: b.markdown,
       model: b.model,
       linkCheck: b.linkCheck,
-      noChange: briefKind(b, trace) === 'no-change',
+      kind: briefKind(b, trace),
       urlToId,
       trace,
       previous: prev ? { date: prev.date, markdown: prev.markdown } : null
@@ -515,7 +519,7 @@ export function registerIpc(): void {
       .map((b) => ({
         date: b.date,
         model: b.model,
-        noChange: briefKind(b) === 'no-change',
+        kind: briefKind(b),
         linkCheck: b.linkCheck ?? '',
         chars: b.markdown.length,
         summary: extractBriefSummary(b.markdown),
@@ -650,9 +654,7 @@ export function registerIpc(): void {
     const source = s.sources.get(parsed.data)
     if (!source) return { ok: false, error: '源不存在' }
 
-    const res = await fetchSource(source, { now: Date.now(), windowHours: source.windowHours ?? 48 })
-    if (res.ok) s.sources.recordSuccess(source.id, res.items.length, res.ms)
-    else s.sources.recordFailure(source.id, res.error)
+    const res = await probeSource({ store: s, fetchSource }, source, Date.now())
 
     return res.ok
       ? { ok: true, n: res.items.length, ms: res.ms }
@@ -675,13 +677,11 @@ export function registerIpc(): void {
         const i = cursor++
         if (i >= sources.length) return
         const source = sources[i]!
-        const res = await fetchSource(source, { now, windowHours: source.windowHours ?? 48 })
+        const res = await probeSource({ store: s, fetchSource }, source, now)
         const probe: ProbeResult = res.ok
           ? { id: source.id, ok: true, n: res.items.length, ms: res.ms }
           : { id: source.id, ok: false, n: 0, ms: res.ms, error: res.error }
         results.push(probe)
-        if (res.ok) s.sources.recordSuccess(source.id, res.items.length, res.ms)
-        else s.sources.recordFailure(source.id, res.error ?? 'unknown')
         if (!event.sender.isDestroyed()) {
           event.sender.send('sources:progress', { ...probe, done: results.length, total: sources.length })
         }
@@ -694,7 +694,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('items:search', (_e, raw: unknown) => {
     const parsed = searchSchema.safeParse(raw)
-    if (!parsed.success) return []
+    if (!parsed.success) return { ok: false, error: '搜索参数无效，请检查筛选条件和关键词（最多 200 个字符）。' }
     const { q, bucket, sourceId, days, sort } = parsed.data
     const store = requireStore()
     const sourceNameById = new Map(store.sources.list().map((x) => [x.id, x.name]))
@@ -896,6 +896,8 @@ export function registerIpc(): void {
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
     if (s.topics.get(parsed.data.id)) return { ok: false, error: '主题已存在' }
+    const error = topicNameError(parsed.data, s.topics.list())
+    if (error) return { ok: false, error }
     const domainId = parsed.data.domainId ?? 'ai'
     if (!s.domains.get(domainId)) return { ok: false, error: '领域不存在' }
     const now = Date.now()
@@ -940,6 +942,10 @@ export function registerIpc(): void {
         : {}),
       updatedAt: Date.now()
     }
+    if (next.name !== topic.name) {
+      const error = topicNameError(next, s.topics.list())
+      if (error) return { ok: false, error }
+    }
     if (parsed.data.promptProfileId === null) delete next.promptProfileId
     else if (parsed.data.promptProfileId !== undefined) next.promptProfileId = parsed.data.promptProfileId
     if (parsed.data.selectionPolicy !== undefined) {
@@ -972,7 +978,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('topics:setSources', (_e, raw: unknown) => {
     const parsed = z
-      .object({ topicId: topicIdSchema, sourceIds: z.array(z.string().min(1)).max(500) })
+      .object({ topicId: topicIdSchema, sourceIds: z.array(sourceIdSchema).max(MAX_TOPIC_SOURCES) })
       .safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const s = requireStore()
@@ -1212,11 +1218,7 @@ export function registerIpc(): void {
   ipcMain.handle('sources:add', (_e, raw: unknown) => {
     const parsed = newSourceSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    const s = requireStore()
-    const result = validateSource(parsed.data, s.sources.list())
-    if (!result.ok) return { ok: false, error: result.error }
-    s.sources.upsert(result.source)
-    return { ok: true, id: result.source.id }
+    return addSource(requireStore(), parsed.data)
   })
 
   ipcMain.handle('sources:recentTitles', (_e, raw: unknown) => {

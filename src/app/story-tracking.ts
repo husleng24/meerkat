@@ -137,12 +137,10 @@ export function refreshStories(store: Store, batch: StoryBatch): StoryRefresh[] 
     (checked || s.watch)
   )
   if (!active.length) return []
-  const compare = prepareStoryBatch(store, batch)
+  const recordMatches = prepareStoryBatch(store, batch)
 
   function save(story: Story): StoryRefresh {
-    const { collected, updates } = compare(story)
-    const added = collected.map((c) => c.item)
-    if (added.length) store.stories.recordEvidence(story.id, collected, observedAt)
+    const { added, updates } = recordMatches(story)
     if (updates.length) {
       const basis = store.stories.basis(story.id)
       for (const update of updates) {

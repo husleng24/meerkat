@@ -44,6 +44,19 @@ describe('首启方向', () => {
     store.close()
   })
 
+  it('引导不自动覆盖或创建同名的自建主题', () => {
+    const store = freshStore()
+    try {
+      const direction = ONBOARDING_DIRECTIONS.find((d) => d.id !== 'ai')!
+      store.topics.upsert({ ...store.topics.get('ai')!, id: 'custom', name: direction.name })
+      expect(() => prepareOnboarding(store, direction.id)).toThrow(/主题.*重复/)
+      expect(store.topics.get(direction.id)).toBeUndefined()
+      expect(store.topics.sourceIds('custom')).toEqual([])
+    } finally {
+      store.close()
+    }
+  })
+
   it('已配置的主题只统计启用源，保留原归属；空主题按可用预设补齐', () => {
     const store = freshStore()
     const disabled = store.sources.get('openai-blog')!

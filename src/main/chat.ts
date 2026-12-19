@@ -6,6 +6,7 @@
  * 所以不复用 DailyOutcome 那套结构。
  */
 import { randomUUID } from 'node:crypto'
+import { briefRevision } from '../app/brief-revision'
 import { actionPrompt, CHAT_SYSTEM_PROMPT, type ChatActionId } from '../core/chat/actions'
 import { PROVIDERS, providerMeta, type ProviderId } from '../core/chat/providers'
 import {
@@ -69,18 +70,47 @@ export function defaultChatModel(deps: ChatDeps): string {
   }
   return 'deepseek-flash'
 }
-/** 历史消息只带最近这么多条：更早的用摘要替代（P2），现在直接截断 */
+
 const HISTORY_LIMIT = 8
+
+/** Old versions persisted questions before the provider replied. A watch notification
+ * can appear between two messages without answering the earlier question. */
+function modelHistory(messages: ChatStoredMessage[]): ChatMessage[] {
+  const history: ChatMessage[] = []
+  let answered = false
+  for (let i = messages.length - 1; i >= 0 && history.length < HISTORY_LIMIT; i--) {
+    const { role, content, contextJson } = messages[i]!
+    // Legacy SQLite rows do not constrain the role. System prompts belong to this request.
+    if (role !== 'user' && role !== 'assistant') continue
+    if (role === 'user') {
+      if (!answered) continue
+      answered = false
+    } else if (isReply(contextJson)) {
+      answered = true
+    }
+    history.push({ role, content })
+  }
+  return history.reverse()
+}
+
+function isReply(contextJson?: string): boolean {
+  if (!contextJson) return true
+  try {
+    const context = JSON.parse(contextJson)
+    return !context?.storyUpdate && !context?.storyReview
+  } catch {
+    return false
+  }
+}
 
 /** 只返回已配置 key 的供应商的模型：界面上不该出现"选了也发不出去"的选项 */
 export function chatModels(deps: ChatDeps): ChatModelInfo[] {
   return modelCatalog(deps.keys, deps.overrides ?? {}).map((c) => c.model)
 }
 
-/** 取这个主题当前的简报（优先线程记录的日期，其次最新一期） */
+/** An explicitly dated conversation must never borrow a different edition. */
 function resolveBrief(store: Store, thread: ChatThread) {
-  const byDate = thread.briefDate ? store.briefs.byDate(thread.briefDate, thread.topicId) : undefined
-  return byDate ?? store.briefs.latest(thread.topicId)
+  return thread.briefDate ? store.briefs.byDate(thread.briefDate, thread.topicId) : store.briefs.latest(thread.topicId)
 }
 
 export function threadContextSources(store: Store, thread: ChatThread, includePrevious: boolean): ChatContextSource[] {
@@ -112,7 +142,7 @@ export function threadContextSources(store: Store, thread: ChatThread, includePr
   const brief = resolveBrief(store, thread)
   if (!brief) return []
   const sources: ChatContextSource[] = [
-    { kind: 'brief', label: `今日简报 · ${brief.date}`, text: brief.markdown, structured: true }
+    { kind: 'brief', label: `简报 · ${brief.date}`, text: brief.markdown, structured: true }
   ]
   if (includePrevious) {
     const prev = store.briefs.list(60, thread.topicId).find((b) => b.date < brief.date)
@@ -252,42 +282,7 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
       return { ok: false, error: thread.scope === 'brief' ? '还没有简报可以作为上下文' : '这条内容还没有可用于问答的素材' }
     }
 
-    const context = buildChatContext(sources)
-
     const model = input.model ?? thread.model ?? defaultChatModel(deps)
-    const now = Date.now()
-    const userMessage: ChatStoredMessage = {
-      id: `cm-${randomUUID()}`,
-      threadId: thread.id,
-      role: 'user',
-      content: text,
-      contextJson: JSON.stringify({
-        brief: brief?.date,
-        sources: context.sources.map((s) => s.label)
-      }),
-      createdAt: now
-    }
-    store.chat.addMessage(userMessage)
-    if (store.chat.messages(thread.id).length === 1) {
-      // 第一条消息顺便给会话起名，列表里能认出来
-      store.chat.update(thread.id, { title: text.slice(0, 16), model, updatedAt: now })
-    } else {
-      store.chat.update(thread.id, { model, updatedAt: now })
-    }
-
-    const history = store.chat
-      .messages(thread.id)
-      .slice(0, -1)
-      .slice(-HISTORY_LIMIT)
-      .map<ChatMessage>((m) => ({ role: m.role, content: m.content }))
-
-    const messages: ChatMessage[] = [
-      { role: 'system', content: CHAT_SYSTEM_PROMPT },
-      { role: 'system', content: `以下是用户正在阅读的简报内容：\n\n${context.text}` },
-      ...history,
-      { role: 'user', content: text }
-    ]
-
     const resolved = resolveModel(model, deps.keys, overridesOf(deps, store))
     if (!resolved) {
       const meta = providerMeta(model.split('-')[0] ?? '')
@@ -298,6 +293,16 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
     }
     const provider = createProviderInstance(resolved.provider, resolved.key)
     if (!provider) return { ok: false, error: `${resolved.provider} 适配器不可用` }
+
+    const context = buildChatContext(sources)
+    const history = modelHistory(store.chat.messages(thread.id))
+    const messages: ChatMessage[] = [
+      { role: 'system', content: CHAT_SYSTEM_PROMPT },
+      { role: 'system', content: `以下是用户正在阅读的简报内容：\n\n${context.text}` },
+      ...history,
+      { role: 'user', content: text }
+    ]
+
     const result = await provider.chat(
       {
         model,
@@ -309,6 +314,7 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
       handle.controller.signal
     )
 
+    if (handle.controller.signal.aborted) return { ok: false, error: '已取消' }
     if (!result.ok) {
       log('warn', `对话失败：${result.reason} ${result.detail}`)
       return {
@@ -318,26 +324,24 @@ export async function sendChatMessage(store: Store, deps: ChatDeps, input: SendI
       }
     }
 
-    const assistant: ChatStoredMessage = {
-      id: `cm-${randomUUID()}`,
-      threadId: thread.id,
-      role: 'assistant',
-      content: result.text,
-      model: result.model,
-      tokensIn: result.usage.input,
-      tokensOut: result.usage.output,
-      createdAt: Date.now()
-    }
-    store.chat.addMessage(assistant)
-    store.chat.update(thread.id, { model: result.model, updatedAt: assistant.createdAt })
-
-    return {
-      ok: true,
-      user: userMessage,
-      assistant,
-      estimatedTokens: context.estimatedTokens,
-      model: result.model
-    }
+    return store.transaction(() => {
+      if (!store.chat.get(thread.id)) return { ok: false, error: '会话已重置，请重新打开对话' }
+      const now = Date.now()
+      const user: ChatStoredMessage = {
+        id: `cm-${randomUUID()}`, threadId: thread.id, role: 'user', content: text, createdAt: now,
+        contextJson: JSON.stringify({ brief: brief?.date, sources: context.sources.map(s => s.label) })
+      }
+      const assistant: ChatStoredMessage = {
+        id: `cm-${randomUUID()}`, threadId: thread.id, role: 'assistant', content: result.text, createdAt: now,
+        model: result.model, tokensIn: result.usage.input, tokensOut: result.usage.output
+      }
+      store.chat.addMessage(user)
+      store.chat.addMessage(assistant)
+      store.chat.update(thread.id, {
+        ...(history.length === 0 ? { title: text.slice(0, 16) } : {}), model: result.model, updatedAt: now
+      })
+      return { ok: true, user, assistant, estimatedTokens: context.estimatedTokens, model: result.model }
+    })
   } catch (e) {
     // 取消可能在 fetch 之外的地方冒出来（例如读 body 时被 abort）
     if (handle.controller.signal.aborted || (e instanceof Error && e.name === 'AbortError')) {
@@ -371,6 +375,7 @@ export function ensureThread(
     topicId: topic.id,
     scope: 'brief',
     ...(date ? { briefDate: date } : {}),
+    ...(brief ? { briefRevision: briefRevision(brief) } : {}),
     model: input.model ?? defaultChatModel({ keys: {} }),
     createdAt: now,
     updatedAt: now,
@@ -456,7 +461,8 @@ export function ensureEventThread(
 export function threadBriefStale(store: Store, thread: ChatThread): boolean {
   const brief = resolveBrief(store, thread)
   if (!brief) return false
-  return brief.createdAt > thread.createdAt
+  // Older databases only recorded the time when the thread was opened.
+  return thread.briefRevision ? briefRevision(brief) !== thread.briefRevision : brief.createdAt > thread.createdAt
 }
 
 /** 界面显示"上下文 6.2k tokens"用 */

@@ -6,11 +6,12 @@
  * - 可重复：同样的输入永远得到同样的实体，不会每次模型编一个；
  * - 可扩展：以后可以由用户加实体，而不是只依赖内置名单。
  */
-import type { Entity, EntityKind, Item } from '../core/domain/types'
+import { entityMatcher } from '../core/domain/entity'
+import type { Entity, EntityKind } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 
 const SEEDED_KEY = 'entities.seeded.v1'
-const INDEXED_KEY = 'entities.fullIndex.v1'
+const INDEXED_KEY = 'entities.fullIndex.v2'
 
 interface SeedEntity {
   id: string
@@ -62,34 +63,6 @@ export const SEED_ENTITIES: SeedEntity[] = [
   { id: 'andrew-ng', name: 'Andrew Ng', kind: 'person', aliases: ['Andrew Ng', '吴恩达'] }
 ]
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/** Entity indexing and watch targets share the same ASCII word boundaries. */
-export function entityAliasPatterns(aliases: string[]): RegExp[] {
-  return aliases.map((a) => a.trim()).filter(Boolean).map((alias) =>
-    /^[A-Za-z0-9 .+-]+$/.test(alias)
-      ? new RegExp(`(?<![A-Za-z0-9])${escapeRe(alias)}(?![A-Za-z0-9])`, 'i')
-      : new RegExp(escapeRe(alias))
-  )
-}
-
-function matcher(entities: Entity[]) {
-  const rules = entities.map(({ id, aliases }) => ({ id, aliases: entityAliasPatterns(aliases) }))
-  return (text: string): string[] => {
-    const ids: string[] = []
-    for (const rule of rules) {
-      if (rule.aliases.some((a) => a.test(text))) ids.push(rule.id)
-    }
-    return ids
-  }
-}
-
-export function matchEntityIds(text: string, entities: Entity[]): string[] {
-  return matcher(entities)(text)
-}
-
 export function seedEntities(store: Store): number {
   if (store.settings.get<boolean>(SEEDED_KEY) === true) return 0
   const now = Date.now()
@@ -107,18 +80,14 @@ export function seedEntities(store: Store): number {
   return SEED_ENTITIES.length
 }
 
-function indexBatches(
-  store: Store,
-  entities: Entity[],
-  batches: Iterable<Array<Pick<Item, 'id' | 'title' | 'summary'>>>
-): number {
+function indexHistory(store: Store, entities: Entity[]): number {
   if (entities.length === 0) return 0
-  const match = matcher(entities)
+  const match = entityMatcher(entities)
   let linked = 0
-  for (const batch of batches) {
+  for (const batch of store.items.textBatches()) {
     const groups = new Map<string, string[]>()
     for (const item of batch) {
-      for (const id of match(`${item.title}\n${item.summary}`)) {
+      for (const id of match(item)) {
         const ids = groups.get(id) ?? []
         ids.push(item.id)
         groups.set(id, ids)
@@ -132,22 +101,16 @@ function indexBatches(
   return linked
 }
 
-/** 增量补充本轮采集的条目。 */
-export function indexEntityItems(store: Store, itemIds: string[]): number {
-  const items = itemIds.map((id) => store.items.get(id)).filter((x): x is Item => Boolean(x))
-  return indexBatches(store, store.entities.list(), [items])
-}
-
 export function rebuildEntityIndex(store: Store): number {
   return store.transaction(() => {
     store.entities.clearLinks()
-    const linked = indexBatches(store, store.entities.list(), store.items.textBatches())
+    const linked = indexHistory(store, store.entities.list())
     store.settings.set(INDEXED_KEY, true)
     return linked
   })
 }
 
-/** 旧库即使已有倒排也可能只覆盖最近 5000 条，升级后只补一次。 */
+/** Earlier indexes could retain stale links after primary edits or cover only recent items. */
 export function bootstrapEntities(store: Store): number {
   const added = seedEntities(store)
   if (added > 0 || !store.settings.get<boolean>(INDEXED_KEY)) rebuildEntityIndex(store)
@@ -158,7 +121,7 @@ function saveEntity(store: Store, entity: Entity): void {
   store.transaction(() => {
     store.entities.upsert(entity)
     store.entities.clearLinks(entity.id)
-    indexBatches(store, [entity], store.items.textBatches())
+    indexHistory(store, [entity])
   })
 }
 

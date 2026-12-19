@@ -4,7 +4,7 @@
  * `ir_json` 以前一直空着；现在把它当作「这期简报引用了哪些条目」的索引。
  * 旧简报没有 trace 时界面直接隐藏该入口，不做猜测。
  */
-import { BRIEF_KINDS } from '../core/domain/types'
+import { BRIEF_KINDS, DRAFT_FAILURE_LABEL } from '../core/domain/types'
 import type { Brief, BriefKind, BriefTrace, BriefTraceEntry, Item, Source } from '../core/domain/types'
 
 type TraceItem = Item & { sourceName: string }
@@ -47,8 +47,12 @@ export function parseBriefTrace(raw: string | undefined): BriefTrace | undefined
   try {
     const parsed = JSON.parse(raw) as Partial<BriefTrace>
     if (parsed?.version !== 1 || !Array.isArray(parsed.cited)) return undefined
+    const attempt = parsed.kind === 'preview' && parsed.attempt
     return {
       version: 1,
+      ...(attempt && typeof attempt.model === 'string' && typeof attempt.reason === 'string' &&
+        Object.hasOwn(DRAFT_FAILURE_LABEL, attempt.reason)
+        ? { attempt: { model: attempt.model, reason: attempt.reason } } : {}),
       ...(parsed.kind && BRIEF_KINDS.includes(parsed.kind) ? { kind: parsed.kind } : {}),
       cited: parsed.cited.filter(
         (e): e is BriefTraceEntry =>
@@ -64,6 +68,7 @@ export function parseBriefTrace(raw: string | undefined): BriefTrace | undefined
           Array.isArray(e.alsoIn)
       ),
       candidates: typeof parsed.candidates === 'number' ? parsed.candidates : 0,
+      ...(typeof parsed.reusedSources === 'number' ? { reusedSources: parsed.reusedSources } : {}),
       ...(typeof parsed.sourceCount === 'number' ? { sourceCount: parsed.sourceCount } : {}),
       ...(typeof parsed.failedSources === 'number' ? { failedSources: parsed.failedSources } : {}),
       droppedAsBriefed: typeof parsed.droppedAsBriefed === 'number' ? parsed.droppedAsBriefed : 0,

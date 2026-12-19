@@ -1,6 +1,6 @@
 import type { Story } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
-import { entityAliasPatterns } from './entities'
+import { entityAliasPatterns } from '../core/domain/entity'
 import { storedEvent } from './event-identity'
 
 /** A member's judgment never stands in for an event-level judgment. */

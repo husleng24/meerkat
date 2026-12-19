@@ -28,8 +28,8 @@ export async function composeOnce(args: string[]): Promise<void> {
     }
     const started = Date.now()
     const result = await recomposeDaily(store, deps, { topicId: topic.id })
-    const { collect, delivery, linkCheck, markedBriefed, notice, save } = result
-    console.log(`[compose] ${result.title} · ${collect.nKept} 条素材 · ${collect.nSources} 个源 · 耗时 ${Date.now() - started} 毫秒`)
+    const { delivery, linkCheck, markedBriefed, notice, save } = result
+    console.log(`[compose] ${result.title} · 耗时 ${Date.now() - started} 毫秒`)
     console.log(`[compose] 链接校验 ${linkCheck.good}/${linkCheck.total} · 标记 ${markedBriefed} 条`)
     if (!delivery) throw new Error(`未导出新简报。${notice ?? save.detail}`)
 
@@ -37,7 +37,7 @@ export async function composeOnce(args: string[]): Promise<void> {
     if (result.degraded) console.log('[compose] 已降级为本地聚合')
     const dir = resolve(values['out-dir'] ?? join(ROOT, 'out'))
     mkdirSync(dir, { recursive: true })
-    const path = join(dir, briefFileName(topic.name, delivery.date, 'md'))
+    const path = join(dir, briefFileName(topic, store.topics.list(), delivery.date, 'md'))
     writeFileSync(path, delivery.markdown, 'utf8')
     console.log(`[compose] ${save.detail}，已导出 ${path}`)
     console.log('\n--- 简报前 20 行 ---')

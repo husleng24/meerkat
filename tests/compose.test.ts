@@ -53,19 +53,29 @@ function fakeComposer(result: ComposeResult): Composer {
 }
 
 describe('链接校验（防模型编造 URL）', () => {
-  const draft = (markdown: string, finishReason = 'stop') =>
-    fakeComposer({ ok: true, markdown, finishReason, usage: { input: 42, output: 7 }, model: 'fake' })
+  it.each(['Software_(2026)', 'a_(b_(c))', 'a_%28b%29'])('校验、裸链提取和正文引用保留完整地址 %s', async path => {
+    const url = 'https://example.com/' + path
+    const md = `- **版本** [来源](${url})，[${path}](${url})。另见 (${url}).`
+    expect(extractLinks(md)).toEqual([url, url, url])
+    const out = await composeBrief(draft(md), [item({ url })], ctx())
+    expect(out.kind).toBe('model')
+    expect(out.citedIds).toEqual(['i1'])
+    expect(out.linkCheck).toMatchObject({ good: 3, total: 3, passed: true })
+    expect(validateLinks(`[伪造](${url}(other))。`, [url]).bad).toEqual([url + '(other)'])
+  })
+
+  const draft = (markdown: string, truncated = false) =>
+    fakeComposer({ ok: true, markdown, truncated, usage: { input: 42, output: 7 }, model: 'fake' })
 
   it.each([
-    ['没有链接', 'stop'],
-    ['[伪造](https://example.com/b)', 'stop'],
-    ['[来源](https://example.com/a) https://example.com/b', 'stop'],
-    ['[来源](https://example.com/a)\n# 标题\n空正文', 'stop'],
-    ['空正文\n<details>[来源](https://example.com/a)</details>', 'stop'],
-    ['[来源](https://example.com/a)', 'length'],
-    ['[来源](https://example.com/a)', 'max_tokens']
-  ])('拒绝无有效引用、低命中或截断稿 %s %s', async (md, finish) => {
-    const out = await composeBrief(draft(md, finish), [item()], ctx())
+    ['没有链接', false],
+    ['[伪造](https://example.com/b)', false],
+    ['[来源](https://example.com/a) https://example.com/b', false],
+    ['[来源](https://example.com/a)\n# 标题\n空正文', false],
+    ['空正文\n<details>[来源](https://example.com/a)</details>', false],
+    ['- **版本** [来源](https://example.com/a)', true]
+  ] as const)('拒绝无有效引用、低命中或截断稿 %s %s', async (md, truncated) => {
+    const out = await composeBrief(draft(md, truncated), [item()], ctx())
     expect(out.kind).toBe('preview')
     expect(out.degraded).toBe(true)
     expect(out.rejection).toMatch(/截断|链接/)

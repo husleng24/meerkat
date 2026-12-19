@@ -12,7 +12,7 @@ import { EntitiesPage } from './components/EntitiesPage'
 import { TimelinePage } from './components/TimelinePage'
 import { SearchPage } from './components/SearchPage'
 import { useBriefData } from './lib/useBriefData'
-import { useDecisionDrafts } from './lib/useDecisions'
+import { useDecisions } from './lib/useDecisions'
 import { useSortedSources, useSources } from './lib/useSources'
 import { useFlags } from './lib/useFlags'
 import { ShortcutHelp } from './components/ShortcutHelp'
@@ -77,19 +77,13 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   // 只有一个选择状态：当前主题。领域由主题推导，不再单独选。
   const activeTopic = topics.find((t) => t.id === activeId)
   const activeDomain = activeTopic?.domainId ?? domains[0]?.id ?? ''
-  useEffect(() => {
-    // 首启引导自己管当前主题：新建主题后的 reload 有延迟，
-    // 这里如果按旧列表回退，会把刚切过去的 chip 又切回 ai。
-    if (onboarding.shouldShow) return
-    if (topics.length === 0) return
-    if (!topics.some((t) => t.id === activeId)) setActiveId(topics[0]!.id)
-  }, [topics, activeId, setActiveId, onboarding.shouldShow])
 
   const {
     brief,
     raw,
     date: briefDate,
-    model: briefModel,
+    period,
+    kind,
     loading,
     revision,
     origin,
@@ -97,11 +91,9 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     reload: reloadBrief,
     urlToId,
     trace,
-    noChange,
     comparison,
     previousDate
   } = useBriefData(viewDate, activeId || undefined)
-  const drafts = useDecisionDrafts(activeId, briefDate)
   const flags = useFlags(brief, urlToId, trace, reloadTopics)
   const tracking = useStories()
   const [focusStory, setFocusStory] = useState<{ id: string }>()
@@ -126,6 +118,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     // 未知路由一律回落到今日，避免深链写错时界面一片空白
     return head && KNOWN_ROUTES.includes(head) ? head : 'today'
   })
+  const decisions = useDecisions(nav === 'today' ? brief : null, flags.idOf, activeId, briefDate)
   const subRoute = hashParts[1]
   const go = useCallback((id: string): void => {
     setFocusStory(undefined)
@@ -196,10 +189,8 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     }
   }
 
-  // 历史稿只展示当期结果，采集永远针对今天。
-  const reading = viewDate ? { historyDate: viewDate } : { onRefresh: refresh, refreshing }
-  const emptyBrief = noChange || briefModel === 'incomplete'
-  const dateLabel = brief?.title.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
+  const reading = { date: briefDate, period, ...(!viewDate && { onRefresh: refresh, refreshing }) }
+  const emptyBrief = kind === 'no-change' || kind === 'incomplete'
 
   useEffect(() => {
     setRefreshResult(null)
@@ -390,17 +381,14 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           {!loading && emptyBrief && nav === 'today' && (
             <NoChangeView
               {...reading}
-              date={briefDate || new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })}
-              topicName={topics.find((t) => t.id === activeId)?.name}
-              sourceCount={trace?.sourceCount ?? topics.find((t) => t.id === activeId)?.sourceCount ?? 0}
-              failedSources={trace?.failedSources ?? 0}
-              candidates={trace?.candidates ?? 0}
-              droppedAsBriefed={trace?.droppedAsBriefed ?? 0}
+              kind={kind}
+              topicName={activeTopic?.name}
+              trace={trace}
               onOpenSources={() => go('sources')}
             />
           )}
 
-          {!loading && brief && !emptyBrief && nav === 'today' && !viewDate && briefModel === 'none' && !trace?.notice && !modelPromptDismissed && (
+          {!loading && brief && nav === 'today' && !viewDate && kind === 'aggregate' && !trace?.notice && !modelPromptDismissed && (
             <div className="mx-auto max-w-[780px] px-9 pt-4">
               <ModelPrompt onOpenSettings={openModelSettings} onDismiss={dismissModelPrompt} />
             </div>
@@ -410,14 +398,14 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             <BriefView
               key={revision}
               {...reading}
-              drafts={drafts}
+              decisions={decisions}
               brief={brief}
               flags={flags}
               trace={trace}
               comparison={comparison}
               previousDate={previousDate}
               topicId={activeId}
-              topicName={topics.find((t) => t.id === activeId)?.name}
+              topicName={activeTopic?.name}
               rawMarkdown={raw}
             />
           )}
@@ -450,6 +438,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
               topics={topics}
               domains={domains}
               onPickTopic={setActiveId}
+              onCreateTopic={createTopic}
               onTopicsChanged={reloadTopics}
               onCreateDomain={createDomain}
               onRenameDomain={renameDomain}
@@ -481,7 +470,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           {nav === 'timeline' && (
             <TimelinePage
               topicId={activeId || undefined}
-              current={dateLabel}
+              current={briefDate}
               onOpen={(d) => {
                 setViewDate(d)
                 go('today')
@@ -507,7 +496,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
       <TrackingReview />
       <StoryNotice onOpen={openStory} />
       {activeId && (
-        <ChatWidget topicId={activeId} briefDate={dateLabel} hasPrevious={previousDate.length > 0} />
+        <ChatWidget topicId={activeId} briefDate={loading ? null : briefDate} revision={revision} hasPrevious={previousDate.length > 0} />
       )}
     </div>
   )

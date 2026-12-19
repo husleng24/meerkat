@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BUCKETS, BUCKET_LABEL, type Bucket } from '../../../core/domain/types'
-import type { SearchHit } from '../lib/ipc-types'
+import type { SearchResult } from '../lib/ipc-types'
 
 type SortKey = 'score' | 'time'
 
@@ -46,7 +46,7 @@ export function SearchPage(): React.JSX.Element {
   const [sourceId, setSourceId] = useState('')
   const [days, setDays] = useState<number | undefined>(undefined)
   const [sort, setSort] = useState<SortKey>('score')
-  const [result, setResult] = useState<SearchHit[] | 'idle' | 'loading' | 'failed'>('idle')
+  const [result, setResult] = useState<SearchResult | 'idle' | 'loading'>('idle')
   const [attempt, setAttempt] = useState(0)
   const hits = Array.isArray(result) ? result : null
   const [sources, setSources] = useState<Array<{ value: string; label: string }> | null>([])
@@ -97,9 +97,9 @@ export function SearchPage(): React.JSX.Element {
         })
         if (!active) return
         setResult(matches)
-        rememberQuery(term)
+        if (Array.isArray(matches)) rememberQuery(term)
       } catch {
-        if (active) setResult('failed')
+        if (active) setResult({ ok: false, error: '搜索失败，未能读取条目。' })
       }
     }, 250)
     return () => {
@@ -177,9 +177,9 @@ export function SearchPage(): React.JSX.Element {
         )}
       </div>
 
-      {result === 'failed' && (
+      {typeof result === 'object' && !Array.isArray(result) && (
         <div role="alert" className="mt-4 flex items-center gap-2 text-[12px] text-ink-2">
-          搜索失败，未能读取条目。
+          {result.error}
           <button onClick={() => setAttempt((n) => n + 1)} className="text-accent hover:underline">
             重试
           </button>

@@ -36,6 +36,13 @@ export const SOURCE_KINDS = [
 ] as const
 export type SourceKind = (typeof SOURCE_KINDS)[number]
 
+export const DEFAULT_HF_PAPERS_URL = 'https://huggingface.co/papers'
+
+/** The arXiv adapter subscribes to categories, including when the parser is omitted. */
+export function arxivCategories(parser?: string): string[] {
+  return (parser || 'cs.AI,cs.CL,cs.LG').split(',').map((category) => category.trim())
+}
+
 /** Both v1 names refer to the Anthropic News page. Keep the original kind on export. */
 export function sourceFormat(kind: SourceKind): SourceKind {
   return kind === 'anthropic' ? 'html' : kind
@@ -136,13 +143,32 @@ export interface BriefTraceEntry {
   alsoIn: string[]
 }
 
+export const DRAFT_FAILURE_LABEL = {
+  'rate-limit': '模型限流',
+  'context-overflow': '输入超出模型上下文窗口',
+  'provider-error': '模型服务请求失败',
+  'empty-output': '模型未返回正文',
+  'output-limit': '模型输出被截断',
+  aborted: '模型调用已取消',
+  rejected: '模型稿未通过校验'
+} as const
+
+/** Recorded only for a model call whose draft was replaced by a local preview. */
+export interface DraftAttempt {
+  model: string
+  reason: keyof typeof DRAFT_FAILURE_LABEL
+}
+
 export interface BriefTrace {
   version: 1
   /** 旧稿只记录模型名。新稿显式区分已发布的本地聚合与被拒后的临时预览。 */
   kind?: BriefKind
+  attempt?: DraftAttempt
   cited: BriefTraceEntry[]
   /** 进入成稿候选池的条数 */
   candidates: number
+  /** Distinct primary sources among selected local candidates, without a new collection. */
+  reusedSources?: number
   /** 这期实际检查的信息源数；旧 trace 没有 */
   sourceCount?: number
   /** 这期抓取失败的源数；旧 trace 没有 */
@@ -423,6 +449,8 @@ export interface ChatThread {
   eventKey?: string
   /** 创建时对应的简报日期；作为默认上下文 */
   briefDate?: string
+  /** The edition seen when the conversation opened. Absent on legacy threads. */
+  briefRevision?: string
   model: string
   createdAt: number
   updatedAt: number

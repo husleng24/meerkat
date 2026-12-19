@@ -60,6 +60,22 @@ function seed(): Store {
 }
 
 describe('导出：文件名由「主题 + 日期」决定', () => {
+  it.each([['AI 研究', 'AI研究'], ['AI+研究', 'ai/研究'], ['🔥', '📙']])('文件名归一化后仍区分「%s」「%s」', async (a, b) => {
+    const store = seed()
+    try {
+      store.topics.upsert({ ...store.topics.get('chip')!, name: a })
+      store.topics.upsert({ ...store.topics.get('policy')!, name: b })
+      const chip = await exportBrief(store, { format: 'md', topicId: 'chip', date: DATE })
+      const policy = await exportBrief(store, { format: 'md', topicId: 'policy', date: DATE })
+      expect(chip.toLowerCase()).not.toEqual(policy.toLowerCase())
+      expect(readFileSync(chip, 'utf8')).toContain('芯片与算力')
+      expect(readFileSync(policy, 'utf8')).toContain('政策与安全')
+      expect(await exportBrief(store, { format: 'md', topicId: 'chip', date: DATE })).toBe(chip)
+    } finally {
+      store.close()
+    }
+  })
+
   it('两个主题同一天导出到不同文件，内容各自对应', async () => {
     const store = seed()
     try {

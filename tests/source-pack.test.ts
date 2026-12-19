@@ -35,6 +35,43 @@ const pack = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
 describe('源包与抓取器契约', () => {
   const url = 'https://www.anthropic.com/news'
 
+  it.each(['rss', 'atom', 'html', 'anthropic'] as const)('%s 缺少有效订阅地址时不能导入', kind => {
+    for (const invalid of [undefined, ' ', 'https://']) {
+      expect(() => parsePack(pack({ sources: [source({ kind, url: invalid })] }))).toThrow('url')
+    }
+  })
+
+  it.each([undefined, ' ', 'UC123', 'UC' + 'a'.repeat(23)])('拒绝无效频道 ID · %s', channelId => {
+    expect(() => parsePack(pack({ sources: [source({ kind: 'youtube', channelId })] }))).toThrow('channelId')
+  })
+
+  it.each(['arxiv', 'hn', 'github-trending', 'hfpapers'] as const)('%s 有内置地址，可手工添加和导入', kind => {
+    const entry = source({ kind, url: undefined })
+    expect(parsePack(pack({ sources: [entry] })).sources[0]?.kind).toBe(kind)
+    expect(validateSource({ name: entry.name, kind, tier: 2, bucketHint: 'research' }, [])).toMatchObject({
+      ok: true, source: { kind }
+    })
+  })
+
+  it('手工新增不能重复订阅已有的内置默认来源，arXiv 自定义分类仍可单独订阅', () => {
+    const store = createMemoryStore()
+    try {
+      seedSources(store, JSON.parse(readFileSync('resources/sources.json', 'utf8')))
+      const sources = store.sources.list()
+      const input = { name: '我的订阅', tier: 1, bucketHint: 'research', kind: 'arxiv' }
+      for (const kind of ['arxiv', 'hn', 'github-trending', 'hfpapers']) {
+        expect(validateSource({ ...input, kind }, sources)).toMatchObject({
+          ok: false, error: expect.stringContaining('该订阅已存在')
+        })
+      }
+      const custom = { ...sources.find((s) => s.kind === 'arxiv')!, parser: 'cs.RO' }
+      expect(validateSource(input, [custom]).ok).toBe(true)
+      expect(validateSource({ ...input, kind: 'hfpapers', url: 'https://example.com/papers' }, sources).ok).toBe(true)
+    } finally {
+      store.close()
+    }
+  })
+
   it('每个 v1 类型通过导入校验后都能路由到抓取器', () => {
     for (const kind of SOURCE_KINDS) {
       const parsed = parsePack(pack({ sources: [{ ...source(), kind, url, channelId: 'UC' + 'x'.repeat(22) }] }))
@@ -162,7 +199,7 @@ describe('source pack：导出', () => {
 
 describe('source pack：校验', () => {
   it('允许同名源，但重复频道和规范化后相同的地址必须拒绝', () => {
-    const video = { id: 'v', name: '频道', kind: 'youtube', channelId: 'UC123', tier: 2, bucketHint: 'research' }
+    const video = { id: 'v', name: '频道', kind: 'youtube', channelId: 'UC' + 'a'.repeat(22), tier: 2, bucketHint: 'research' }
     expect(() => parsePack(pack({ sources: [video, { ...video, id: 'v2', name: '频道二' }] }))).toThrow('频道重复')
     const tracked = source({ id: 's2', url: 'https://example.com/feed?utm_medium=mail' })
     expect(() => parsePack(pack({ sources: [source(), tracked] }))).toThrow('URL 重复')
@@ -178,8 +215,8 @@ describe('source pack：校验', () => {
       parsePack(
         pack({
           sources: [
-            { id: 'a', name: 'A', kind: 'rss', tier: 2, bucketHint: 'research' },
-            { id: 'a', name: 'B', kind: 'rss', tier: 2, bucketHint: 'research' }
+            source({ id: 'a', name: 'A' }),
+            source({ id: 'a', name: 'B', url: 'https://example.org/b' })
           ]
         })
       )
@@ -222,7 +259,7 @@ describe('source pack：导入', () => {
   it('同名不同地址不能覆盖；同频道即使改名也应复用本机 id', () => {
     const store = createMemoryStore()
     store.sources.upsert(source())
-    const channel = { kind: 'youtube', channelId: 'UC123', tier: 2, bucketHint: 'research' } as const
+    const channel = { kind: 'youtube', channelId: 'UC' + 'b'.repeat(22), tier: 2, bucketHint: 'research' } as const
     store.sources.upsert({ ...channel, id: 'local', name: '原频道', enabled: true, failStreak: 2 })
     const p = parsePack(pack({
       sources: [
@@ -295,6 +332,47 @@ describe('source pack：导入', () => {
       expect(() => applyImport(store, parsed)).toThrow('主题归属冲突')
       expect(store.topics.list()).toEqual([renamed])
     } finally {
+      store.close()
+    }
+  })
+
+  it('按 ID 改名不得与未导入主题重名，拒绝整个包，交换名称后仍可往返', () => {
+    const store = createMemoryStore()
+    try {
+      const current = store.topics.get('ai')!
+      store.topics.upsert({ ...current, id: 'chip', name: '芯片' })
+      const chip = { id: 'chip', name: current.name, domainId: 'ai', sources: ['s1'] }
+      const incoming = parsePack(pack({ sources: [source()], topics: [chip] }))
+      expect(() => planImport(store, incoming)).toThrow(/主题.*重复/)
+      expect(() => applyImport(store, incoming)).toThrow(/主题.*重复/)
+      expect(store.topics.get('chip')?.name).toBe('芯片')
+      expect(store.sources.get('s1')).toBeUndefined()
+      const ai = { id: 'ai', name: '芯片', domainId: 'ai', sources: [] }
+      applyImport(store, { ...incoming, topics: [chip, ai] })
+      expect(buildPack(store, { kind: 'all' }).topics).toEqual(expect.arrayContaining([chip, ai]))
+    } finally {
+      store.close()
+    }
+  })
+
+  it('旧库同名主题不能靠名称盲选或分包覆盖，按 ID 解开冲突后可分别恢复', () => {
+    const store = createMemoryStore()
+    const fresh = createMemoryStore()
+    try {
+      const current = store.topics.get('ai')!
+      store.sources.upsert(source())
+      store.topics.setSources('ai', ['s1'])
+      store.topics.upsert({ ...current, id: 'other' })
+      const topic = { id: 'third', name: current.name, domainId: 'ai', sources: [] }
+      expect(() => applyImport(store, parsePack(pack({ topics: [topic] })))).toThrow(/主题.*重复/)
+      expect(() => buildPack(store, { kind: 'topic', topicId: 'other' })).toThrow(/主题.*重复/)
+      applyImport(store, parsePack(pack({ topics: [{ ...topic, id: 'other', name: '其他' }] })))
+      for (const topicId of ['ai', 'other']) applyImport(fresh, buildPack(store, { kind: 'topic', topicId }))
+      expect(fresh.topics.sourceIds('ai')).toEqual(['s1'])
+      expect(fresh.topics.get('other')?.name).toBe('其他')
+      expect(fresh.topics.sourceIds('other')).toEqual([])
+    } finally {
+      fresh.close()
       store.close()
     }
   })

@@ -1,6 +1,6 @@
 import { renderPromptTemplate } from '../../app/prompt-profile'
 import { buildUserPrompt, stripFences } from './compose-prompt'
-import { isOutputTruncated, type ComposeInput, type Composer, type ComposeResult } from '../../core/ports/composer'
+import type { ComposeInput, Composer, ComposeResult } from '../../core/ports/composer'
 import type { ChatProvider } from '../../core/ports/chat'
 
 export interface ChatComposerOptions {
@@ -39,21 +39,25 @@ export function createChatComposer(opts: ChatComposerOptions): Composer {
         signal
       )
 
-      if (!res.ok) {
-        if (res.reason !== 'empty-output') return { ok: false, reason: res.reason, detail: res.detail }
-        const truncated = isOutputTruncated(res.finishReason)
-        return { ok: false, reason: truncated ? 'context-overflow' : 'provider-error', detail: res.detail }
+      // A generation budget can be exhausted before the first visible token.
+      const truncated = res.finishReason === 'length' || res.finishReason === 'max_tokens'
+      if (!res.ok && res.reason !== 'empty-output') {
+        return { ok: false, reason: res.reason, detail: res.detail }
       }
 
-      const markdown = stripFences(res.text)
-      if (!markdown) return { ok: false, reason: 'empty-output', detail: '模型没有返回正文' }
+      const markdown = res.ok ? stripFences(res.text) : ''
+      if (!res.ok || !markdown) {
+        return truncated
+          ? { ok: false, reason: 'output-limit', detail: '达到生成上限' }
+          : { ok: false, reason: 'empty-output', detail: '模型没有返回正文' }
+      }
 
       return {
         ok: true,
         markdown,
         usage: res.usage,
         model: res.model,
-        ...(res.finishReason ? { finishReason: res.finishReason } : {})
+        ...(truncated ? { truncated } : {})
       }
     }
   }

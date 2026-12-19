@@ -6,7 +6,7 @@
  *
  * 这条设计让"编辑方针可改"成为可能：prompt 是内容文件，改了不需要重新编译。
  */
-import type { Bucket } from '../domain/types'
+import type { Bucket, DraftAttempt } from '../domain/types'
 
 export interface ComposeItem {
   title: string
@@ -46,22 +46,11 @@ export interface TokenUsage {
   output: number
 }
 
-export type ComposeFailureReason =
-  | 'no-key'
-  | 'rate-limit'
-  | 'context-overflow'
-  | 'provider-error'
-  | 'empty-output'
-  | 'aborted'
+export type ComposeFailureReason = 'no-key' | Exclude<DraftAttempt['reason'], 'rejected'>
 
 export type ComposeResult =
-  | { ok: true; markdown: string; usage: TokenUsage; model: string; finishReason?: string }
+  | { ok: true; markdown: string; usage: TokenUsage; model: string; truncated?: boolean }
   | { ok: false; reason: ComposeFailureReason; detail: string }
-
-/** Output limits can stop a draft before or after its first visible token. */
-export function isOutputTruncated(finishReason?: string): boolean {
-  return finishReason === 'length' || finishReason === 'max_tokens'
-}
 
 export interface Composer {
   readonly model: string

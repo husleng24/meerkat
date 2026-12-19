@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -8,6 +8,7 @@ import { withProbeStore } from '../src/adapters/store-sqlite/selfcheck'
 import { createStore } from '../src/adapters/store-sqlite/store'
 import { grandfatherOnboarding, markOnboardingComplete, onboardingStatus, shouldDeferSchedule } from '../src/app/onboarding'
 import { runElectronSelfCheck } from '../src/main/selfcheck'
+import { seedSources } from '../src/app/seed-sources'
 
 let dir: string
 let file: string
@@ -34,6 +35,23 @@ afterEach(() => {
 })
 
 describe('桌面自检隔离', () => {
+  it.each(['rss', 'atom', 'youtube', 'unknown'] as const)('自检与首次灌库都拒绝不可执行的 %s 配置', (kind) => {
+    const valid = { id: 'ok', name: '内置', kind: 'hn', tier: 1, bucketHint: 'research', enabled: true, failStreak: 0 } as const
+    const entries = [valid, { ...valid, id: 'bad', kind }]
+    const resources = mkdirSync(join(dir, 'resources', 'prompts'), { recursive: true })!
+    writeFileSync(join(resources, 'sources.json'), JSON.stringify(entries))
+    writeFileSync(join(resources, 'prompts', 'compose.zh.md'), readFileSync('resources/prompts/compose.zh.md'))
+    const result = runElectronSelfCheck()
+    expect(result.ok).toBe(false)
+    expect(result.checks).toContainEqual(expect.objectContaining({
+      name: '源配置 sources.json', ok: false, detail: expect.stringContaining('sources[1]')
+    }))
+    withProbeStore(dir, (store) => {
+      expect(() => seedSources(store, entries)).toThrow('sources[1]')
+      expect(store.sources.list()).toEqual([])
+    })
+  })
+
   it('首次启动前可重复验证写入和检索，不创建用户库或覆盖同名文件', () => {
     const marker = join(dir, '.write-probe')
     writeFileSync(marker, '保留')

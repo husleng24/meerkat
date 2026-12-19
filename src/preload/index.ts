@@ -3,9 +3,12 @@ import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../app/pr
 import type { PromptEvaluation } from '../core/domain/types'
 import type { WeeklyReview } from '../app/weekly-review'
 import type { SourceReplacement } from '../app/topics'
+import type { AddSourceResult, NewSourceInput } from '../app/source-edit'
 import type { SourceRemovalImpact, TopicRemovalImpact } from '../core/ports/store'
 import type {
+  BriefListEntry,
   BriefPayload,
+  SearchResult,
   VideosBridge,
   DecisionsBridge,
   EventsBridge,
@@ -39,12 +42,7 @@ const api = {
 
   reviewWeek: (): Promise<WeeklyReview> => ipcRenderer.invoke('review:week'),
 
-  briefList: (
-    topicId?: string
-  ): Promise<
-    Array<{ date: string; model: string; linkCheck: string; chars: number; summary: string; createdAt: number }>
-  > =>
-    ipcRenderer.invoke('brief:list', topicId),
+  briefList: (topicId?: string): Promise<BriefListEntry[]> => ipcRenderer.invoke('brief:list', topicId),
 
   briefByDate: (date: string, topicId?: string): Promise<BriefPayload | null> =>
     ipcRenderer.invoke('brief:get', topicId ? { date, topicId } : date),
@@ -68,13 +66,7 @@ const api = {
     test: (id: string): Promise<{ ok: boolean; n?: number; ms?: number; error?: string }> =>
       ipcRenderer.invoke('sources:test', id),
     testAll: (): Promise<{ ok: boolean; summary: string }> => ipcRenderer.invoke('sources:testAll'),
-    add: (input: {
-      name: string
-      url?: string
-      kind: string
-      tier: number
-      bucketHint: string
-    }): Promise<{ ok: boolean; id?: string; error?: string }> => ipcRenderer.invoke('sources:add', input),
+    add: (input: NewSourceInput): Promise<AddSourceResult> => ipcRenderer.invoke('sources:add', input),
     recentTitles: (id: string): Promise<string[]> => ipcRenderer.invoke('sources:recentTitles', id),
     removalImpact: (id: string): Promise<SourceRemovalImpact | null> => ipcRenderer.invoke('sources:removalImpact', id),
     remove: (id: string): Promise<SourceRemovalResult> => ipcRenderer.invoke('sources:remove', id),
@@ -103,18 +95,7 @@ const api = {
   items: {
     search: (
       input: { q: string; bucket?: string; sourceId?: string; days?: number; sort?: 'score' | 'time' }
-    ): Promise<
-      Array<{
-        id: string
-        title: string
-        url: string
-        bucket: string
-        summary: string
-        score: number
-        publishedAt?: number
-        sourceName: string
-      }>
-    > => ipcRenderer.invoke('items:search', input)
+    ): Promise<SearchResult> => ipcRenderer.invoke('items:search', input)
   },
 
   schedule: {

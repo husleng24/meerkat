@@ -1,6 +1,7 @@
 import type { DB } from './db'
 import { openDatabase, schemaVersion } from './db'
 import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
+import { entityMatcher } from '../../core/domain/entity'
 import type { ReviewedDecision, StorySummary } from '../../core/ports/store'
 import { comparisonKey, describeStoryUpdate, factIndex, storyChangeKey } from '../../core/domain/story'
 import { inspect } from '../../core/domain/story-claim'
@@ -46,7 +47,7 @@ interface FlagRow {
 }
 interface SettingRow { key: string; value: string }
 interface ChatThreadRow {
-  id: string; title: string; topic_id: string; brief_date: string | null
+  id: string; title: string; topic_id: string; brief_date: string | null; brief_revision: string | null
   scope: string; item_id: string | null; event_key: string | null
   model: string; created_at: number; updated_at: number; archived: number
 }
@@ -180,6 +181,7 @@ const toChatThread = (r: ChatThreadRow): ChatThread => ({
   ...(r.item_id !== null ? { itemId: r.item_id } : {}),
   ...(r.event_key !== null ? { eventKey: r.event_key } : {}),
   ...(r.brief_date !== null ? { briefDate: r.brief_date } : {}),
+  ...(r.brief_revision !== null ? { briefRevision: r.brief_revision } : {}),
   model: r.model,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -440,12 +442,23 @@ class SqliteSourceStore implements SourceStore {
 
 type Observation = Item & { changedAt: number }
 
+// Search and source previews use each source's representative, before collapsing article IDs.
+const PRIMARY_REPORTS = `
+  SELECT id, source_id, title, summary, score, bucket, COALESCE(published_at, fetched_at) AS at, NULL AS report
+  FROM items`
+const COPY_REPORTS = `
+  SELECT item_id AS id, source_id, reports_json->>'$[0].title' AS title, reports_json->>'$[0].summary' AS summary,
+         reports_json->>'$[0].score' AS score, reports_json->>'$[0].bucket' AS bucket,
+         COALESCE(reports_json->>'$[0].publishedAt', reports_json->>'$[0].fetchedAt') AS at,
+         reports_json->'$[0]' AS report
+  FROM item_source_copies`
+
 function sourceItemKey(item: Item): string {
   return JSON.stringify([item.id, item.sourceId])
 }
 
 function sameContent(a: Item, b: Item): boolean {
-  return a.title === b.title && a.summary === b.summary && a.url === b.url
+  return a.title === b.title && a.summary === b.summary && a.url === b.url && a.publishedAt === b.publishedAt
 }
 
 class SqliteItemStore implements ItemStore {
@@ -454,12 +467,16 @@ class SqliteItemStore implements ItemStore {
   recordCollection(observations: Item[], displayed: Item[], batchId?: number): string[] {
     if (!observations.length) return []
     const ids = [...new Set(observations.map((item) => item.id))]
-    const bySource = new Map<string, Item[]>()
-    // Preserve the brief's representative within its source only.
-    for (const item of [...displayed, ...observations]) {
+    // The brief decides priority, never the text or merged attribution stored as evidence.
+    const preferred = new Map(displayed.map(item => [sourceItemKey(item), item]))
+    const bySource = new Map<string, Item[]>(displayed.map(item => [sourceItemKey(item), []]))
+    for (const item of observations) {
       const key = sourceItemKey(item)
       const entries = bySource.get(key) ?? []
-      if (!entries.some((e) => sameContent(e, item))) entries.push(item)
+      if (entries.some(e => sameContent(e, item))) continue
+      const chosen = preferred.get(key)
+      if (chosen && sameContent(chosen, item)) entries.unshift(item)
+      else entries.push(item)
       bySource.set(key, entries)
     }
     this.db.transaction(() => {
@@ -472,11 +489,12 @@ class SqliteItemStore implements ItemStore {
       }
       const save = this.reportWriter()
       for (const [key, items] of bySource) {
+        if (!items.length) continue
         const previous = prior.get(key)
         const reports = items.map((item) => ({
           ...item, changedAt: previous?.find((p) => sameContent(p, item))?.changedAt ?? item.fetchedAt
         }))
-        save(reports, batchId)
+        save(reports, previous?.[0], batchId)
       }
     })()
     return ids
@@ -507,30 +525,38 @@ class SqliteItemStore implements ItemStore {
       ON CONFLICT(item_id, source_id) DO UPDATE SET
         batch_id=excluded.batch_id, reports_json=excluded.reports_json
     `)
-    return (reports: Observation[], batchId?: number) => {
+    let index: ((item: Item) => void) | undefined
+    return (reports: Observation[], previous: Pick<Item, 'title' | 'summary'> | undefined, batchId?: number) => {
       const item = reports[0]!
       const result = primary.run({
         ...item, author: item.author ?? null, publishedAt: item.publishedAt ?? null,
         points: item.points ?? null, comments: item.comments ?? null, alsoIn: JSON.stringify(item.alsoIn),
         variants: reports.length > 1 ? JSON.stringify(reports.slice(1)) : null, batchId: batchId ?? null
       })
-      if (!result.changes) copy.run(item.id, item.sourceId, batchId ?? null, JSON.stringify(reports))
+      if (!result.changes) {
+        copy.run(item.id, item.sourceId, batchId ?? null, JSON.stringify(reports))
+      } else if (!previous || previous.title !== item.title || previous.summary !== item.summary) {
+        index ??= new SqliteEntityStore(this.db).itemIndexer()
+        index(item)
+      }
     }
   }
 
   /** Preserve shared articles before cascading a source deletion. */
   replaceSource(id: string): void {
     const rows = this.db.prepare(`
-      SELECT c.* FROM items i JOIN item_source_copies c ON c.item_id = i.id
+      SELECT i.title, i.summary, c.* FROM items i JOIN item_source_copies c ON c.item_id = i.id
       WHERE i.source_id = ? ORDER BY c.item_id, c.source_id
-    `).all(id) as Array<{ item_id: string; source_id: string; batch_id: number | null; reports_json: string }>
+    `).all(id) as Array<{
+      title: string; summary: string; item_id: string; source_id: string; batch_id: number | null; reports_json: string
+    }>
     if (!rows.length) return
     const promote = this.db.prepare('UPDATE items SET source_id = ? WHERE id = ? AND source_id = ?')
     const remove = this.db.prepare('DELETE FROM item_source_copies WHERE item_id = ? AND source_id = ?')
     const save = this.reportWriter()
     for (const row of rows) {
       if (!promote.run(row.source_id, row.item_id, id).changes) continue
-      save(JSON.parse(row.reports_json), row.batch_id ?? undefined)
+      save(JSON.parse(row.reports_json), row, row.batch_id ?? undefined)
       remove.run(row.item_id, row.source_id)
     }
   }
@@ -641,21 +667,6 @@ class SqliteItemStore implements ItemStore {
     for (const keyword of keywords) {
       for (const hit of this.search(keyword, { limit: perKeyword, sort: 'time' }, sources)) ids.add(hit.id)
     }
-    // Only the primary report is indexed by FTS. Check secondary copies once for all keywords.
-    const copies = this.db.prepare(`
-      SELECT item_id FROM item_source_copies
-      WHERE (@sources IS NULL OR source_id IN (SELECT value FROM json_each(@sources)))
-        AND EXISTS (
-          SELECT 1 FROM json_each(@keywords)
-          WHERE instr(lower(reports_json->>'$[0].title'), value) OR instr(lower(reports_json->>'$[0].summary'), value)
-        )
-      ORDER BY COALESCE(reports_json->>'$[0].publishedAt', reports_json->>'$[0].fetchedAt') DESC
-      LIMIT @limit
-    `).pluck().all({
-      sources: sources ? JSON.stringify(sources) : null,
-      keywords: JSON.stringify(terms), limit: perKeyword * keywords.length
-    }) as string[]
-    for (const id of copies) ids.add(id)
     // A matching older copy must not pull in an unrelated revision.
     return [...this.representatives([...ids], topicId).values()].filter(item => {
       const text = (item.title + '\n' + item.summary).toLowerCase()
@@ -721,53 +732,48 @@ class SqliteItemStore implements ItemStore {
 
   recentTitles(sourceId: string, limit: number): string[] {
     return this.db.prepare(`
-      SELECT title FROM items WHERE source_id = ?
-      ORDER BY COALESCE(published_at, fetched_at) DESC, id LIMIT ?
+      SELECT title FROM (${PRIMARY_REPORTS} UNION ALL ${COPY_REPORTS})
+      WHERE source_id = ? ORDER BY at DESC, id LIMIT ?
     `).pluck().all(sourceId, limit) as string[]
   }
+
   search(query: string, opts: SearchOptions = {}, sources?: string[]): Item[] {
     const q = query.trim()
     if (!q) return []
-    const limit = opts.limit ?? 50
 
-    // 筛选条件对两条查询路径是同一套，只是表别名不同
-    const filters: string[] = []
-    const filterArgs: unknown[] = []
-    if (sources) {
-      filters.push('i.source_id IN (SELECT value FROM json_each(?))')
-      filterArgs.push(JSON.stringify(sources))
-    }
-    if (opts.bucket) {
-      filters.push('i.bucket = ?')
-      filterArgs.push(opts.bucket)
-    }
-    if (opts.sourceId) {
-      filters.push('i.source_id = ?')
-      filterArgs.push(opts.sourceId)
-    }
-    if (opts.sinceTs !== undefined) {
-      // 没有发布时间的条目按抓取时间算，否则它们会被时间筛选整批吞掉
-      filters.push('COALESCE(i.published_at, i.fetched_at) >= ?')
-      filterArgs.push(opts.sinceTs)
-    }
-    const where = filters.length > 0 ? ' AND ' + filters.join(' AND ') : ''
-    const order = opts.sort === 'time' ? 'COALESCE(i.published_at, i.fetched_at) DESC' : 'i.score DESC'
-
-    // trigram 分词要求查询至少 3 个字符，短查询退化为 LIKE
-    if (q.length < 3) {
-      const like = `%${q}%`
-      const sql = `SELECT i.* FROM items i WHERE (i.title LIKE ? OR i.summary LIKE ?)${where} ORDER BY ${order} LIMIT ?`
-      const rows = this.db.prepare(sql).all(like, like, ...filterArgs, limit) as ItemRow[]
-      return rows.map(toItem)
-    }
-
-    const sql = `
-      SELECT i.* FROM items i
-      JOIN items_fts f ON f.rowid = i.rowid
-      WHERE items_fts MATCH ?${where}
-      ORDER BY ${order} LIMIT ?`
-    const rows = this.db.prepare(sql).all(ftsPhrase(q), ...filterArgs, limit) as ItemRow[]
-    return rows.map(toItem)
+    // Trigrams count code points. Secondary reports and shorter queries need a literal match.
+    const literal = 'instr(lower(title), lower(@q)) OR instr(lower(summary), lower(@q))'
+    const primaryMatch = Array.from(q).length < 3 || q.includes('\0')
+      ? literal
+      : 'rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH @phrase)'
+    const order = opts.sort === 'time' ? 'at' : 'score'
+    const rows = this.db.prepare(`
+      WITH reports AS (
+        ${PRIMARY_REPORTS} WHERE ${primaryMatch}
+        UNION ALL
+        SELECT * FROM (${COPY_REPORTS}) WHERE ${literal}
+      ), ranked AS (
+        SELECT id, report, ${order}, ROW_NUMBER() OVER (
+          PARTITION BY id ORDER BY ${order} DESC, report IS NOT NULL, source_id
+        ) AS rank
+        FROM reports
+        WHERE (@sources IS NULL OR source_id IN (SELECT value FROM json_each(@sources)))
+          AND (@source IS NULL OR source_id = @source)
+          AND (@bucket IS NULL OR bucket = @bucket)
+          AND (@since IS NULL OR at >= @since)
+      )
+      SELECT i.*, r.report FROM ranked r JOIN items i ON i.id = r.id
+      WHERE rank = 1 ORDER BY r.${order} DESC, r.id LIMIT @limit
+    `).all({
+      q, phrase: ftsPhrase(q), sources: sources ? JSON.stringify(sources) : null,
+      source: opts.sourceId ?? null, bucket: opts.bucket ?? null,
+      since: opts.sinceTs ?? null, limit: opts.limit ?? 50
+    }) as Array<ItemRow & { report: string | null }>
+    return rows.map(row => {
+      if (!row.report) return toItem(row)
+      const { changedAt, ...item } = JSON.parse(row.report) as Observation
+      return item
+    })
   }
 
   all(limit = 5000): Item[] {
@@ -1103,8 +1109,8 @@ class SqliteChatStore implements ChatStore {
   create(t: ChatThread): void {
     this.db
       .prepare(
-        `INSERT INTO chat_threads (id,title,topic_id,scope,item_id,event_key,brief_date,model,created_at,updated_at,archived)
-         VALUES (@id,@title,@topic_id,@scope,@item_id,@event_key,@brief_date,@model,@created_at,@updated_at,@archived)`
+        `INSERT INTO chat_threads (id,title,topic_id,scope,item_id,event_key,brief_date,brief_revision,model,created_at,updated_at,archived)
+         VALUES (@id,@title,@topic_id,@scope,@item_id,@event_key,@brief_date,@brief_revision,@model,@created_at,@updated_at,@archived)`
       )
       .run({
         id: t.id,
@@ -1114,6 +1120,7 @@ class SqliteChatStore implements ChatStore {
         item_id: t.itemId ?? null,
         event_key: t.eventKey ?? null,
         brief_date: t.briefDate ?? null,
+        brief_revision: t.briefRevision ?? null,
         model: t.model,
         created_at: t.createdAt,
         updated_at: t.updatedAt,
@@ -1332,22 +1339,32 @@ class SqliteStoryStore implements StoryStore {
   }
   recordEvidence(storyId: string, observations: Parameters<StoryStore['recordEvidence']>[1], ts: number): number {
     if (!observations.length) return 0
-    const rows = observations.map(({ evidence, fact }) => ({ ...evidence, ...factIndex(fact) }))
-    return this.db.prepare(`
-      INSERT INTO story_items (story_id, item_id, added_at, title, summary, url, source_name, published_at, observed_at,
-                               source_id, origin_source_id, comparison_key, state_key)
+    const saveItems = this.db.prepare(`
+      INSERT INTO story_items (story_id, item_id, added_at, title, summary, url, source_name, published_at,
+                               observed_at, source_id, origin_source_id)
       SELECT ?, value->>'itemId', ?, value->>'title', value->>'summary', value->>'url',
-             value->>'sourceName', value->>'publishedAt', value->>'observedAt',
-             value->>'sourceId', value->>'sourceId', value->>'comparisonKey', value->>'stateKey'
+             value->>'sourceName', value->>'publishedAt', value->>'observedAt', value->>'sourceId', value->>'sourceId'
       FROM json_each(?) WHERE true
       ON CONFLICT(story_id, item_id) DO UPDATE SET
         added_at = excluded.added_at, title = excluded.title, summary = excluded.summary,
         url = excluded.url, source_name = excluded.source_name, source_id = excluded.source_id,
-        comparison_key = excluded.comparison_key, state_key = excluded.state_key,
         published_at = excluded.published_at, observed_at = excluded.observed_at
       WHERE excluded.added_at >= story_items.added_at AND
-        (story_items.title, story_items.summary, story_items.url) <> (excluded.title, excluded.summary, excluded.url)
-    `).run(storyId, ts, JSON.stringify(rows)).changes
+        ((story_items.title, story_items.summary, story_items.url) <> (excluded.title, excluded.summary, excluded.url)
+         OR excluded.published_at > story_items.published_at)
+    `)
+    const saveFact = this.db.prepare(`
+      INSERT INTO story_facts (story_id, comparison_key, state_key, evidence_json) VALUES (?, ?, ?, ?)
+      ON CONFLICT(story_id, comparison_key, state_key) DO UPDATE SET evidence_json = excluded.evidence_json
+      WHERE excluded.evidence_json->>'observedAt' > story_facts.evidence_json->>'observedAt'
+    `)
+    return this.db.transaction(() => {
+      for (const { evidence, fact } of observations) {
+        const index = factIndex(fact)
+        if (index) saveFact.run(storyId, index.comparisonKey, index.stateKey, JSON.stringify(evidence))
+      }
+      return saveItems.run(storyId, ts, JSON.stringify(observations.map(row => row.evidence))).changes
+    })()
   }
   evidence(storyId: string, itemIds?: string[]): StoryEvidence[] {
     if (!itemIds) return this.snapshots(storyId)
@@ -1367,33 +1384,36 @@ class SqliteStoryStore implements StoryStore {
     `).all({ storyId, keys: JSON.stringify(keys) }) as Array<Omit<StoryEvidence, 'publishedAt'> & { publishedAt: number | null }>
     return rows.map(({ publishedAt, ...row }) => publishedAt === null ? row : { ...row, publishedAt })
   }
-  comparison(storyId: string, { subjects, targetIds, reportIds }: Parameters<StoryStore['comparison']>[1]) {
-    const keys = [...new Set(subjects.map(comparisonKey))]
-    // SQLite takes rowid from the row with the earliest observation. Reprints cannot
-    // move a change past a later correction. Only this representative needs its text.
-    const known = this.snapshots(storyId, `rowid IN (
-      SELECT rowid FROM (
-        SELECT rowid, MIN(observed_at) FROM story_items WHERE story_id = @storyId
-          AND comparison_key IN (SELECT value FROM json_each(@keys))
-        GROUP BY comparison_key, state_key
-      )
-    )`, keys)
+  comparison(storyId: string, { subjects, targetIds, reportUrls }: Parameters<StoryStore['comparison']>[1]) {
+    const scopes = new Set(subjects.map(comparisonKey))
+    // A renamed article can retract a release without repeating its version.
+    // Include the entire affected scope so an intervening correction is visible.
+    if (reportUrls.length) {
+      const rows = this.db.prepare(`
+        SELECT DISTINCT comparison_key FROM story_updates WHERE story_id = ?
+        AND detail_json->>'$.evidence.url' IN (SELECT value FROM json_each(?))
+      `).all(storyId, JSON.stringify(reportUrls)) as { comparison_key: string }[]
+      for (const row of rows) scopes.add(row.comparison_key)
+    }
+    const keys = JSON.stringify([...scopes])
+    const facts = this.db.prepare(`
+      SELECT evidence_json FROM story_facts WHERE story_id = ?
+        AND comparison_key IN (SELECT value FROM json_each(?))
+      ORDER BY evidence_json->>'observedAt' DESC, rowid DESC
+    `).all(storyId, keys) as { evidence_json: string }[]
+    const known = facts.map(row => JSON.parse(row.evidence_json) as StoryEvidence)
     // An earlier release of another version can supply context but cannot suppress a new one.
     const rows = this.db.prepare(`
       SELECT story_id, batch_id, at, detail_json FROM story_updates WHERE rowid IN (
         SELECT rowid FROM story_updates
         WHERE story_id = @storyId AND comparison_key IN (SELECT value FROM json_each(@keys))
         UNION
-        SELECT rowid FROM story_updates WHERE story_id = @storyId AND item_id IN (SELECT value FROM json_each(@reports))
-        UNION
         SELECT (SELECT rowid FROM story_updates WHERE story_id = @storyId
                 AND COALESCE(detail_json->>'targetId', '') = t.value
                 ORDER BY batch_id DESC, rowid DESC LIMIT 1)
         FROM json_each(@targets) t
       ) ORDER BY batch_id DESC, rowid DESC
-    `).all({
-      storyId, keys: JSON.stringify(keys), targets: JSON.stringify([...targetIds, '']), reports: JSON.stringify(reportIds)
-    }) as StoryUpdateRow[]
+    `).all({ storyId, keys, targets: JSON.stringify([...targetIds, '']) }) as StoryUpdateRow[]
     return { known, history: rows.map(toStoryUpdate) }
   }
   addUpdate({ storyId, batchId, at, ...detail }: StoryUpdate): void {
@@ -1576,6 +1596,17 @@ class SqliteDecisionStore implements DecisionStore {
 
 class SqliteEntityStore implements EntityStore {
   constructor(private db: DB) {}
+
+  /** Replace derived links inside the primary report transaction, with one matcher per batch. */
+  itemIndexer() {
+    const match = entityMatcher(this.list())
+    const clear = this.db.prepare('DELETE FROM item_entities WHERE item_id = ?')
+    const link = this.db.prepare('INSERT INTO item_entities (entity_id,item_id) VALUES (?,?)')
+    return (item: Item) => {
+      clear.run(item.id)
+      for (const id of match(item)) link.run(id, item.id)
+    }
+  }
 
   list(): Entity[] {
     return (this.db.prepare('SELECT * FROM entities ORDER BY name ASC').all() as EntityRow[]).map(toEntity)
@@ -1935,7 +1966,8 @@ class SqliteStore implements Store {
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)()
+    // Reserve the writer before reading state that a concurrent commit could invalidate.
+    return this.db.transaction(fn).immediate()
   }
   close(): void {
     this.db.close()

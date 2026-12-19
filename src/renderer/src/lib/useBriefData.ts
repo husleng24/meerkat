@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import sampleMd from '../assets/brief-sample.md?raw'
+import { briefDay } from '../../../app/brief-identity'
 import { parseBrief, type ParsedBrief } from '../lib/parseBrief'
 import { compareBriefs, type BriefComparison } from './compareBriefs'
 import type { BriefPayload } from './ipc-types'
@@ -18,12 +19,10 @@ export interface BriefData {
   urlToId: Record<string, string>
   /** 这期简报自己的日期；无变化页不能拿“今天”冒充历史 */
   date: string
-  /** 成稿模型；'none' 表示这是降级的「仅聚合」版 */
-  model: string
+  period: 'history' | 'today' | 'latest'
+  kind: BriefPayload['kind'] | undefined
   /** 这期引用的条目证据；旧简报没有 */
   trace: BriefPayload['trace']
-  /** 这期明确判定「今天没有变化」 */
-  noChange: boolean
   /** 与上一期的对比；首期或没有上一期时为 null */
   comparison: BriefComparison | null
   /** 上一期的日期，界面上写作「和 10-28 比」 */
@@ -91,15 +90,15 @@ export function useBriefData(date?: string | null, topicId?: string): BriefData 
   return {
     brief,
     raw,
-    date: payload?.date ?? '',
-    model: payload?.model ?? '',
+    date: payload?.date ?? date ?? '',
+    period: date ? 'history' : payload?.date === briefDay(Date.now()).date ? 'today' : 'latest',
+    kind: payload?.kind,
     loading: !preview && !current,
     loadError: current?.error ?? '',
-    revision: JSON.stringify([topicId, payload?.date, payload?.createdAt ?? payload?.markdown]),
+    revision: payload?.revision ?? JSON.stringify([topicId, date]),
     origin: preview ? 'sample' : 'ipc',
     urlToId: payload?.urlToId ?? emptyIds,
     trace: payload?.trace,
-    noChange: payload?.noChange === true,
     comparison,
     previousDate: previous?.date ?? '',
     reload

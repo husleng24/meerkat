@@ -47,7 +47,7 @@ export function matchesChatTarget(target: ChatTarget, source: ChatThreadPayload 
 }
 
 /** Sending requires a verified thread and its history. Only that thread can receive updates. */
-export function useChatSession(target: ChatTarget | null, model: string) {
+export function useChatSession(target: ChatTarget | null, model: string, revision?: string) {
   const api = window.meerkat?.chat
   const [session, setSession] = useState<Session>(EMPTY)
   const [sendingTo, setSendingTo] = useState('')
@@ -103,12 +103,12 @@ export function useChatSession(target: ChatTarget | null, model: string) {
       generation.current++
       if (off) off()
     }
-    // The model is only a default for new threads. Changing it must not reopen the session.
+    // A rewrite keeps the thread but can make its history stale. Model changes only affect new threads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target, api, readMessages])
+  }, [target, api, readMessages, revision])
 
   async function send(input: Omit<Parameters<ChatBridge['send']>[0], 'threadId'>) {
-    if (!api || !session.thread || sendingTo) return
+    if (!api || !session.thread || sendingTo) return false
     const threadId = session.thread.id
     setSendingTo(threadId)
     setSession({ ...session, error: undefined })
@@ -116,12 +116,14 @@ export function useChatSession(target: ChatTarget | null, model: string) {
       const { ok, user, assistant, error } = await api.send({ ...input, threadId })
       setSession(current => {
         if (current.thread?.id !== threadId) return current
-        const messages = mergeMessages(current.messages, [user, assistant].filter(m => m !== undefined))
-        return { ...current, messages, error: ok ? undefined : error ?? '对话失败' }
+        if (!ok) return { ...current, error: error ?? '对话失败' }
+        return { ...current, messages: mergeMessages(current.messages, [user, assistant].filter(m => m !== undefined)) }
       })
+      return ok
     } catch (e) {
       const error = e instanceof Error ? e.message : String(e)
       setSession(current => current.thread?.id === threadId ? { ...current, error } : current)
+      return false
     } finally {
       setSendingTo('')
     }

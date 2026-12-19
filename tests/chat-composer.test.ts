@@ -114,14 +114,19 @@ describe('用对话供应商成稿', () => {
     expect(await composer.compose(input)).toEqual({ ok: false, reason: 'rate-limit', detail: 'HTTP 429' })
   })
 
-  it.each(['length', 'max_tokens'])('被 %s 截断时算上下文超限，而不是"模型没话说"', async (finishReason) => {
+  it.each(['length', 'max_tokens'])('空输出和部分输出均保留 %s 的生成上限语义', async (finishReason) => {
     const composer = createChatComposer({
       provider: stubProvider({ ok: false, reason: 'empty-output', detail: '空', finishReason }),
       model: 'm',
       systemPrompt
     })
     const out = await composer.compose(input)
-    expect(out.ok === false && out.reason).toBe('context-overflow')
+    expect(out.ok === false && out.reason).toBe('output-limit')
+    const partial = createChatComposer({
+      provider: stubProvider({ ok: true, text: '部分正文', model: 'm', usage: { input: 2, output: 3 }, finishReason }),
+      model: 'm', systemPrompt
+    })
+    expect(await partial.compose(input)).toMatchObject({ ok: true, markdown: '部分正文', truncated: true })
   })
 
   it('没有任何供应商时用空组合器，让 composeBrief 走降级而不是抛异常', async () => {

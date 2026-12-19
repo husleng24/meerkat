@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ParsedBrief } from '../lib/parseBrief'
+import type { BriefData } from '../lib/useBriefData'
 import type { BriefComparison } from '../lib/compareBriefs'
 import type { FlagsApi } from '../lib/useFlags'
 import { evidenceByUrl } from '../lib/itemIds'
-import { useDecisions, type useDecisionDrafts } from '../lib/useDecisions'
+import type { useDecisions } from '../lib/useDecisions'
 import type { BriefPayload, BriefTraceEntryPayload } from '../lib/ipc-types'
 import { ItemCard } from './ItemCard'
 import { CompareStrip } from './CompareStrip'
@@ -14,13 +15,14 @@ import type { SemanticBindingPayload } from '../lib/ipc-types'
 interface Props {
   brief: ParsedBrief
   flags: FlagsApi
-  drafts?: ReturnType<typeof useDecisionDrafts>
+  decisions: ReturnType<typeof useDecisions>
   /** 这期引用的条目证据；旧简报没有 */
   trace?: BriefPayload['trace']
   /** 与上一期的对比；没有上一期时为 null */
   comparison: BriefComparison | null
   previousDate: string
-  historyDate?: string
+  date: string
+  period: BriefData['period']
   /** 立即采集并重新生成；入口在报头右侧，不藏在设置里 */
   onRefresh?: () => void
   refreshing?: boolean
@@ -31,25 +33,18 @@ interface Props {
   rawMarkdown?: string
 }
 
-/** 从简报的元信息行里抠数字：覆盖最近 48 小时 · 34 个信息源 · 精选 24 条 */
-function readMeta(meta: string): { windowHours?: number; sources?: number; picked?: number } {
-  const out: { windowHours?: number; sources?: number; picked?: number } = {}
-  const w = /(\d+)\s*小时/.exec(meta)
-  const s = /(\d+)\s*个信息源/.exec(meta)
-  const p = /精选\s*(\d+)\s*条/.exec(meta)
-  if (w) out.windowHours = Number(w[1])
-  if (s) out.sources = Number(s[1])
-  if (p) out.picked = Number(p[1])
-  return out
+function readMeta(meta: string) {
+  return {
+    window: /(?:覆盖|回看)最近\s*\d+\s*小时/.exec(meta)?.[0],
+    sources: /(\d+)\s*个信息源/.exec(meta)?.[1],
+    picked: /精选\s*(\d+)\s*条/.exec(meta)?.[1]
+  }
 }
 
-function dateLine(raw: string | undefined): string {
-  const m = /(\d{4})-(\d{2})-(\d{2})/.exec(raw ?? '')
-  const w = /[（(](周[一二三四五六日])[)）]/.exec(raw ?? '')
-  if (!m) return raw ?? ''
-  const base = `${m[1]}年${Number(m[2])}月${Number(m[3])}日`
-  return w ? `${base} ${w[1]}` : base
-}
+const editionDate = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: 'long', day: 'numeric', weekday: 'short', timeZone: 'UTC'
+})
+const editionHeading = { history: '历史简报', today: '今日简报', latest: '最新简报' }
 
 /**
  * 简报阅读视图（Lumen）。
@@ -62,24 +57,22 @@ function dateLine(raw: string | undefined): string {
 export function BriefView({
   brief,
   flags,
-  drafts,
+  decisions,
   trace,
   comparison,
   previousDate,
-  historyDate,
+  date,
+  period,
   onRefresh,
   refreshing = false,
   topicName,
   topicId,
   rawMarkdown = ''
 }: Props): React.JSX.Element {
+  const day = Date.parse(date)
+  const dateLine = Number.isFinite(day) ? editionDate.format(day) : date || brief.title
   const allItems = useMemo(() => brief.sections.flatMap((s) => s.items), [brief])
   const { idOf } = flags
-  const decisionIds = useMemo(
-    () => [...new Set(allItems.map((item) => idOf(item.key)).filter((x): x is string => Boolean(x)))],
-    [allItems, idOf]
-  )
-  const decisions = useDecisions(decisionIds)
   const evidence = useMemo(() => evidenceByUrl(trace), [trace])
   const traceFor = useCallback(
     (item: (typeof allItems)[number]): BriefTraceEntryPayload | undefined => {
@@ -164,7 +157,7 @@ export function BriefView({
     setShareBusy(true)
     setShareMsg('')
     try {
-      const doc = renderBriefDocument(brief, dateLine(brief.title), rawMarkdown)
+      const doc = renderBriefDocument(brief, dateLine, rawMarkdown)
       const r = await api.start({ title: brief.title, html: doc.html })
       if (!active.current) return
       if (!r.ok || !r.url) {
@@ -270,11 +263,11 @@ export function BriefView({
             </span>
           )}
           <h1 className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink">
-            {historyDate ? '历史简报' : '今日简报'}
+            {editionHeading[period]}
           </h1>
           <p className="mt-1.5 text-[11.5px] text-ink-3">
-            {dateLine(historyDate ?? brief.title)}
-            {meta.windowHours ? ` · 覆盖最近 ${meta.windowHours} 小时` : ''}
+            {dateLine}
+            {meta.window ? ` · ${meta.window}` : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -466,7 +459,6 @@ export function BriefView({
                     <ItemCard
                       item={item}
                       trace={traceFor(item)}
-                      decision={decisions.of(id)}
                       selected={globalIndex === cursor}
                       saved={f.isSaved}
                       hidden={f.isHidden}
@@ -476,10 +468,8 @@ export function BriefView({
                       onOpen={() => openFirstLink(item.key)}
                       {...(id
                         ? {
-                            ...drafts?.(id),
+                            editor: decisions(id, item.key),
                             tracking: topicId ? { topicId, itemId: id } : undefined,
-                            onSaveDecision: (note: string) => decisions.save(id, note),
-                            onRemoveDecision: () => decisions.remove(id),
                             onToggleSave: () => flags.toggle(id, 'isSaved'),
                             onToggleHide: () => flags.toggle(id, 'isHidden'),
                             onRead: () => flags.markRead(id),

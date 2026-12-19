@@ -1,3 +1,5 @@
+import type { Topic } from '../core/domain/types'
+
 const BEIJING_OFFSET = 8 * 3_600_000
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 
@@ -27,9 +29,17 @@ function safePart(s: string): string {
     .replace(/^\.+|\.+$/g, '')
 }
 
-export function briefFileName(topicName: string, dateLabel: string, ext: string): string {
-  const topic = safePart(topicName)
+type FileTopic = Pick<Topic, 'id' | 'name'>
+
+/** Keep readable names unless two topics share the same case-insensitive file stem. */
+export function briefFileName(topic: FileTopic, topics: readonly FileTopic[], dateLabel: string, ext: string): string {
+  const name = safePart(topic.name)
+  const collision = topics.some((t) => t.id !== topic.id && safePart(t.name).toLowerCase() === name.toLowerCase())
   const date = safePart(dateLabel) || 'brief'
-  const prefix = topic ? `${topic}-简报` : '简报'
-  return `${prefix}-${date}.${ext.replace(/^\./, '')}`
+  const prefix = name ? `${name}-简报` : '简报'
+  // Neither "~" nor the escaped ID can be confused with a sanitized name or a path separator.
+  const suffix = collision
+    ? '~' + topic.id.replace(/[^a-z0-9-]/g, (c) => '_' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+    : ''
+  return `${prefix}${suffix}-${date}.${ext.replace(/^\./, '')}`
 }

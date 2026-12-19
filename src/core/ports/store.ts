@@ -26,7 +26,7 @@ export interface SourceStore {
   upsert(source: Source): void
   upsertMany(sources: Source[]): void
   removalImpact(id: string): SourceRemovalImpact
-  /** 有个人记录时仅停用并解除归属，保留原始条目供回顾 */
+  /** Archive referenced sources. Otherwise promote shared reports and their entity links atomically. */
   remove(id: string): SourceRemovalImpact
   /** 抓取结果回写：成功时清零 failStreak 并更新 lastOkAt */
   recordSuccess(id: string, itemCount: number, ms: number): void
@@ -44,6 +44,7 @@ export interface SearchOptions {
 }
 
 export interface ItemStore {
+  /** Both write paths maintain entity links for the stored primary text in the same transaction. */
   upsertMany(items: Item[]): number
   /** Persist one collection and return all observed IDs, including reports merged for display. */
   recordCollection(observations: Item[], displayed: Item[], batchId?: number): string[]
@@ -172,12 +173,12 @@ export interface StoryStore {
   latestItem(storyId: string): { title: string; at: number } | undefined
   /** Capture current articles as a baseline. Identical snapshots keep their original time. */
   addItems(storyId: string, itemIds: string[], ts: number): number
-  /** Save the actual observations, which may differ from the brief's selected article. */
+  /** Keep the latest article snapshot and each accepted fact independently. Reprints carry no new fact. */
   recordEvidence(storyId: string, observations: { evidence: StoryEvidence; fact: Fact | undefined }[], ts: number): number
   /** Latest accepted snapshot per article, newest first. */
   evidence(storyId: string, itemIds?: string[]): StoryEvidence[]
   /** Read distinct states in the requested scopes, plus the latest context and any named report's history. */
-  comparison(storyId: string, input: { subjects: StorySubject[]; targetIds: string[]; reportIds: string[] }): {
+  comparison(storyId: string, input: { subjects: StorySubject[]; targetIds: string[]; reportUrls: string[] }): {
     known: StoryEvidence[]
     history: StoryUpdate[]
   }

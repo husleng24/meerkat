@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import type { TopicPayload } from './ipc-types'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import type { MeerkatBridge, TopicPayload } from './ipc-types'
 
 export const TopicNames = createContext<ReadonlyArray<Pick<TopicPayload, 'id' | 'name'>>>([])
 
@@ -8,19 +8,15 @@ export function TopicName({ id, fallback }: { id: string; fallback?: string }) {
   return useContext(TopicNames).find(topic => topic.id === id)?.name ?? fallback ?? id
 }
 
+export type CreateTopicResult = { ok: true; id: string; sourceCount?: number } | { ok: false; error: string }
+type CreateTopicInput = Parameters<NonNullable<MeerkatBridge['topics']>['create']>[0]
+
 export interface TopicsState {
   topics: TopicPayload[]
   /** 当前主题 id；主题列表为空时是空串 */
   activeId: string
   setActiveId: (id: string) => void
-  /** 建一个新主题（引导页用），成功后返回 id；主题已存在时按幂等处理返回原 id */
-  create: (input: {
-    id: string
-    name: string
-    domainId?: string
-    sourceIds?: string[]
-    editorialFocus?: string
-  }) => Promise<string | null>
+  create: (input: CreateTopicInput) => Promise<CreateTopicResult>
   reload: () => void
   /** 首次列表是否还在加载；首启门禁用它避免先闪一下今日页 */
   loading: boolean
@@ -31,97 +27,65 @@ export interface TopicsState {
 /** 当前主题记在 localStorage：重启后还停在同一个主题上 */
 const STORAGE_KEY = 'meerkat.topic'
 
-/**
- * 主题列表。
- *
- * 预览模式（无 preload）下给一个假的「AI 综合」，让界面在浏览器里仍可截图——
- * 和简报数据的回退策略保持一致。
- */
+const previewTopic: TopicPayload = {
+  id: 'ai', name: 'AI 综合', domainId: 'ai', enabled: true, hour: 8, minute: 30,
+  sourceCount: 0, hasBrief: false, todayCount: 0, unreadCount: 0
+}
+
 export function useTopics(): TopicsState {
   const [topics, setTopics] = useState<TopicPayload[]>([])
-  const [activeId, setActiveIdState] = useState<string>(() => {
+  const [activeId, setActiveId] = useState<string>(() => {
     if (typeof localStorage === 'undefined') return ''
     return localStorage.getItem(STORAGE_KEY) ?? ''
   })
-  const [tick, setTick] = useState(0)
   const [loading, setLoading] = useState(true)
+  const generation = useRef(0)
 
-  const reload = useCallback(() => setTick((n) => n + 1), [])
-  useEffect(() => window.meerkat?.onBriefUpdated?.(reload), [reload])
-
-  useEffect(() => {
-    setLoading(true)
+  const reload = useCallback(async () => {
+    const request = ++generation.current
     const api = window.meerkat?.topics
-    if (!api) {
-      const fallback: TopicPayload = {
-        id: 'ai',
-        name: 'AI 综合',
-        domainId: 'ai',
-        enabled: true,
-        hour: 8,
-        minute: 30,
-        sourceCount: 0,
-        hasBrief: false,
-        todayCount: 0,
-        unreadCount: 0
-      }
-      setTopics([fallback])
-      setActiveIdState((cur) => cur || fallback.id)
-      setLoading(false)
-      return
-    }
-    let cancelled = false
-    void api
-      .list()
-      .then((list) => {
-        if (cancelled) return
-        setTopics(list)
-        setActiveIdState((cur) => (list.some((t) => t.id === cur) ? cur : (list[0]?.id ?? '')))
-        setLoading(false)
-      })
-      .catch(() => {
-        // 后台刷新失败时沿用上次列表，避免再次进入首启加载页、卸载当前编辑器。
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [tick])
-
-  const setActiveId = useCallback((id: string) => {
-    setActiveIdState(id)
     try {
-      localStorage.setItem(STORAGE_KEY, id)
+      const list = api ? await api.list() : [previewTopic]
+      if (request !== generation.current) return
+      setTopics(list)
+      // Only a fresh list can disprove a selection made after topic creation.
+      setActiveId((id) => list.some((t) => t.id === id) ? id : (list[0]?.id ?? ''))
     } catch {
-      /* 隐私模式下写不进去，忽略 */
+      // A failed refresh cannot invalidate a selection or its open editor.
+    } finally {
+      if (request === generation.current) setLoading(false)
     }
   }, [])
 
-  const create = useCallback(
-    async (input: {
-      id: string
-      name: string
-      domainId?: string
-      sourceIds?: string[]
-      editorialFocus?: string
-    }) => {
-      const api = window.meerkat?.topics
-      if (!api) return null
+  useEffect(() => {
+    void reload()
+    const off = window.meerkat?.onBriefUpdated?.(reload)
+    return () => {
+      generation.current++
+      off?.()
+    }
+  }, [reload])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, activeId)
+    } catch {
+      // Storage can be unavailable in private browsing.
+    }
+  }, [activeId])
+
+  const create = useCallback(async (input: CreateTopicInput): Promise<CreateTopicResult> => {
+    const api = window.meerkat?.topics
+    if (!api) return { ok: false, error: '主题接口不可用' }
+    try {
       const res = await api.create(input)
-      if (!res.ok) {
-        // 首启重试时主题可能已经建出来了：按幂等处理，返回原 id。
-        // 否则用户会卡在「创建失败」而实际主题已经存在。
-        if (res.error === '主题已存在') {
-          setTick((n) => n + 1)
-          return input.id
-        }
-        return null
-      }
-      setTick((n) => n + 1)
-      return res.id ?? input.id
-    },
-    []
-  )
+      if (!res.ok) return { ok: false, error: res.error ?? '未能创建主题' }
+      void reload()
+      return { ok: true, id: res.id ?? input.id, sourceCount: res.sourceCount }
+    } catch {
+      return { ok: false, error: '无法创建主题，请稍后重试' }
+    }
+  }, [reload])
 
   return {
     topics,

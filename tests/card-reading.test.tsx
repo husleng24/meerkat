@@ -69,7 +69,7 @@ function desktop() {
     },
     sources: { list: async () => [] },
     briefLatest: async () => ({
-      topicId: 'ai', createdAt: 1, date: '2026-12-17', model: 'test',
+      topicId: 'ai', createdAt: 1, revision: 'current', date: '2026-12-17', kind: 'model', model: 'test',
       urlToId: { 'https://example.org/main': 'main', 'https://example.org/second': 'second' },
       markdown: article('甲公司', 'main') + ' · [证据](https://example.org/second)'
     }),

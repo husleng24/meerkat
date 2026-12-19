@@ -12,16 +12,20 @@ const topics = ['甲', '乙'].map((name) => ({
 const source = { id: 'old', name: '旧订阅', kind: 'rss', bucketHint: 'product', enabled: true, failStreak: 3 }
 const candidate = { ...source, id: 'next', name: '新订阅', failStreak: 0, lastOkAt: 1, url: 'https://example.com/feed' }
 const replaceSource = vi.fn(async () => ({ ok: true }))
+const add = vi.fn()
+const createTopic = vi.fn()
 const toggle = vi.fn(async () => ({ ok: true }))
 const remove = vi.fn(async () => ({ ok: true, action: 'archive' }))
 const confirm = vi.fn(() => true)
 const refresh = vi.fn()
+const probe = vi.fn(async () => ({ ok: false, error: '来源配置已变更，本次结果未采用' }))
 let root: Root
 let host: HTMLDivElement
 
 function Page() {
   const state = useSources()
-  return <SourcesPage state={state} {...useSortedSources(state.sources)} topics={topics} activeTopic="乙" onTopicsChanged={refresh} />
+  return <SourcesPage state={state} {...useSortedSources(state.sources)} topics={topics} activeTopic="乙"
+    onCreateTopic={createTopic} onTopicsChanged={refresh} />
 }
 
 beforeEach(async () => {
@@ -31,7 +35,7 @@ beforeEach(async () => {
   vi.stubGlobal('meerkat', {
     topics: { sourceIds: async () => ['old'], replaceSource },
     sources: {
-      list: async () => [source, candidate], toggle, remove,
+      list: async () => [source, candidate], toggle, remove, add, test: probe,
       recentTitles: async () => ['候选最近的报道'],
       removalImpact: async () => ({ items: 8, decisions: 2, saved: 3, linkedItems: 4, action: 'archive' })
     }
@@ -51,6 +55,49 @@ async function click(label: string) {
   expect(button, label).toBeDefined()
   await act(async () => button!.click())
 }
+
+it('从来源表单新建同名主题时展示失败原因，不误报已绑定', async () => {
+  vi.stubGlobal('prompt', () => '主题乙')
+  createTopic.mockResolvedValueOnce({ ok: false, error: '主题名称重复：「主题乙」，请先改名' })
+  await click('新增事实源')
+  await click('＋ 新建主题并加入')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('主题名称重复')
+  expect(add).not.toHaveBeenCalled()
+  expect(refresh).not.toHaveBeenCalled()
+})
+
+it('新增和归属一次提交，失败保留输入和选择，重试成功后展示确认', async () => {
+  add.mockResolvedValueOnce({ ok: false, error: '主题乙已达到 500 个源的上限' })
+    .mockResolvedValueOnce({ ok: true, id: 'new' })
+  await click('新增事实源')
+  const name = host.querySelector<HTMLInputElement>('[placeholder="例如：我的博客"]')!
+  const url = host.querySelector<HTMLInputElement>('[placeholder="https://example.com/feed.xml"]')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setValue.call(name, '测试新源')
+    name.dispatchEvent(new Event('input', { bubbles: true }))
+    setValue.call(url, 'https://example.org/rss')
+    url.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('添加')
+  expect(add).toHaveBeenCalledWith(expect.objectContaining({ topicIds: ['乙'], name: '测试新源', url: 'https://example.org/rss' }))
+  expect(host.textContent).toContain('主题乙已达到 500 个源的上限')
+  expect(name.value).toBe('测试新源')
+  expect(url.value).toBe('https://example.org/rss')
+  expect(refresh).not.toHaveBeenCalled()
+  await click('添加')
+  expect(add.mock.calls[1]).toEqual(add.mock.calls[0])
+  expect(host.contains(name)).toBe(false)
+  expect(host.textContent).toContain('已添加，并加入 1 个主题')
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('过期探测单独提示，不把拒收原因写成来源健康度', async () => {
+  await click('测试')
+  expect(probe).toHaveBeenCalledWith('old')
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('来源配置已变更')
+  expect(host.querySelector('[title*="来源配置已变更"]')).toBeNull()
+})
 
 it('替换只作用于选中的主题，预览候选内容后确认，绝不调用全局停用', async () => {
   await click('仅此主题换源')

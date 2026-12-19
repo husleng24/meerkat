@@ -1,7 +1,6 @@
-import { useState } from 'react'
 import type { BriefItem, BriefLink } from '../lib/parseBrief'
-import type { BriefTraceEntryPayload, DecisionNotePayload } from '../lib/ipc-types'
-import type { DecisionDraft } from '../lib/useDecisions'
+import type { BriefTraceEntryPayload } from '../lib/ipc-types'
+import type { DecisionEditor } from '../lib/useDecisions'
 import { CLAIM_LABEL, classifyClaim } from '../../../app/trust'
 import { WatchControl } from './WatchControl'
 import { useWatchCoverage } from '../lib/useWatchCoverage'
@@ -25,14 +24,8 @@ interface Props {
   item: BriefItem
   /** 这期引用到的来源证据；旧简报没有 */
   trace?: BriefTraceEntryPayload
-  /** 用户写下的判断；没有就是还没判断过 */
-  decision?: DecisionNotePayload
+  editor?: DecisionEditor
   tracking?: { topicId: string; itemId: string }
-  initialDraft?: DecisionDraft
-  isCurrentDraft?: (draft: DecisionDraft) => boolean
-  onDraftChange?: (draft?: DecisionDraft) => void
-  onSaveDecision?: (note: string) => Promise<{ ok: boolean; error?: string }>
-  onRemoveDecision?: () => Promise<void>
   selected: boolean
   saved: boolean
   hidden: boolean
@@ -56,13 +49,8 @@ interface Props {
 export function ItemCard({
   item,
   trace,
-  decision,
+  editor,
   tracking,
-  initialDraft,
-  isCurrentDraft,
-  onDraftChange,
-  onSaveDecision,
-  onRemoveDecision,
   selected,
   saved,
   hidden,
@@ -75,33 +63,10 @@ export function ItemCard({
   onRead,
   onComment
 }: Props): React.JSX.Element {
-  const [draft, setDraft] = useState(initialDraft)
-  const [decisionError, setDecisionError] = useState('')
+  const decision = editor?.decision
+  const draft = editor?.draft
   const coverage = useWatchCoverage(tracking, 'lazy')
   const topicId = coverage.selected?.id ?? tracking?.topicId
-
-  const updateDraft = (note: string | undefined): void => {
-    const next = note === undefined ? undefined : { note }
-    setDraft(next)
-    onDraftChange?.(next)
-    setDecisionError('')
-  }
-
-  const submitDecision = async (): Promise<void> => {
-    if (!draft || !onSaveDecision) return
-    const note = draft.note.trim()
-    if (!note) {
-      setDecisionError('写一句你的判断')
-      return
-    }
-    const r = await onSaveDecision(note)
-    if (isCurrentDraft && !isCurrentDraft(draft)) return
-    if (r.ok) {
-      updateDraft(undefined)
-    } else {
-      setDecisionError(r.error ?? '保存失败')
-    }
-  }
 
   const claim = classifyClaim(item.title, item.body)
   const claimStyle =
@@ -225,7 +190,7 @@ export function ItemCard({
         </details>
       )}
 
-      {(onSaveDecision || decision || tracking) && (
+      {editor && (
         <div
           className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-t border-cream/70 pt-2 text-[11px] leading-5 text-ink-2"
           onClick={(e) => e.stopPropagation()}
@@ -237,44 +202,47 @@ export function ItemCard({
                 rows={2}
                 maxLength={2000}
                 value={draft.note}
-                onChange={(e) => updateDraft(e.target.value)}
+                onChange={(e) => editor.edit(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') updateDraft(undefined)
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void submitDecision()
+                  if (e.key === 'Escape') editor.cancel()
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void editor.save()
                 }}
                 placeholder="我的判断：这件事会改变什么？我准备做什么？"
                 className="w-full resize-y rounded-lg border border-accent/40 bg-white px-2.5 py-1.5 text-[11.5px] leading-relaxed outline-none"
               />
               <div className="mt-1 flex items-center gap-2">
                 <button
-                  onClick={() => void submitDecision()}
-                  className="rounded bg-ink px-2 py-1 text-[10.5px] text-paper hover:opacity-90"
+                  disabled={editor.busy}
+                  onClick={() => void editor.save()}
+                  className="rounded bg-ink px-2 py-1 text-[10.5px] text-paper hover:opacity-90 disabled:opacity-40"
                 >
                   保存判断
                 </button>
-                <button onClick={() => updateDraft(undefined)} className="text-[10.5px] text-ink-3 hover:text-ink">
+                <button onClick={editor.cancel} className="text-[10.5px] text-ink-3 hover:text-ink">
                   取消
                 </button>
-                {decision && onRemoveDecision && (
+                {decision && (
                   <button
-                    onClick={() => {
-                      void onRemoveDecision()
-                      updateDraft(undefined)
-                    }}
-                    className="ml-auto text-[10.5px] text-ink-3 hover:text-alert"
+                    disabled={editor.busy}
+                    onClick={() => void editor.remove()}
+                    className="ml-auto text-[10.5px] text-ink-3 hover:text-alert disabled:opacity-40"
                   >
                     删除
                   </button>
                 )}
-                {decisionError && <span className="text-alert">{decisionError}</span>}
+                {draft.error && <span className="text-alert">{draft.error}</span>}
               </div>
             </div>
+          ) : editor.resume ? (
+            <button onClick={editor.open} className="text-[10.5px] text-accent hover:underline">
+              同一条目已有草稿 · 在这里继续编辑
+            </button>
           ) : decision ? (
             <div className="flex w-full items-start gap-2">
               <span className="shrink-0 font-medium text-accent">我的判断</span>
               <span className="min-w-0 flex-1 whitespace-pre-wrap text-ink-2">{decision.note}</span>
               <button
-                onClick={() => updateDraft(decision.note)}
+                onClick={editor.open}
                 className="shrink-0 text-[10.5px] text-ink-3 hover:text-accent"
               >
                 编辑
@@ -282,7 +250,7 @@ export function ItemCard({
             </div>
           ) : (
             <button
-              onClick={() => updateDraft('')}
+              onClick={editor.open}
               className="text-[10.5px] text-ink-3 hover:text-accent"
             >
               ＋ 记下我的判断

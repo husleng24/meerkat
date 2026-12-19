@@ -8,6 +8,7 @@
  * 这两条都是纯函数，因为它们的错误不会报错，只会让简报悄悄变差。
  */
 import type { DedupedItem } from '../core/pipeline/dedupe'
+import { replaceLinks } from './brief-links'
 
 /**
  * 扫描全文 Markdown 链接和裸网址，移除未核实的目标。
@@ -16,15 +17,13 @@ import type { DedupedItem } from '../core/pipeline/dedupe'
 export function scanLinks(markdown: string, allowed?: ReadonlySet<string>) {
   const urls: string[] = []
   const bad: string[] = []
-  const re = /\[([^\]\n]*)\]\((https?:\/\/[^)\s]+)\)|https?:\/\/[^\s)\]}>"，。；：、）】]+/gi
-  const body = markdown.replace(re, (text: string, label?: string, target?: string) => {
-    const url = target ?? text.replace(/[.,;:]+$/, '')
+  const body = replaceLinks(markdown, (url, label) => {
     if (allowed && !allowed.has(url)) {
       bad.push(url)
       return label ? label.replace(/https?:\/\/\S+/gi, '链接未核验') : '链接未核验'
     }
     urls.push(url)
-    return text
+    return undefined
   })
   return { body, urls, bad }
 }

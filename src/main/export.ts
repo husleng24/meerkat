@@ -32,7 +32,7 @@ export async function exportBrief(store: Store, req: ExportRequest): Promise<str
   const topic = store.topics.get(req.topicId)
   if (!topic) throw new Error('主题不存在')
 
-  const file = join(targetDir(), briefFileName(topic.name, req.date, req.format))
+  const file = join(targetDir(), briefFileName(topic, store.topics.list(), req.date, req.format))
 
   if (req.format === 'md') {
     const brief = store.briefs.byDate(req.date, topic.id)

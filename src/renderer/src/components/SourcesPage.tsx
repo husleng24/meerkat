@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { healthOf, suggestReplacement, type HealthLevel } from '../../../app/source-health'
-import { BUCKET_LABEL, type Bucket, type Source } from '../../../core/domain/types'
+import { requiresSourceUrl } from '../../../app/source-edit'
+import { BUCKET_LABEL, type Bucket, type Source, type SourceKind } from '../../../core/domain/types'
 import type { SourcesState } from '../lib/useSources'
+import type { CreateTopicResult } from '../lib/useTopics'
 import type { DomainPayload, TopicPayload } from '../lib/ipc-types'
 import { suggestTopic } from '../../../app/suggest-topic'
 import { SourcePackPanel } from './SourcePackPanel'
@@ -38,7 +40,7 @@ interface Props {
   topics?: TopicPayload[]
   activeTopic?: string
   activeDomain?: string
-  onCreateTopic?: (input: { id: string; name: string }) => Promise<string | null>
+  onCreateTopic?: (input: { id: string; name: string }) => Promise<CreateTopicResult>
   onTopicsChanged?: () => void
 }
 
@@ -167,13 +169,16 @@ export function SourcesPage({
             </span>
           )}
           <button
-            onClick={() => setAdding((v) => !v)}
+            onClick={() => {
+              setNotice('')
+              setAdding((v) => !v)
+            }}
             className="whitespace-nowrap rounded-lg border border-cream px-3 py-2 text-[12px] text-ink/80 transition-colors hover:border-accent hover:text-ink"
           >
             {adding ? '收起' : '新增事实源'}
           </button>
           <button
-            onClick={() => void state.testAll()}
+            onClick={() => void change(state.testAll)}
             disabled={progress !== null}
             className="whitespace-nowrap rounded-lg bg-ink px-3.5 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
           >
@@ -198,9 +203,12 @@ export function SourcesPage({
           topics={topics}
           activeTopic={activeTopic}
           onCreateTopic={onCreateTopic}
-          onDone={() => {
+          onDone={(message) => {
             setAdding(false)
-            onTopicsChanged?.()
+            if (message) {
+              setNotice(message)
+              onTopicsChanged?.()
+            }
           }}
         />
       )}
@@ -297,7 +305,7 @@ export function SourcesPage({
                 </span>
                 <div className="ml-auto flex gap-1 min-[900px]:col-start-6 min-[900px]:ml-0 min-[900px]:justify-end">
                   <button
-                    onClick={() => void state.testOne(s.id)}
+                    onClick={() => void change(() => state.testOne(s.id))}
                     disabled={busy}
                     className="shrink-0 whitespace-nowrap rounded border border-cream px-2 py-1 text-[10.5px] text-ink/70 transition-colors hover:border-accent hover:text-ink disabled:opacity-40"
                   >
@@ -406,8 +414,6 @@ function EditSourceForm({
     setMsg(r.error ?? '保存失败')
   }
 
-  const urlLabel =
-    source.kind === 'youtube' ? '频道地址（…/channel/UC…）' : source.kind === 'hn' ? '地址（可留空）' : '地址'
 
   return (
     <div className="mb-4 rounded-xl border border-accent/50 bg-white px-5 py-4">
@@ -425,7 +431,7 @@ function EditSourceForm({
             className="w-full rounded-lg border border-cream bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-accent"
           />
         </Field>
-        <Field label={urlLabel}>
+        <Field label={sourceAddressLabel(source.kind)}>
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
@@ -474,7 +480,10 @@ function EditSourceForm({
   )
 }
 
-/** 新增源表单：字段少到一屏能填完，错误就地提示 */
+function sourceAddressLabel(kind: SourceKind): string {
+  if (kind === 'youtube') return '频道地址（…/channel/UC…）'
+  return requiresSourceUrl(kind) ? '地址' : '地址（可留空）'
+}
 function AddSourceForm({
   state,
   sources,
@@ -490,12 +499,12 @@ function AddSourceForm({
   topics: TopicPayload[]
   activeTopic?: string
   activeDomain?: string
-  onCreateTopic?: (input: { id: string; name: string }) => Promise<string | null>
-  onDone: () => void
+  onCreateTopic?: Props['onCreateTopic']
+  onDone: (message?: string) => void
 }): React.JSX.Element {
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
-  const [kind, setKind] = useState('rss')
+  const [kind, setKind] = useState<SourceKind>('rss')
   const [tier, setTier] = useState(2)
   const [bucket, setBucket] = useState<Bucket>('product')
   const [picked, setPicked] = useState<string[]>(() => (activeTopic ? [activeTopic] : []))
@@ -518,34 +527,24 @@ function AddSourceForm({
   const submit = async (): Promise<void> => {
     setBusy(true)
     setMsg('')
-    const r = await state.add({ name, url, kind, tier, bucketHint: bucket })
-    if (!r.ok) {
-      setBusy(false)
-      setMsg(r.error ?? '添加失败')
-      return
-    }
-    // 归属：把新源并入所选主题（取并集，不覆盖该主题原有的源）
-    const api = window.meerkat?.topics
-    const id = r.id
-    if (api && id && picked.length > 0) {
-      for (const topicId of picked) {
-        const current = await api.sourceIds(topicId)
-        await api.setSources({ topicId, sourceIds: [...new Set([...current, id])] })
+    try {
+      const result = await state.add({ name, url, kind, tier, bucketHint: bucket, topicIds: picked })
+      if (!result.ok) {
+        setMsg(result.error)
+        return
       }
+      onDone(picked.length
+        ? `已添加，并加入 ${picked.length} 个主题。点「测试」可以验证能否抓到内容。`
+        : '已添加，尚未加入任何主题，不会被采集。')
+    } catch {
+      setMsg('未能确认添加结果，请刷新来源列表后再试。')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
-    setName('')
-    setUrl('')
-    setMsg(
-      picked.length > 0
-        ? `已添加，并加入 ${picked.length} 个主题。点「测试」可以立刻验证能不能抓到内容。`
-        : '已添加，但没有加入任何主题——它不会被采集，请在下面勾选归属。'
-    )
-    onDone()
   }
 
   return (
-    <div className="mb-4 card px-5 py-4">
+    <fieldset disabled={busy} className="mb-4 card px-5 py-4">
       <div className="grid grid-cols-2 gap-3">
         <Field label="名称">
           <input
@@ -558,7 +557,7 @@ function AddSourceForm({
         <Field label="类型">
           <select
             value={kind}
-            onChange={(e) => setKind(e.target.value)}
+            onChange={(e) => setKind(e.target.value as SourceKind)}
             className="w-full rounded-lg border border-cream bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-accent"
           >
             {['rss', 'atom', 'html', 'youtube', 'arxiv', 'hn', 'github-trending', 'hfpapers'].map((k) => (
@@ -568,11 +567,11 @@ function AddSourceForm({
             ))}
           </select>
         </Field>
-        <Field label={kind === 'youtube' ? '频道地址（…/channel/UC…）' : '地址'}>
+        <Field label={sourceAddressLabel(kind)}>
           <input
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder={kind === 'hn' ? '可留空' : 'https://example.com/feed.xml'}
+            placeholder={kind === 'youtube' ? '频道链接或 UC 开头的频道 ID' : 'https://example.com/feed.xml'}
             className="w-full rounded-lg border border-cream bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-accent"
           />
         </Field>
@@ -645,8 +644,9 @@ function AddSourceForm({
             onClick={async () => {
               const newName = window.prompt('新主题名')
               if (!newName) return
-              const id = await onCreateTopic({ id: `t-${Date.now().toString(36)}`, name: newName })
-              if (id) setPicked((cur) => [...cur, id])
+              const result = await onCreateTopic({ id: `t-${Date.now().toString(36)}`, name: newName })
+              setMsg(result.ok ? '' : result.error)
+              if (result.ok) setPicked((cur) => [...cur, result.id])
             }}
             className="mt-1.5 text-[11px] text-ink-3 hover:text-ink"
           >
@@ -663,12 +663,12 @@ function AddSourceForm({
         >
           {busy ? '添加中…' : '添加'}
         </button>
-        <button onClick={onDone} className="text-[12px] text-ink-3 hover:text-ink">
+        <button onClick={() => onDone()} className="text-[12px] text-ink-3 hover:text-ink">
           取消
         </button>
-        {msg && <span className="ml-2 text-[11.5px] text-ink/70">{msg}</span>}
+        {msg && <span role="alert" className="ml-2 text-[11.5px] text-alert">{msg}</span>}
       </div>
-    </div>
+    </fieldset>
   )
 }
 

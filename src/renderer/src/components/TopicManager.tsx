@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DomainPayload, TopicPayload } from '../lib/ipc-types'
+import type { TopicsState } from '../lib/useTopics'
 
 interface Props {
   topics: TopicPayload[]
   domains: DomainPayload[]
   activeId: string
   onPick: (id: string) => void
-  /** 新建 / 改名 / 删除之后刷新主题列表 */
+  onCreate: TopicsState['create']
   onChanged: () => void
   /** 跳到「本主题的源」并聚焦到这个主题 */
   onManageSources?: (topicId: string) => void
@@ -23,6 +24,7 @@ export function TopicManager({
   domains,
   activeId,
   onPick,
+  onCreate,
   onChanged,
   onManageSources
 }: Props): React.JSX.Element {
@@ -33,6 +35,9 @@ export function TopicManager({
   const [focusEditing, setFocusEditing] = useState<string | null>(null)
   const [focusDraft, setFocusDraft] = useState('')
   const [note, setNote] = useState('')
+  const [creating, setCreating] = useState(false)
+  const selection = useRef(0)
+  useEffect(() => () => { selection.current++ }, [activeId])
 
   const api = window.meerkat?.topics
   if (!api) {
@@ -41,22 +46,23 @@ export function TopicManager({
 
   const create = async (): Promise<void> => {
     const name = draftName.trim()
-    if (!name) return
-    const id = `t-${Date.now().toString(36)}`
-    const res = await api.create({ id, name, domainId: draftDomain })
+    if (!name || creating) return
+    const started = selection.current
+    setCreating(true)
+    const res = await onCreate({ id: `t-${Date.now().toString(36)}`, name, domainId: draftDomain })
+    setCreating(false)
     if (res.ok) {
       setDraftName('')
+      if (selection.current !== started) return
       setNote(
         res.sourceCount && res.sourceCount > 0
           ? `已创建「${name}」，按推荐加入了 ${res.sourceCount} 个事实源；下面可以增减`
           : `已创建「${name}」，暂时没有匹配的事实源；下面手动勾选或用推荐`
       )
-      onChanged()
-      onPick(id)
-      // 新建之后最想知道的就是"去哪选源"——直接把页面带到那里
-      onManageSources?.(id)
+      const select = onManageSources ?? onPick
+      select(res.id)
     } else {
-      setNote(res.error ?? '创建失败')
+      setNote(res.error)
     }
   }
 
@@ -92,7 +98,6 @@ export function TopicManager({
       const res = await api.remove(t.id)
       if (!res.ok) return setNote(res.error ?? '删除失败')
       setNote(`已删除「${t.name}」`)
-      if (activeId === t.id) onPick(topics.find((topic) => topic.id !== t.id)?.id ?? '')
       onChanged()
     } catch {
       setNote('未能确认删除结果，请刷新主题列表后重试')
@@ -104,6 +109,7 @@ export function TopicManager({
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <input
           value={draftName}
+          disabled={creating}
           onChange={(e) => setDraftName(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') void create()
@@ -113,6 +119,7 @@ export function TopicManager({
         />
         <select
           value={draftDomain}
+          disabled={creating}
           onChange={(e) => setDraftDomain(e.target.value)}
           className="rounded-lg border border-cream bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-accent"
         >
@@ -124,7 +131,7 @@ export function TopicManager({
         </select>
         <button
           onClick={() => void create()}
-          disabled={!draftName.trim()}
+          disabled={creating || !draftName.trim()}
           className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           新建主题

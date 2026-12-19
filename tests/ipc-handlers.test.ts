@@ -332,6 +332,23 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     }
   })
 
+  it('最新、回看和列表统一使用成稿类型，仅无类型的旧稿按模型字段还原', () => {
+    const store = getStore()!
+    const topicId = 'edition-kind'
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '稿件类型' })
+    const base = { topicId, model: 'incomplete', markdown: '# 简报', tokensIn: 0, tokensOut: 0 }
+    try {
+      store.briefs.save({ ...base, id: 'legacy-kind', date: '2026-12-16', createdAt: 1 })
+      const irJson = JSON.stringify({ version: 1, kind: 'model', cited: [] })
+      store.briefs.save({ ...base, id: 'known-kind', date: '2026-12-17', createdAt: 2, irJson })
+      expect(call('brief:latest', topicId)).toMatchObject({ kind: 'model', model: 'incomplete' })
+      expect(call('brief:get', { topicId, date: '2026-12-16' }).kind).toBe('incomplete')
+      expect(call('brief:list', topicId)).toMatchObject([{ kind: 'model' }, { kind: 'incomplete' }])
+    } finally {
+      store.topics.remove(topicId)
+    }
+  })
+
   it('同一卡片跨期仍按当期引用的条目操作，旧稿精确反查，不被 2001 条高分新闻挤掉', () => {
     const store = getStore()!
     const topicId = 'card-ids'
@@ -431,6 +448,45 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     }
   })
 
+  it('sources:add 与所有归属同一事务，主题失效、容量不足或写入失败时均可原样重试', () => {
+    const { sources, topics } = getStore()!
+    const input = { name: '新订阅', kind: 'rss', tier: 2, bucketHint: 'research', url: 'https://atomic.example/rss' }
+    const before = topics.sourceIds('ai')
+    const ids = Array.from({ length: 500 }, (_, i) => 'batch-' + i)
+    const topicId = 'full'
+    const add = (second: string) => call('sources:add', { ...input, topicIds: ['ai', second, 'ai'] })
+    const original = topics.addSource.bind(topics)
+    const bind = vi.spyOn(topics, 'addSource')
+    try {
+      expect(add('missing')).toMatchObject({ ok: false, error: expect.stringContaining('主题不存在') })
+      topics.upsert({ ...topics.get('ai')!, id: topicId, name: '满员' })
+      sources.upsertMany(ids.map((id) => ({
+        id, name: id, kind: 'rss', tier: 2, bucketHint: 'research', url: 'https://atomic.example/' + id,
+        enabled: true, failStreak: 0
+      })))
+      topics.setSources(topicId, ids)
+      expect(add(topicId)).toMatchObject({ ok: false, error: expect.stringMatching(/满员.*500/) })
+      expect(topics.sourceIds('ai')).toEqual(before)
+      expect(topics.sourceIds(topicId)).toHaveLength(500)
+      topics.removeSource(topicId, ids[0]!)
+      bind.mockImplementationOnce(original).mockImplementationOnce(() => { throw new Error('故障') })
+      expect(add(topicId)).toMatchObject({ ok: false })
+      expect(topics.sourceIds('ai')).toEqual(before)
+      expect(topics.sourceIds(topicId)).toHaveLength(499)
+      expect(sources.list().some((s) => s.url === input.url)).toBe(false)
+      const result = add(topicId)
+      expect(result.ok).toBe(true)
+      expect(topics.sourceIds('ai')).toEqual(expect.arrayContaining([...before, result.id]))
+      expect(topics.sourceIds('ai')).toHaveLength(before.length + 1)
+      expect(topics.sourceIds(topicId)).toHaveLength(500)
+      expect(topics.sourceIds(topicId)).toContain(result.id)
+    } finally {
+      bind.mockRestore()
+      topics.remove(topicId)
+      for (const s of sources.list()) if (ids.includes(s.id) || s.url === input.url) sources.remove(s.id)
+    }
+  })
+
   it('sources:add 拒绝缺字段与超长名字', () => {
     expect(call('sources:add', {})).toEqual({ ok: false, error: '参数非法' })
     expect(
@@ -506,9 +562,36 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     expect(call('brief:get', 'x'.repeat(30))).toBeNull()
   })
 
-  it('items:search 非法查询返回空数组', () => {
+  it.each(['sources:test', 'sources:testAll'])('%s 拒绝探测期间已改址的结果', async name => {
+    const store = getStore()!
+    const id = 'probe-config'
+    store.sources.upsert({
+      id, name: '探测', url: 'https://example.org/old', kind: 'rss',
+      enabled: true, tier: 1, bucketHint: 'product', failStreak: 2
+    })
+    const fetch = vi.spyOn(await import('../src/adapters/sources'), 'fetchSource').mockImplementation(async s => {
+      if (s.id === id) store.sources.upsert({ ...s, url: 'https://example.org/new' })
+      return { ok: true, items: [], ms: 1 }
+    })
+    try {
+      const res = await call(name, id)
+      const result = name === 'sources:test' ? res : res.results.find((r: { id: string }) => r.id === id)
+      expect(result).toMatchObject({ ok: false, error: expect.stringContaining('变更') })
+      expect(store.sources.get(id)?.failStreak).toBe(2)
+    } finally {
+      fetch.mockRestore()
+      store.sources.remove(id)
+    }
+  })
+
+  it('items:search 区分合法空结果和非法查询', () => {
     expect(call('items:search', { q: 'x' })).toEqual([])
-    expect(call('items:search', 1)).toEqual([])
+    expect(call('items:search', { q: '🚀'.repeat(200) })).toEqual([])
+    expect(call('items:search', { q: 'x\0x' })).toMatchObject({ ok: false })
+    expect(call('items:search', { q: 'x', bucket: '不存在' })).toMatchObject({ ok: false })
+    expect(call('items:search', { q: 'x', sourceId: '' })).toMatchObject({ ok: false })
+    expect(call('items:search', 1)).toMatchObject({ ok: false, error: expect.any(String) })
+    expect(call('items:search', { q: '字'.repeat(201) })).toMatchObject({ ok: false, error: expect.stringContaining('200') })
   })
 
   it('没有简报时 brief:latest 返回 null', () => {
@@ -523,6 +606,23 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     const list = call('topics:list') as Array<{ id: string; sourceCount: number }>
     expect(list.some((t) => t.id === 'ai')).toBe(true)
     expect(typeof list[0]!.sourceCount).toBe('number')
+  })
+
+  it('主题创建和改名统一去除两端空白并拒绝重名', () => {
+    const { topics } = getStore()!
+    const name = ' ' + topics.get('ai')!.name + ' '
+    const id = 'rename-test'
+    const conflict = { ok: false, error: expect.stringMatching(/主题.*重复/) }
+    try {
+      expect(call('topics:create', { id, name })).toMatchObject(conflict)
+      expect(call('topics:create', { id, name: ' 新领域主题 ', sourceIds: [] }).ok).toBe(true)
+      expect(call('topics:update', { id, name })).toMatchObject(conflict)
+      expect(topics.get(id)?.name).toBe('新领域主题')
+      expect(call('topics:update', { id, name: ' 新领域主题 ' })).toEqual({ ok: true })
+      expect(call('topics:update', { id, name: '   ' }).ok).toBe(false)
+    } finally {
+      topics.remove(id)
+    }
   })
 
   it('topics:create 拒绝非法入参', () => {
@@ -618,6 +718,48 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     expect(call('chat:ensure', { topicId: '' })).toBeNull()
   })
 
+  it('同一毫秒改稿时简报修订和会话过期状态一起更新，旧对话仍可回看', () => {
+    const store = getStore()!
+    const topicId = 'chat-edition'
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '简报修订' })
+    const edition = { id: 'edition', date: '2026-12-17', topicId, model: 'test', createdAt: 42, tokensIn: 0, tokensOut: 0 }
+    const open = () => call('chat:ensure', { topicId, briefDate: edition.date })
+    try {
+      store.briefs.save({ ...edition, markdown: '# 甲' })
+      const before = call('brief:latest', topicId)
+      const thread = open()
+      expect(thread.briefStale).toBe(false)
+      store.chat.addMessage({ id: 'question', threadId: thread.id, role: 'user', content: '旧版问题', createdAt: 43 })
+      store.briefs.save({ ...edition, markdown: '# 乙' })
+      expect(call('brief:latest', topicId).revision).not.toBe(before.revision)
+      expect(open()).toMatchObject({ id: thread.id, briefStale: true })
+      expect(store.chat.messages(thread.id)).toMatchObject([{ content: '旧版问题' }])
+    } finally {
+      store.topics.remove(topicId)
+    }
+  })
+
+  it('重新成稿只报告复用素材和期次，不虚构来源成功数', async () => {
+    const daily = await import('../src/main/daily')
+    const items = ['a', 'b'].map(id => ({
+      id, sourceId: 's', sourceName: '示例', title: id, summary: '', url: 'https://example.org/' + id,
+      bucket: 'product' as const, score: 1, formulaVersion: 1, fetchedAt: 1, alsoIn: []
+    }))
+    const run = vi.spyOn(daily, 'recomposeDaily').mockResolvedValueOnce({
+      kind: 'recompose', date: '2026-12-18', reuse: { items, contributors: [{ name: '示例', n: 2 }] },
+      title: '简报', degraded: false, noChange: false, droppedAsBriefed: 0, filterOverridden: false, markedBriefed: 2,
+      linkCheck: { good: 1, total: 1, rate: 1 }, save: { write: true, reason: 'replaced', detail: '重写' }
+    })
+    try {
+      const result = await call('run:compose', 'ai')
+      expect(result).toMatchObject({ ok: true, date: '2026-12-18', nKept: 2 })
+      expect(result).not.toHaveProperty('nOk')
+      expect(result).not.toHaveProperty('nSources')
+    } finally {
+      run.mockRestore()
+    }
+  })
+
   it('chat:send 拒绝非法入参', async () => {
     expect(await call('chat:send', {})).toEqual({ ok: false, error: '参数非法' })
     expect(await call('chat:send', { threadId: 'x', text: 'hi', actionId: 'nope' })).toEqual({
@@ -672,6 +814,7 @@ describe('IPC：首启引导', () => {
       .mockRejectedValueOnce(new Error('网络连接失败'))
       .mockRejectedValueOnce(new RunCancelledError('collect'))
       .mockResolvedValueOnce({
+        kind: 'collect', date: '2026-12-18',
         collect: { nKept: 2, nOk: 1, nSources: 1 },
         linkCheck: { good: 2, total: 2 }, save: { write: true, reason: 'first', detail: '首次' }
       } as Awaited<ReturnType<typeof daily.runDaily>>)
@@ -689,7 +832,9 @@ describe('IPC：首启引导', () => {
         expect(await call('onboarding:start', { topicId: 'ai' })).toEqual({ ok: false, error })
         expect(call('onboarding:get').shouldShow).toBe(true)
       }
-      expect(await call('onboarding:start', { topicId: 'ai' })).toMatchObject({ ok: true })
+      expect(await call('onboarding:start', { topicId: 'ai' })).toMatchObject({
+        ok: true, date: '2026-12-18', nKept: 2, nOk: 1, nSources: 1
+      })
       expect(call('onboarding:get').shouldShow).toBe(false)
     } finally {
       run.mockRestore()

@@ -16,6 +16,7 @@ import { TopicSchedule } from './TopicSchedule'
 import { PromptSettings } from './PromptSettings'
 import { SelectionPolicySettings } from './SelectionPolicySettings'
 import { TopicManager } from './TopicManager'
+import type { TopicsState } from '../lib/useTopics'
 import { PushPanel } from './PushPanel'
 import { EmailPanel } from './EmailPanel'
 import { AccountPanel } from './AccountPanel'
@@ -36,6 +37,7 @@ export function SettingsPage({
   topics,
   domains,
   onPickTopic,
+  onCreateTopic,
   onTopicsChanged,
   onCreateDomain,
   onRenameDomain,
@@ -48,6 +50,7 @@ export function SettingsPage({
   topics: TopicPayload[]
   domains: DomainPayload[]
   onPickTopic: (id: string) => void
+  onCreateTopic: TopicsState['create']
   onTopicsChanged: () => void
   onCreateDomain: (input: { id?: string; name: string }) => Promise<string | null>
   onRenameDomain: (id: string, name: string) => Promise<boolean>
@@ -227,6 +230,7 @@ export function SettingsPage({
           domains={domains}
           activeId={topicId}
           onPick={onPickTopic}
+          onCreate={onCreateTopic}
           onChanged={onTopicsChanged}
           onManageSources={focusSources}
         />

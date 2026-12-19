@@ -52,7 +52,7 @@ function baseProps(over: Partial<React.ComponentProps<typeof Sidebar>> = {}): Re
     activeTopic: 'a',
     onPickTopic: vi.fn(),
     topicsAvailable: true,
-    onCreateTopic: vi.fn().mockResolvedValue(null),
+    onCreateTopic: vi.fn().mockResolvedValue({ ok: false, error: '无法创建主题' }),
     ...over
   }
 }
@@ -100,7 +100,7 @@ describe('侧栏：扁平主题列表', () => {
   })
 
   it('就地新建主题：回车创建并切过去', async () => {
-    const created = vi.fn().mockResolvedValue('t-new')
+    const created = vi.fn().mockResolvedValue({ ok: true, id: 't-new' })
     const onPick = vi.fn()
     const el = await render(<Sidebar {...baseProps({ onCreateTopic: created, onPickTopic: onPick })} />)
     const add = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('新建主题'))!

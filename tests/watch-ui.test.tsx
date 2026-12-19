@@ -32,14 +32,14 @@ function delivery({ storyId, batchId, at, evidence: { itemId, title } } = update
 }
 function desktop() {
   const brief: BriefPayload = {
-    topicId: 'ai', createdAt: at, date: '2026-12-18', model: 'short',
+    topicId: 'ai', createdAt: at, revision: 'current', date: '2026-12-18', kind: 'short', model: 'short',
     urlToId: { [url]: 'a' },
     markdown: '# 测试简报 · 2026-12-18\n\n## ① 模型与产品发布\n\n- **Orbit 测试版** 说明。[来源](' + url + ')'
   }
   return {
     briefLatest: async () => brief,
-    briefByDate: async () => ({ ...brief, date: '2026-12-12' }),
-    briefList: async () => [{ date: '2026-12-12', createdAt: 1, model: 'short', linkCheck: '', chars: 40, summary: '历史稿' }],
+    briefByDate: async () => ({ ...brief, date: '2026-12-12', revision: 'previous' }),
+    briefList: async () => [{ date: '2026-12-12', createdAt: 1, kind: 'short', model: 'short', linkCheck: '', chars: 40, summary: '历史稿' }],
     topics: {
       list: async () => [{ id: 'ai', name: 'AI', domainId: 'ai', enabled: true, sourceCount: 1, hasBrief: true, todayCount: 1, unreadCount: 1 }],
       sourceIds: async () => []

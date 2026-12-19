@@ -4,6 +4,7 @@ import { act, useMemo, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { parseBrief, type ParsedBrief } from '../src/renderer/src/lib/parseBrief'
 import { BriefView } from '../src/renderer/src/components/BriefView'
+import { useDecisions } from '../src/renderer/src/lib/useDecisions'
 import type { FlagsApi, ItemFlagState } from '../src/renderer/src/lib/useFlags'
 
 /**
@@ -57,7 +58,8 @@ function Harness(): React.JSX.Element {
     }
   }, [state])
 
-  return <BriefView brief={brief} flags={api} comparison={null} previousDate="" />
+  const decisions = useDecisions(brief, api.idOf, 'ai', '2026-10-30')
+  return <BriefView brief={brief} date="2026-10-30" period="today" flags={api} decisions={decisions} comparison={null} previousDate="" />
 }
 
 let container: HTMLDivElement

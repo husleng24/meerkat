@@ -1,6 +1,6 @@
 /** 模型调用阈值、采集覆盖范围和新增条数分别判断。 */
 import { briefTitle } from './brief-identity'
-import { renderAggregationBrief, type BriefItem, type BriefOutcome, type ComposeBriefContext } from './compose-brief'
+import { coverageOf, renderAggregationBrief, type BriefItem, type BriefOutcome, type ComposeBriefContext } from './compose-brief'
 
 export interface BriefStatus {
   noChange: boolean
@@ -41,23 +41,28 @@ export function shortLabel(count: number): string {
 /** 只有确实需要模型时才返回空，避免调用方把“不调模型”理解成“没有变化”。 */
 export function localBrief(
   items: BriefItem[],
-  ctx: ComposeBriefContext & NoChangeContext
+  ctx: ComposeBriefContext & { droppedAsBriefed: number }
 ): BriefOutcome | undefined {
   if (!shouldSkipBrief(items)) return undefined
-  const short = items.length > 0
-  const kind = short ? 'short' : ctx.failedSources ? 'incomplete' : 'no-change'
-  return {
-    kind,
-    markdown: short ? renderAggregationBrief(items, ctx, shortLabel(items.length)) : renderNoChangeBrief(ctx),
+  const local = {
     citedIds: items.map((item) => item.id),
-    model: kind,
     degraded: false,
     linkCheck: { good: 0, total: 0, rate: 0, bad: [], passed: false },
     usage: { input: 0, output: 0 },
     nItems: items.length,
-    truncated: false,
     issues: []
   }
+  if (items.length) {
+    const label = 'contributors' in ctx ? '简讯' : shortLabel(items.length)
+    return { ...local, kind: 'short', model: 'short', markdown: renderAggregationBrief(items, ctx, label) }
+  }
+
+  const coverage = coverageOf(ctx)
+  if ('reusedSources' in coverage) {
+    throw new Error(`最近 ${ctx.windowHours} 小时没有可用素材，先跑一次「立即采集」`)
+  }
+  const kind = coverage.failedSources ? 'incomplete' : 'no-change'
+  return { ...local, kind, model: kind, markdown: renderNoChangeBrief({ ...ctx, ...coverage }) }
 }
 
 /** 给用户看的版本：不装成一篇正常日报，也不留空文件 */

@@ -1,6 +1,6 @@
 import type { Source } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
-import { seedSources } from './seed-sources'
+import { parseSeedSources, seedSources } from './seed-sources'
 import { describeNext, describeSchedule } from './schedule'
 import { summarizeHealth } from './source-health'
 
@@ -118,10 +118,7 @@ export function runSelfCheck(env: SelfCheckEnv): SelfCheckResult {
   add('源配置 sources.json', () => {
     const text = env.readResource('sources.json')
     if (!text) throw new Error('找不到 sources.json')
-    seed = JSON.parse(text) as Source[]
-    if (!Array.isArray(seed) || seed.length === 0) throw new Error('源配置为空或格式非法')
-    const bad = seed.filter((s) => !s.id || !s.name || !s.kind)
-    if (bad.length > 0) throw new Error(`${bad.length} 个源缺少必填字段`)
+    seed = parseSeedSources(JSON.parse(text))
     return `${seed.length} 个源`
   })
 

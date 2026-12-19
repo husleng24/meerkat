@@ -1,13 +1,17 @@
-/**
- * 源配置灌库：抽出来是为了让"纯 Node 自检"也能用同一份逻辑。
- * 规则：库里已有源就什么都不做——不能覆盖用户停用/启用的选择。
- */
 import type { Store } from '../core/ports/store'
 import type { Source } from '../core/domain/types'
+import { parseSourceList } from './source-pack'
 
-export function seedSources(store: Store, sources: Source[]): number {
+export function parseSeedSources(raw: unknown): Source[] {
+  const sources = parseSourceList(raw)
+  if (!sources.length) throw new Error('源配置为空')
+  return sources.map((source) => ({ ...source, enabled: source.enabled ?? true, failStreak: 0 }))
+}
+
+/** Never overwrite user settings. Validate every seed before inserting any of them. */
+export function seedSources(store: Store, raw: unknown): number {
   if (store.sources.list().length > 0) return 0
-  if (sources.length === 0) return 0
+  const sources = parseSeedSources(raw)
   store.sources.upsertMany(sources)
   return sources.length
 }

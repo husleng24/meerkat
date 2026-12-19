@@ -21,7 +21,7 @@ type Signal = Pick<StoryUpdate, 'kind' | 'reason' | 'previous' | 'targetId' | 's
 type Rules = ReturnType<typeof compileWatch>
 type State = { fact: Fact; evidence: StoryEvidence; target: WatchTarget }
 type Assessment =
-  | { kind: 'unchanged' | 'evidence'; signal?: never }
+  | { kind: 'unrelated' | 'unchanged' | 'evidence'; signal?: never }
   | { kind: 'progress'; signal: Signal }
 type AssessProgress = (evidence: StoryEvidence, fact?: Fact) => Assessment
 
@@ -33,6 +33,8 @@ function similar(a: Set<string>, b: Set<string>) {
 function sameSubject(current: Fact, prior: Fact): boolean {
   if (prior.version !== current.version || prior.scope !== current.scope) return false
   // A correction of feature support must not retract the general release.
+  if (current.action && prior.action && current.action !== prior.action &&
+      (current.phase === 'correction' || prior.phase === 'correction')) return false
   if (prior.object !== current.object && ((prior.object && current.object) || (prior.action && current.action))) return false
   if (prior.phase === 'release' && current.phase === 'release' && prior.action !== current.action &&
       !similar(prior.terms, current.terms)) return false
@@ -48,7 +50,12 @@ function advances(before: State, next: State): boolean {
   const prior = before.evidence.publishedAt
   const current = next.evidence.publishedAt
   if (prior !== undefined && current !== undefined && current < prior) return false
-  if (from.phase === to.phase) return false
+  if (from.phase === to.phase) {
+    // Details may establish a narrower rule. Ordinary reprints must not erase them.
+    if (from.restored !== to.restored) return to.restored
+    if (from.withdrawn !== to.withdrawn) return to.withdrawn
+    return to.terms.size > from.terms.size && overlap(from.terms, to.terms) === from.terms.size
+  }
   if (from.phase === 'release' && to.phase === 'trial') return false
   if (from.phase === 'correction' && (to.phase === 'release' || to.phase === 'trial')) return to.restored
   return true
@@ -64,19 +71,25 @@ function subjectOf({ version, scope, action, object }: Fact): StorySubject {
 }
 
 /** A self-retraction may omit dimensions only when its own report has one possible subject. */
-function resolveSubject(fact: Fact, notified: State[], saved?: StorySubject): Fact | undefined {
-  if (saved) return { ...fact, ...saved }
+function resolveSubject(fact: Fact, evidence: StoryEvidence, notified: State[], saved?: StorySubject): Fact | undefined {
   if (!fact.retractsThisReport) return fact
-  let prior: Fact | undefined
-  for (const { fact: candidate } of notified) {
-    if (candidate.itemId !== fact.itemId || candidate.phase === 'correction') continue
-    if (fact.version && candidate.version !== fact.version) continue
-    if (fact.scope && candidate.scope !== fact.scope) continue
-    if (fact.object && candidate.object !== fact.object) continue
-    if (prior && !sameSubject(candidate, prior)) return
-    prior = candidate
-  }
-  if (prior) return { ...fact, ...subjectOf(prior) }
+  // Ingested URLs are canonical. The article id also includes the mutable title.
+  if (!evidence.url) return
+  const version = saved?.version ?? fact.version
+  const scope = saved?.scope ?? fact.scope
+  const candidates = notified.filter(({ fact: original, evidence: report }) =>
+    report.url === evidence.url && original.phase !== 'correction' &&
+    (!version || original.version === version) && (!scope || original.scope === scope) &&
+    (!fact.object || original.object === fact.object) &&
+    overlap(fact.titleTerms, original.terms) === fact.titleTerms.size
+  )
+  // Without source attribution, a title change cannot be verified.
+  const match = candidates.findLast(({ evidence: report }) => evidence.sourceId
+    ? report.sourceId === evidence.sourceId
+    : report.itemId === evidence.itemId)
+  if (!match || candidates.some(row => row.target !== match.target || !sameSubject(row.fact, match.fact))) return
+  const { actor, terms, titleTerms, headline } = match.fact
+  return { ...fact, ...subjectOf(match.fact), actor, terms, titleTerms, headline }
 }
 
 /** An accepted observation can be silent. A stale or unrelated observation
@@ -123,35 +136,39 @@ function compare(
   function advance(next: State) {
     const states = scope(next.fact).current
     const index = states.findIndex((s) => s.target === next.target && sameSubject(next.fact, s.fact))
-    if (index < 0) states.push(next)
-    else if (advances(states[index]!, next)) states[index] = next
-    else return false
-    return true
+    const before = states[index]
+    if (before && !advances(before, next)) return
+    if (before) states[index] = next
+    else states.push(next)
+    return { before }
   }
 
   for (const row of saved) {
     const raw = readFact(row.evidence)
-    const fact = raw && resolveSubject(raw, notified, row.update?.subject)
+    const fact = raw && resolveSubject(raw, row.evidence, notified, row.update?.subject)
     const target = fact && targetFor(fact)
     if (!fact || !target) continue
     const state = { fact, evidence: row.evidence, target }
     // A previous notification can be corrected even if it no longer meets the current rule.
     if (row.update) remember(state)
-    if (fact.phase === 'correction' || qualifies(fact, target)) advance(state)
+    advance(state)
   }
 
   return (evidence, raw = readFact(evidence)) => {
-    const fact = raw && resolveSubject(raw, notified)
+    const fact = raw && resolveSubject(raw, evidence, notified)
     const target = fact && targetFor(fact)
-    if (!fact || !target) return { kind: 'unchanged' }
+    if (!fact || !target) return { kind: 'unrelated' }
     const last = scope(fact).notified.findLast((s) => s.target === target && sameSubject(fact, s.fact))
     const corrected = fact.phase === 'correction' && last && last.fact.phase !== 'correction'
-    const eligible = qualifies(fact, target)
-    if (!eligible && fact.phase !== 'correction') return { kind: 'evidence' }
     const next = { evidence, fact, target }
-    if ((corrected && !advances(last, next)) || !advance(next)) return { kind: 'unchanged' }
-    if (!eligible && !corrected) return { kind: 'evidence' }
-    const before = last?.evidence ?? byId.get(evidence.itemId) ?? latest.get(target)
+    // Observe the transition even when the user only asked for the opposite direction.
+    const transition = advance(next)
+    if (!transition) return { kind: 'unchanged' }
+    const priorFact = transition.before?.fact
+    const repeated = priorFact?.phase === fact.phase && qualifies(priorFact, target)
+    if (!corrected && (repeated || !qualifies(fact, target))) return { kind: 'evidence' }
+    const before = corrected ? last.evidence : transition.before?.evidence ??
+      (fact.phase === 'correction' ? undefined : byId.get(evidence.itemId) ?? latest.get(target))
     const previous = describe(before, evidence, target.query)
     remember(next)
     const subject = subjectOf(corrected ? last.fact : fact)

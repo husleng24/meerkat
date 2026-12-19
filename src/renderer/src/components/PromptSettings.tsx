@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   PromptDryRunPayload,
   PromptEvaluationPayload,
@@ -45,6 +45,7 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
   const [name, setName] = useState('')
   const [systemMd, setSystemMd] = useState('')
   const [versions, setVersions] = useState<PromptVersionPayload[]>([])
+  const historyRequest = useRef(0)
   const [showPreview, setShowPreview] = useState(false)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -72,19 +73,22 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
     void load()
   }, [load])
 
-  // 选中项变化时同步编辑框
-  useEffect(() => {
-    const p = profiles.find((x) => x.id === selectedId)
-    if (!p) return
-    setName(p.name)
-    setSystemMd(p.systemMd)
+  // Returning to the same profile starts a new history session.
+  useLayoutEffect(() => {
     setVersions([])
-    setMsg('')
-    // 长模板切过来时从头看，而不是停在上一份的滚动位置
+    return () => { historyRequest.current++ }
+  }, [selectedId, selected?.version])
+
+  useEffect(() => {
+    if (!selected) return
+    setName(selected.name)
+    setSystemMd(selected.systemMd)
     requestAnimationFrame(() => {
       if (editorRef.current) editorRef.current.scrollTop = 0
     })
-  }, [profiles, selectedId])
+  }, [selected])
+
+  useEffect(() => setMsg(''), [selectedId])
 
   const loadEvaluations = useCallback(async (): Promise<void> => {
     const list = await api?.evaluations(topicId).catch(() => [])
@@ -143,15 +147,32 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
 
   const loadVersions = async (): Promise<void> => {
     if (!api || !selected || selected.builtin) return
-    setVersions(await api.versions(selected.id).catch(() => []))
+    const request = ++historyRequest.current
+    setVersions([])
+    setMsg('')
+    try {
+      const rows = await api.versions(selected.id)
+      if (request === historyRequest.current) setVersions(rows.filter(row => row.profileId === selected.id))
+    } catch {
+      if (request === historyRequest.current) setMsg('读取历史版本失败，请重试')
+    }
   }
 
-  const restore = async (version: number): Promise<void> => {
-    if (!api || !selected) return
-    const res = await api.restore({ id: selected.id, version })
-    if (!res.ok) return setMsg(res.error ?? '恢复失败')
-    setMsg(`已恢复 v${version}，保存为新版本`)
-    await load()
+  const restore = async ({ profileId, version }: PromptVersionPayload): Promise<void> => {
+    if (!api || busy || selected?.id !== profileId) return
+    const request = ++historyRequest.current
+    setBusy(true)
+    try {
+      const { ok, profile, error } = await api.restore({ id: profileId, version })
+      if (request !== historyRequest.current) return
+      if (!ok || !profile) return setMsg(error ?? '恢复失败')
+      setProfiles(list => list.map(p => p.id === profileId ? profile : p))
+      setMsg(`已恢复 v${version}，保存为新版本`)
+    } catch {
+      if (request === historyRequest.current) setMsg('恢复失败，请重试')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const runTrial = async (): Promise<void> => {
@@ -251,7 +272,7 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
           >
             {showPreview ? '看原文' : '预览变量'}
           </button>
-          <button onClick={() => void loadVersions()} className="text-[11px] text-ink-3 hover:text-ink">
+          <button disabled={busy} onClick={() => void loadVersions()} className="text-[11px] text-ink-3 hover:text-ink">
             历史版本
           </button>
         </div>
@@ -287,7 +308,7 @@ export function PromptSettings({ topicId, topics, onTopicsChanged }: Props): Rea
               <li key={v.version} className="flex items-center gap-2 text-[10.5px] text-ink-2">
                 <span className="tabular-nums">v{v.version}</span>
                 <span className="text-ink-3">{new Date(v.createdAt).toLocaleString('zh-CN', { hour12: false })}</span>
-                <button onClick={() => void restore(v.version)} className="ml-auto text-accent hover:underline">
+                <button disabled={busy} onClick={() => void restore(v)} className="ml-auto text-accent hover:underline">
                   恢复
                 </button>
               </li>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import sampleSources from '../assets/sources-sample.json'
 import { summarizeHealth, sortByHealth } from '../../../app/source-health'
 import type { Source } from '../../../core/domain/types'
-import type { SourceRemovalResult } from './ipc-types'
+import type { SourceRemovalResult, SourcesBridge } from './ipc-types'
 import { isBrowserPreview } from './browserPreview'
 
 export interface SourcesState {
@@ -12,13 +12,9 @@ export interface SourcesState {
   probing: Set<string>
   progress: { done: number; total: number } | null
   toggle: (id: string, enabled: boolean) => Promise<void>
-  testOne: (id: string) => Promise<void>
-  testAll: () => Promise<void>
-  add: (input: { name: string; url?: string; kind: string; tier: number; bucketHint: string }) => Promise<{
-    ok: boolean
-    id?: string
-    error?: string
-  }>
+  testOne: (id: string) => Promise<string>
+  testAll: () => Promise<string>
+  add: SourcesBridge['add']
   remove: (id: string) => Promise<SourceRemovalResult>
   update: (input: {
     id: string
@@ -66,25 +62,8 @@ export function useSources(): SourcesState {
   useEffect(() => {
     const api = window.meerkat?.sources
     if (!api?.onProgress) return
-    return api.onProgress((p) => {
-      setProbing((prev) => {
-        const next = new Set(prev)
-        next.delete(p.id)
-        return next
-      })
-      setProgress({ done: p.done, total: p.total })
-      setSources((prev) =>
-        prev.map((s) =>
-          s.id === p.id
-            ? {
-                ...s,
-                failStreak: p.ok ? 0 : s.failStreak + 1,
-                ...(p.ok ? { lastOkAt: Date.now(), avgItems: p.n, avgMs: p.ms, lastError: undefined } : { lastError: p.error })
-              }
-            : s
-        )
-      )
-    })
+    // Only committed health belongs in the list. A discarded response is not a failed source.
+    return api.onProgress(({ done, total }) => setProgress({ done, total }))
   }, [])
 
   const toggle = useCallback(async (id: string, enabled: boolean) => {
@@ -98,22 +77,12 @@ export function useSources(): SourcesState {
 
   const testOne = useCallback(async (id: string) => {
     const api = window.meerkat?.sources
+    if (!api) return '预览模式下不可用'
     setProbing((prev) => new Set(prev).add(id))
     try {
-      if (api) {
-        const r = await api.test(id)
-        setSources((prev) =>
-          prev.map((s) =>
-            s.id === id
-              ? r.ok
-                ? { ...s, failStreak: 0, lastOkAt: Date.now(), avgItems: r.n ?? s.avgItems, avgMs: r.ms ?? s.avgMs }
-                : { ...s, failStreak: s.failStreak + 1, lastError: r.error }
-              : s
-          )
-        )
-      } else {
-        await new Promise((r) => setTimeout(r, 600))
-      }
+      const result = await api.test(id)
+      await reload()
+      return result.ok ? '来源测试通过' : result.error ?? '来源测试失败'
     } finally {
       setProbing((prev) => {
         const next = new Set(prev)
@@ -121,27 +90,28 @@ export function useSources(): SourcesState {
         return next
       })
     }
-  }, [])
+  }, [reload])
 
   const testAll = useCallback(async () => {
     const api = window.meerkat?.sources
-    if (!api) return
+    if (!api) return '预览模式下不可用'
     setProgress({ done: 0, total: sources.length })
     try {
-      await api.testAll()
+      const result = await api.testAll()
       await reload()
+      return result.summary
     } finally {
       setProgress(null)
     }
   }, [reload, sources.length])
 
-  const add = useCallback(
-    async (input: { name: string; url?: string; kind: string; tier: number; bucketHint: string }) => {
+  const add = useCallback<SourcesBridge['add']>(
+    async (input) => {
       const api = window.meerkat?.sources
       if (!api) return { ok: false, error: '预览模式下不可用' }
       const r = await api.add(input)
       if (r.ok) await reload()
-      return { ok: r.ok, ...(r.id !== undefined ? { id: r.id } : {}), ...(r.error !== undefined ? { error: r.error } : {}) }
+      return r
     },
     [reload]
   )

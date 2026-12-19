@@ -16,6 +16,18 @@ describe('预置 YouTube 博主主题', () => {
     store.close()
   })
 
+  it('用户已有同名主题时不改写绑定或额外添加预置来源', () => {
+    const store = createMemoryStore()
+    try {
+      store.topics.upsert({ ...store.topics.get('ai')!, id: 'custom', name: 'YouTube 博主' })
+      expect(seedVideoTopic(store)).toBe(0)
+      expect(store.topics.get(VIDEO_TOPIC_ID)).toBeUndefined()
+      expect(store.sources.list()).toEqual([])
+    } finally {
+      store.close()
+    }
+  })
+
   it('已有同频道源时复用原 id，不制造重复', () => {
     const store = createMemoryStore()
     const custom: Source = {

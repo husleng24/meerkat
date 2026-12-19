@@ -55,7 +55,8 @@ export function absorb(state: DedupeState, entry: Sourced): boolean {
     }
     return true
   }
-  state.kept.push({ ...entry.item, alsoIn: [...entry.item.alsoIn], sourceName: entry.sourceName })
+  // A previous brief may have merged sources that are no longer in this selection.
+  state.kept.push({ ...entry.item, alsoIn: [], sourceName: entry.sourceName })
   return false
 }
 

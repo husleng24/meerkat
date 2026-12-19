@@ -46,6 +46,15 @@ async function tick(ms = 250) {
 }
 
 describe('搜索结果归属', () => {
+  it('无效查询展示具体错误，不计入成功历史或展示空结果', async () => {
+    search.mockResolvedValueOnce({ ok: false, error: '关键词最多 200 个字符' })
+    await query('字'.repeat(201))
+    await tick()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('关键词最多 200 个字符')
+    expect(host.textContent).not.toContain('没有匹配')
+    expect(recent()).toEqual([])
+  })
+
   it('来源列表失败时提示筛选不可用，仍能检索全部来源', async () => {
     vi.stubGlobal('meerkat', {
       items: { search },

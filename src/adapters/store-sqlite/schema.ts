@@ -714,6 +714,42 @@ export const MIGRATIONS: Migration[] = [
         WHERE comparison_key IS NOT NULL;
       CREATE INDEX idx_story_updates_scope ON story_updates(story_id, comparison_key);
     `
+  },
+  {
+    version: 32,
+    name: 'independent_story_facts',
+    up: `
+      CREATE TABLE story_facts (
+        story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+        comparison_key TEXT NOT NULL,
+        state_key TEXT NOT NULL,
+        evidence_json TEXT NOT NULL,
+        PRIMARY KEY (story_id, comparison_key, state_key)
+      );
+      -- Rebuild semantic keys with the current parser. Start with the earliest
+      -- surviving observation so a later reprint cannot undo a withdrawal.
+      WITH facts AS MATERIALIZED (
+        SELECT *, story_fact_index(item_id, title, summary) AS fact FROM story_items
+      )
+      INSERT OR IGNORE INTO story_facts
+      SELECT story_id, fact->>'comparisonKey', fact->>'stateKey',
+             json_patch('{}', json_object(
+               'itemId', item_id, 'sourceId', source_id, 'sourceName', source_name,
+               'title', title, 'summary', summary, 'url', url,
+               'publishedAt', published_at, 'observedAt', COALESCE(observed_at, added_at)
+             ))
+      FROM facts WHERE fact->>'stateKey' IS NOT NULL ORDER BY COALESCE(observed_at, added_at);
+      DROP INDEX idx_story_items_state;
+      ALTER TABLE story_items DROP COLUMN comparison_key;
+      ALTER TABLE story_items DROP COLUMN state_key;
+      DROP INDEX idx_story_updates_report;
+      CREATE INDEX idx_story_updates_url ON story_updates(story_id, detail_json->>'$.evidence.url');
+    `
+  },
+  {
+    version: 33,
+    name: 'chat_brief_revision',
+    up: 'ALTER TABLE chat_threads ADD COLUMN brief_revision TEXT;'
   }
 ]
 

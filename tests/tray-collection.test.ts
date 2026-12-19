@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 const outcome: DailyOutcome = {
-  kind: 'collect', title: '简报', noChange: false, degraded: false,
+  kind: 'collect', date: '2026-12-04', title: '简报', noChange: false, degraded: false,
   collect: {
     runId: 'r', nSources: 1, nOk: 1, nRaw: 1, nFiltered: 1, nKept: 1,
     items: [], sourceStats: [], elapsedMs: 1

@@ -9,7 +9,6 @@
  */
 import {
   BUCKET_LABEL,
-  SOURCE_KINDS,
   sourceFormat,
   type Bucket,
   type Domain,
@@ -20,7 +19,8 @@ import {
 } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 import { DEFAULT_SCHEDULE } from './schedule'
-import { MAX_SOURCE_ID_LENGTH, subscriptionKey } from './source-edit'
+import { MAX_SOURCE_ID_LENGTH, sourceAddressError, subscriptionKey } from './source-edit'
+import { MAX_TOPIC_SOURCES, topicNameError } from './topics'
 
 export const PACK_FORMAT = 'meerkat/source-pack'
 export const PACK_VERSION = 1
@@ -108,28 +108,23 @@ function optInt(value: unknown, label: string, min: number, max: number): number
   return value
 }
 
-function assertHttpUrl(url: string | undefined, label: string): void {
-  if (url === undefined) return
-  if (!/^https?:\/\//i.test(url)) fail(`${label} 必须以 http:// 或 https:// 开头`)
-  try {
-    new URL(url)
-  } catch {
-    fail(`${label} 格式不正确`)
-  }
-}
 
 function parseSource(raw: unknown, index: number): PackSource {
   const r = record(raw, `sources[${index}]`)
   const kind = str(r['kind'], `sources[${index}].kind`, 30) as SourceKind
-  if (!SOURCE_KINDS.includes(kind)) fail(`sources[${index}].kind 不支持：${kind}`)
   const tier = optInt(r['tier'], `sources[${index}].tier`, 1, 3)
   if (tier === undefined) fail(`sources[${index}].tier 必须是 1–3`)
   const bucketHint = str(r['bucketHint'], `sources[${index}].bucketHint`, 30) as Bucket
-  if (!(bucketHint in BUCKET_LABEL)) fail(`sources[${index}].bucketHint 未知：${bucketHint}`)
+  if (!Object.hasOwn(BUCKET_LABEL, bucketHint)) fail(`sources[${index}].bucketHint 未知：${bucketHint}`)
   const url = optStr(r['url'], `sources[${index}].url`)
-  if (sourceFormat(kind) === 'html' && !url) fail(`sources[${index}].url 不能为空`)
-  assertHttpUrl(url, `sources[${index}].url`)
+  const channelId = optStr(r['channelId'], `sources[${index}].channelId`, 80)
+  const error = sourceAddressError({ kind, url, channelId })
+  if (error) fail(`sources[${index}].${error}`)
+  const parser = optStr(r['parser'], `sources[${index}].parser`, 120)
   const windowHours = optInt(r['windowHours'], `sources[${index}].windowHours`, 1, 24 * 30)
+  const alwaysKeep = optBool(r['alwaysKeep'], `sources[${index}].alwaysKeep`)
+  const insecure = optBool(r['insecure'], `sources[${index}].insecure`)
+  const enabled = optBool(r['enabled'], `sources[${index}].enabled`)
   return {
     id: str(r['id'], `sources[${index}].id`, MAX_SOURCE_ID_LENGTH),
     name: str(r['name'], `sources[${index}].name`, 80),
@@ -137,28 +132,18 @@ function parseSource(raw: unknown, index: number): PackSource {
     tier: tier as Tier,
     bucketHint,
     ...(url !== undefined ? { url } : {}),
-    ...(optStr(r['channelId'], `sources[${index}].channelId`, 80) !== undefined
-      ? { channelId: optStr(r['channelId'], `sources[${index}].channelId`, 80)! }
-      : {}),
-    ...(optStr(r['parser'], `sources[${index}].parser`, 120) !== undefined
-      ? { parser: optStr(r['parser'], `sources[${index}].parser`, 120)! }
-      : {}),
+    ...(channelId !== undefined ? { channelId } : {}),
+    ...(parser !== undefined ? { parser } : {}),
     ...(windowHours !== undefined ? { windowHours } : {}),
-    ...(optBool(r['alwaysKeep'], `sources[${index}].alwaysKeep`) !== undefined
-      ? { alwaysKeep: optBool(r['alwaysKeep'], `sources[${index}].alwaysKeep`)! }
-      : {}),
-    ...(optBool(r['insecure'], `sources[${index}].insecure`) !== undefined
-      ? { insecure: optBool(r['insecure'], `sources[${index}].insecure`)! }
-      : {}),
-    ...(optBool(r['enabled'], `sources[${index}].enabled`) !== undefined
-      ? { enabled: optBool(r['enabled'], `sources[${index}].enabled`)! }
-      : {})
+    ...(alwaysKeep !== undefined ? { alwaysKeep } : {}),
+    ...(insecure !== undefined ? { insecure } : {}),
+    ...(enabled !== undefined ? { enabled } : {})
   }
 }
 
 function parseTopic(raw: unknown, index: number): PackTopic {
   const r = record(raw, `topics[${index}]`)
-  const sources = list(r['sources'], `topics[${index}].sources`, MAX_SOURCES).map((v, j) =>
+  const sources = list(r['sources'], `topics[${index}].sources`, MAX_TOPIC_SOURCES).map((v, j) =>
     str(v, `topics[${index}].sources[${j}]`, MAX_SOURCE_ID_LENGTH)
   )
   return {
@@ -172,25 +157,9 @@ function parseTopic(raw: unknown, index: number): PackTopic {
   }
 }
 
-/** 校验并归一化外部 JSON；手写或机器生成都走这一条 */
-export function parsePack(raw: unknown): SourcePack {
-  const root = record(raw, '包')
-  const format = str(root['format'], 'format', 40)
-  if (format !== PACK_FORMAT) fail(`不是 Meerkat source pack（format=${format}）`)
-  if (root['version'] !== PACK_VERSION) fail(`不支持的包版本：${String(root['version'])}`)
-
-  const domains = list(root['domains'] ?? [], 'domains', MAX_DOMAINS).map((v, i) => {
-    const r = record(v, `domains[${i}]`)
-    return { id: str(r['id'], `domains[${i}].id`, 40), name: str(r['name'], `domains[${i}].name`, 60) }
-  })
-  const sources = list(root['sources'] ?? [], 'sources', MAX_SOURCES).map(parseSource)
-  const topics = list(root['topics'] ?? [], 'topics', MAX_TOPICS).map(parseTopic)
-
-  const domainIds = new Set<string>()
-  for (const d of domains) {
-    if (domainIds.has(d.id)) fail(`领域 id 重复：${d.id}`)
-    domainIds.add(d.id)
-  }
+/** Seeds and imported packs use the same subscription format and identity rules. */
+export function parseSourceList(raw: unknown): PackSource[] {
+  const sources = list(raw, 'sources', MAX_SOURCES).map(parseSource)
   const sourceIds = new Set<string>()
   const subscriptions = new Map<string, PackSource>()
   for (const s of sources) {
@@ -206,6 +175,29 @@ export function parsePack(raw: unknown): SourcePack {
     }
     sourceIds.add(s.id)
   }
+  return sources
+}
+
+/** Validate and normalize the entire pack before planning any writes. */
+export function parsePack(raw: unknown): SourcePack {
+  const root = record(raw, '包')
+  const format = str(root['format'], 'format', 40)
+  if (format !== PACK_FORMAT) fail(`不是 Meerkat source pack（format=${format}）`)
+  if (root['version'] !== PACK_VERSION) fail(`不支持的包版本：${String(root['version'])}`)
+
+  const domains = list(root['domains'] ?? [], 'domains', MAX_DOMAINS).map((v, i) => {
+    const r = record(v, `domains[${i}]`)
+    return { id: str(r['id'], `domains[${i}].id`, 40), name: str(r['name'], `domains[${i}].name`, 60) }
+  })
+  const sources = parseSourceList(root['sources'] ?? [])
+  const topics = list(root['topics'] ?? [], 'topics', MAX_TOPICS).map(parseTopic)
+
+  const domainIds = new Set<string>()
+  for (const d of domains) {
+    if (domainIds.has(d.id)) fail(`领域 id 重复：${d.id}`)
+    domainIds.add(d.id)
+  }
+  const sourceIds = new Set(sources.map((s) => s.id))
   const topicIds = new Set<string>()
   const topicNames = new Set<string>()
   for (const t of topics) {
@@ -260,6 +252,8 @@ export function buildPack(store: Store, scope: PackScope, now = Date.now()): Sou
   } else {
     const topic = store.topics.get(scope.topicId)
     if (!topic) fail(`主题不存在：${scope.topicId}`)
+    const error = topicNameError(topic, store.topics.list())
+    if (error) fail(error)
     topics = [topic]
     const ids = store.topics.sourceIds(topic.id)
     sources = ids.map((id) => store.sources.get(id)).filter((s): s is Source => s !== undefined)
@@ -389,7 +383,10 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
   const existingTopics = store.topics.list()
   const topicPlans: ImportPlan['topics'] = []
   for (const pt of pack.topics) {
-    const existing = store.topics.get(pt.id) ?? existingTopics.find((t) => t.name === pt.name)
+    const byId = store.topics.get(pt.id)
+    const matches = byId ? [] : existingTopics.filter((t) => t.name.trim() === pt.name)
+    if (matches.length > 1) fail(`主题名称重复：「${pt.name}」，无法按名称匹配，请先改名`)
+    const existing = byId ?? matches[0]
     claimTarget('主题', pt, existing?.id ?? pt.id)
     const action: PlanAction = existing ? 'update' : 'create'
     const domainId = domainIdMap.get(pt.domainId) ?? store.domains.get(pt.domainId)?.id
@@ -427,6 +424,14 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
     })
   }
 
+  // Check final names, not transient ones during an ID-preserving swap.
+  const changed = new Set(topicPlans.map(({ topic }) => topic.id))
+  const untouched = existingTopics.filter((t) => !changed.has(t.id))
+  for (const { topic } of topicPlans) {
+    const error = topicNameError(topic, untouched)
+    if (error) fail(error)
+  }
+
   return {
     entries,
     domains: domainPlans,
@@ -440,16 +445,16 @@ export function planImport(store: Store, pack: SourcePack, now = Date.now()): Im
   }
 }
 
-/** 应用：整体一个事务；失败不留下半套数据 */
+/** Plan against the same snapshot used to commit all configuration changes. */
 export function applyImport(store: Store, pack: SourcePack, now = Date.now()): ImportPlan {
-  const plan = planImport(store, pack, now)
-  store.transaction(() => {
+  return store.transaction(() => {
+    const plan = planImport(store, pack, now)
     for (const d of plan.domains) store.domains.upsert(d.domain)
     for (const s of plan.sources) store.sources.upsert(s.source)
     for (const t of plan.topics) {
       store.topics.upsert(t.topic)
       store.topics.setSources(t.topic.id, t.sourceIds)
     }
+    return plan
   })
-  return plan
 }

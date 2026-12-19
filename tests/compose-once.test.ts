@@ -48,6 +48,8 @@ it('成稿与历史命令按同一主题读写，拒稿不导出、不标记、�
     expect(saved.id).toBe('2026-11-02-chip')
     expect(saved.markdown).toContain('# 芯片 简报 · 2026-11-02（周一）')
     expect(saved.markdown).toContain('2026-11-02 00:15')
+    expect(saved.markdown).toContain('复用 1 个来源的 3 条本地素材')
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('复用 1 个来源的 3 条本地素材，未重新抓取'))
     expect(parseBriefTrace(saved.irJson)).toMatchObject({ kind: 'model', cited: [{ itemId: '0' }] })
     expect(store.items.briefedIds(now, 'chip')).toEqual(new Set(['0']))
     expect(store.briefs.latest('ai')).toBeUndefined()
@@ -60,6 +62,11 @@ it('成稿与历史命令按同一主题读写，拒稿不导出、不标记、�
     expect(JSON.parse(stdout.mock.lastCall![0])).toMatchObject([{ topicId: 'chip', date: '2026-11-02' }])
     runBrief(['show', '--topic', 'chip', '--date', '2026-11-02', '--db', db])
     expect(stdout).toHaveBeenLastCalledWith(saved.markdown)
+
+    store.topics.upsert({ ...store.topics.get('ai')!, name: '芯 片' })
+    await compose('chip', '- **光刻机上市**\n  [来源](https://example.org/1)')
+    expect(readFileSync(join(dir, '芯片-简报~chip-2026-11-02.md'), 'utf8')).toBe(latest()?.markdown)
+    expect(readFileSync(markdown, 'utf8')).toBe(saved.markdown)
   } finally {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()

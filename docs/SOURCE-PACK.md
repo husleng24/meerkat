@@ -15,6 +15,10 @@
 
 手工新增、编辑和配置包共用订阅判定。YouTube 频道按频道 ID 识别，订阅地址会去掉跟踪参数、片段和末尾斜杠。无地址的内置源按本地 ID 识别。多个主题可直接勾选同一条订阅。
 
+手工新增时还会检查内置源的实际订阅。HN 和 GitHub Trending 使用各自的固定地址，HF Papers 省略地址时使用默认页面，arXiv 按 `parser` 中逗号分隔的分类订阅。arXiv 默认分类为 `cs.AI,cs.CL,cs.LG`，其他分类可通过配置包导入。
+
+手工新增时，来源和所选主题的归属一起保存。任一主题已删除、达到 500 个源的上限或保存失败，所有修改都会撤销。表单保留输入和勾选，可调整后重新提交。未选主题时只添加来源，不会自动采集。
+
 ### 旧库有重复订阅时如何保留各主题的归属
 
 保存前会按导入规则校验。若检测到重复，会显示冲突的两条记录及 ID，原库保持不变。
@@ -65,10 +69,17 @@
 ### source 字段
 
 必填：`id`、`name`、`kind`、`tier`（1–3）、`bucketHint`（见 `core/domain/types.ts` 的 `BUCKET_LABEL`）。
-可选：`url`、`channelId`、`parser`、`windowHours`、`alwaysKeep`、`insecure`、`enabled`。
-`kind` 支持 `rss` / `atom` / `arxiv` / `hn` / `youtube` / `github-trending` / `hfpapers` / `anthropic` / `html`。
+其余通用选项包括 `parser`、`windowHours`、`alwaysKeep`、`insecure`、`enabled`。手工配置、导入、首次灌库和自检共用以下地址规则。
 
-`anthropic` 与内置源使用的 `html` 都按 Anthropic News 列表页解析，必须提供 HTTP 或 HTTPS 的 `url`。相同订阅可以用任一名称更新，导出保留导入的类型名。其他类型冲突仍拒绝导入。
+| `kind` | 执行采集所需的字段 |
+|---|---|
+| `rss`、`atom`、`html`、`anthropic` | 必须提供有效的 HTTP 或 HTTPS `url` |
+| `youtube` | 必须提供 `channelId`，共 24 位，以 `UC` 开头，后接 22 个英文字母、数字、下划线或连字符。手工配置也接受含该 ID 的频道链接 |
+| `arxiv`、`hn`、`github-trending`、`hfpapers` | 有内置地址，允许省略 `url` |
+
+提供的 `url` 必须是有效的 HTTP 或 HTTPS 地址。自检验证本地配置，不测试外部地址可达性。
+
+`anthropic` 与内置源使用的 `html` 都按 Anthropic News 列表页解析。相同订阅可以用任一名称更新，导出保留导入的类型名。其他类型冲突仍拒绝导入。
 
 ### topic 字段
 
@@ -81,7 +92,8 @@
 2. **源**按 `id`、规范化订阅 URL 或 YouTube 频道 ID 匹配，名称仅供展示。
    - 同一源可更新名称、地址、权重等配置，保留本机健康度。未命中时新建。
    - 如果 ID 和地址命中不同源或类型冲突，导入前提示冲突。
-3. **主题**：按 `id`，其次按名称匹配；
+3. **主题**优先匹配 `id`，未命中时才按唯一同名主题匹配。名称去除首尾空白后在全库唯一。
+   - 如果存在多个同名主题，无法按名称确定归属，或导入后的名称与其他主题重复，整包拒绝写入。旧库中有同名主题时，请先将它们改为不同名称，再分主题导出。支持按 ID 在同一包内交换名称。
    - 命中时更新名称和领域，**源归属整组替换**为包里的列表，**保留本机排程时间和开关**。
    - 未命中：新建，排程默认 08:30。
 4. **不删除**：包里没有的源/主题/领域保持不动。
@@ -101,7 +113,7 @@
 
 ## 五、示例：机器人主题
 
-当前真实导出的精简版：
+也可以直接使用内置 arXiv 采集器订阅机器人分类。
 
 ```json
 {
@@ -113,23 +125,15 @@
       "id": "robotics",
       "name": "机器人",
       "domainId": "ai",
-      "sources": [
-        "arxiv-org-api",
-        "therobotreport-com-feed",
-        "robohub-org-feed",
-        "ieee-org-feeds",
-        "nvidia-com-blog",
-        "ros-org-latestrss",
-        "reddit-com-r"
-      ]
+      "sources": ["arxiv-robotics"]
     }
   ],
   "sources": [
     {
-      "id": "arxiv-org-api",
+      "id": "arxiv-robotics",
       "name": "arXiv cs.RO",
-      "kind": "rss",
-      "url": "https://export.arxiv.org/api/query?search_query=cat:cs.RO&max_results=20",
+      "kind": "arxiv",
+      "parser": "cs.RO",
       "tier": 2,
       "bucketHint": "research"
     }

@@ -8,6 +8,7 @@
  */
 import type { Store } from '../core/ports/store'
 import type { Source } from '../core/domain/types'
+import { topicNameError } from './topics'
 
 const SEEDED_KEY = 'topics.videoSeeded'
 export const VIDEO_TOPIC_ID = 'youtube'
@@ -49,6 +50,10 @@ export function videoTopicSeeded(store: Store): boolean {
 /** 返回本次新建并挂到主题的源数量；已执行过返回 0 */
 export function seedVideoTopic(store: Store): number {
   if (videoTopicSeeded(store)) return 0
+  if (topicNameError({ id: VIDEO_TOPIC_ID, name: VIDEO_TOPIC_NAME }, store.topics.list())) {
+    store.settings.set(SEEDED_KEY, true)
+    return 0
+  }
   const existing = store.sources.list()
   const byChannel = new Map(existing.map((s) => [s.channelId, s]))
   const byId = new Map(existing.map((s) => [s.id, s]))

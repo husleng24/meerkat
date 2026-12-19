@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { TopicPayload } from '../lib/ipc-types'
+import type { CreateTopicResult } from '../lib/useTopics'
 
 interface Props {
   /** 全部主题，按创建顺序平铺；领域不再是一层可见的导航 */
@@ -7,8 +8,7 @@ interface Props {
   activeTopic: string
   onPickTopic: (id: string) => void
   topicsAvailable: boolean
-  /** 就地新建主题；返回新主题 id 或 null */
-  onCreateTopic?: (input: { id: string; name: string }) => Promise<string | null>
+  onCreateTopic?: (input: { id: string; name: string }) => Promise<CreateTopicResult>
 }
 
 /**
@@ -23,18 +23,28 @@ export function Sidebar({
 }: Props): React.JSX.Element {
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState('')
+  const [error, setError] = useState('')
+  const editor = useRef<HTMLInputElement>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  const closeEditor = (): void => {
+    setCreating(false)
+    setSubmitting(false)
+    setDraft('')
+    setError('')
+  }
 
   const submit = async (): Promise<void> => {
+    const input = editor.current
     const name = draft.trim()
-    if (!name || !onCreateTopic) return
-    try {
-      const id = await onCreateTopic({ id: `t-${Date.now().toString(36)}`, name })
-      if (id) onPickTopic(id)
-    } finally {
-      // 创建失败、请求超时、或用户已经点到别处，都不能把输入框留在原地
-      setCreating(false)
-      setDraft('')
-    }
+    if (!input || !name || !onCreateTopic || submitting) return
+    setSubmitting(true)
+    const result = await onCreateTopic({ id: `t-${Date.now().toString(36)}`, name })
+    if (editor.current !== input) return
+    setSubmitting(false)
+    if (!result.ok) return setError(result.error)
+    closeEditor()
+    onPickTopic(result.id)
   }
 
   const topicButton = (t: TopicPayload): React.JSX.Element => {
@@ -91,21 +101,16 @@ export function Sidebar({
 
         {creating ? (
           <input
+            ref={editor}
             autoFocus
+            readOnly={submitting}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => { setDraft(e.target.value); setError('') }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void submit()
-              if (e.key === 'Escape') {
-                setCreating(false)
-                setDraft('')
-              }
+              if (e.key === 'Escape') closeEditor()
             }}
-            onBlur={() => {
-              // 点击侧栏其他地方等于放弃这次输入；不要把空输入框留在界面上
-              setCreating(false)
-              setDraft('')
-            }}
+            onBlur={closeEditor}
             placeholder="主题名，回车创建"
             className="mt-1 w-full rounded-lg border border-accent/40 bg-white px-2 py-1 text-[12px] outline-none"
           />
@@ -119,6 +124,7 @@ export function Sidebar({
             </button>
           )
         )}
+        {error && <p role="alert" className="px-2 py-1 text-[11px] text-alert">创建失败，{error}</p>}
       </div>
     </aside>
   )

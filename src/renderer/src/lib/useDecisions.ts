@@ -1,92 +1,121 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DecisionNotePayload } from './ipc-types'
+import type { ParsedBrief } from './parseBrief'
 
-/** 每次编辑都生成新对象。即使取消后又写了相同的文字，也是另一版草稿。 */
-export interface DecisionDraft {
+interface Draft {
+  card: string
   note: string
+  error?: string
 }
 
-/** 只在当前窗口暂存。简报重排后，草稿仍跟着同主题、同日期的原始条目。 */
-export function useDecisionDrafts(topicId: string, date: string) {
-  const [drafts] = useState(() => new Map<string, DecisionDraft>())
-  return (itemId: string) => {
-    const key = JSON.stringify([topicId, date, itemId])
-    return {
-      initialDraft: drafts.get(key),
-      isCurrentDraft: (draft: DecisionDraft) => drafts.get(key) === draft,
-      onDraftChange(draft?: DecisionDraft) {
-        if (draft) drafts.set(key, draft)
-        else drafts.delete(key)
+export interface DecisionEditor {
+  decision?: DecisionNotePayload
+  draft?: Draft
+  resume: boolean
+  busy: boolean
+  open: () => void
+  edit: (note: string) => void
+  cancel: () => void
+  save: () => Promise<void>
+  remove: () => Promise<void>
+}
+
+/** One editor per item in a brief. A second citation can take over the same draft. */
+export function useDecisions(
+  brief: ParsedBrief | null,
+  idOf: (key: string) => string | undefined,
+  topicId: string,
+  date: string
+) {
+  const firstCard = useMemo(() => {
+    const first = new Map<string, string>()
+    for (const section of brief?.sections ?? []) {
+      for (const item of section.items) {
+        const id = idOf(item.key)
+        if (id && !first.has(id)) first.set(id, item.key)
       }
     }
+    return first
+  }, [brief, idOf])
+
+  const [saved, setSaved] = useState(() => new Map<string, DecisionNotePayload | undefined>())
+  const [edits, setEdits] = useState(() => ({ drafts: new Map<string, Draft>(), writing: new Set<string>() }))
+  const latest = useRef(edits)
+
+  // Event handlers must see pending writes even before React renders the next snapshot.
+  function publish(change: Partial<typeof edits>) {
+    latest.current = { ...latest.current, ...change }
+    setEdits(latest.current)
   }
-}
-
-export interface DecisionsApi {
-  of: (itemId: string | undefined) => DecisionNotePayload | undefined
-  save: (itemId: string, note: string) => Promise<{ ok: boolean; error?: string }>
-  remove: (itemId: string) => Promise<void>
-  count: number
-}
-
-/**
- * 已读/收藏之外的个人判断。
- *
- * 批量取：一屏 20 条，逐条 IPC 会把主进程打满；只对当前简报里能映射到
- * 条目 id 的内容取判断，映射失败就当作没写过——和 flags 的降级一致。
- */
-export function useDecisions(itemIds: string[]): DecisionsApi {
-  const key = useMemo(() => [...new Set(itemIds)].sort().join('|'), [itemIds])
-  const ids = useMemo(() => (key ? key.split('|') : []), [key])
-  const [byItem, setByItem] = useState<Record<string, DecisionNotePayload>>({})
 
   useEffect(() => {
     const api = window.meerkat?.decisions
-    if (!api || ids.length === 0) {
-      setByItem({})
-      return
-    }
+    setSaved(new Map())
+    if (!api || !firstCard.size) return
     let cancelled = false
-    void api
-      .list(ids)
-      .then((rows) => {
-        if (cancelled) return
-        const next: Record<string, DecisionNotePayload> = {}
-        for (const row of rows) next[row.itemId] = row
-        setByItem(next)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
+    void api.list([...firstCard.keys()]).then(rows => {
+      if (cancelled) return
+      // Saves and deletions completed during the read take precedence over its rows.
+      const initial = rows.map(row => [row.itemId, row] as const)
+      setSaved(writes => new Map([...initial, ...writes]))
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [firstCard])
+
+  return (itemId: string, card: string): DecisionEditor => {
+    const key = JSON.stringify([topicId, date, itemId])
+    const decision = saved.get(itemId)
+    const draft = edits.drafts.get(key)
+    // Recomposition may move the item to a different card.
+    const owner = draft && idOf(draft.card) === itemId ? draft.card : firstCard.get(itemId)
+    const active = owner === card ? draft : undefined
+
+    function edit(note?: string, error?: string) {
+      const drafts = new Map(latest.current.drafts)
+      if (note === undefined) drafts.delete(key)
+      else drafts.set(key, { card, note, error })
+      publish({ drafts })
     }
-  }, [ids])
 
-  const save = useCallback(
-    async (itemId: string, note: string): Promise<{ ok: boolean; error?: string }> => {
+    async function commit(action: 'save' | 'remove') {
+      // Writes affect the persisted item across editions. Drafts are edition-local.
+      const isCurrent = () => latest.current.drafts.get(key) === active
+      if (!active || !isCurrent() || latest.current.writing.has(itemId)) return
       const api = window.meerkat?.decisions
-      if (!api) return { ok: false, error: '预览模式下不可用' }
-      const r = await api.save({ itemId, note })
-      if (r.ok && r.decision) setByItem((prev) => ({ ...prev, [itemId]: r.decision! }))
-      return r
-    },
-    []
-  )
+      if (!api) return edit(active.note, '预览模式下不可用')
+      const note = active.note.trim()
+      if (action === 'save' && !note) return edit(active.note, '写一句你的判断')
+      const failure = action === 'save' ? '保存失败' : '删除失败'
+      publish({ writing: new Set(latest.current.writing).add(itemId) })
+      try {
+        const result = action === 'save'
+          ? await api.save({ itemId, note })
+          : { ...await api.remove(itemId), decision: undefined }
+        if (!result.ok || (action === 'save' && !result.decision)) {
+          if (isCurrent()) edit(active.note, result.error ?? failure)
+          return
+        }
+        setSaved(previous => new Map(previous).set(itemId, result.decision))
+        if (isCurrent()) edit()
+      } catch {
+        if (isCurrent()) edit(active.note, failure)
+      } finally {
+        const writing = new Set(latest.current.writing)
+        writing.delete(itemId)
+        publish({ writing })
+      }
+    }
 
-  const remove = useCallback(async (itemId: string): Promise<void> => {
-    const api = window.meerkat?.decisions
-    if (!api) return
-    await api.remove(itemId)
-    setByItem((prev) => {
-      const next = { ...prev }
-      delete next[itemId]
-      return next
-    })
-  }, [])
-
-  return {
-    of: (itemId) => (itemId ? byItem[itemId] : undefined),
-    save,
-    remove,
-    count: Object.keys(byItem).length
+    return {
+      decision,
+      draft: active,
+      resume: !!draft && !active,
+      busy: edits.writing.has(itemId),
+      open: () => edit(draft?.note ?? decision?.note ?? ''),
+      edit,
+      cancel: () => edit(),
+      save: () => commit('save'),
+      remove: () => commit('remove')
+    }
   }
 }

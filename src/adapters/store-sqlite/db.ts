@@ -35,9 +35,11 @@ export function openDatabase(file: string, opts: OpenDatabaseOptions = {}): DB {
 export function migrate(db: DB): void {
   const current = db.pragma('user_version', { simple: true }) as number
   if (current < 27) db.function('report_version', { deterministic: true }, reportVersionKey)
-  if (current < 31) {
+  if (current < 32) {
     db.function('story_fact_index', (itemId: string, title: string, summary: string) =>
       JSON.stringify(factIndex(inspect({ itemId, title, summary }))))
+  }
+  if (current < 31) {
     db.function('story_update_index', (json: string) => {
       const { subject, evidence } = JSON.parse(json) as StoryUpdate
       return comparisonKey(subject ?? inspect(evidence) ?? {})

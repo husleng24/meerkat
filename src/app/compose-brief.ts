@@ -7,9 +7,9 @@
  * 还有一条降级路径：没有 key 或模型失败时，仍产出"仅聚合"简报——
  * 没有模型也要能用，这是产品的一等形态（ADR-5），不是容错补丁。
  */
-import type { BriefKind, Bucket, Item, SelectionPolicy } from '../core/domain/types'
-import { BUCKETS, BUCKET_LABEL } from '../core/domain/types'
-import { isOutputTruncated, type ComposeInput, type Composer, type TokenUsage } from '../core/ports/composer'
+import type { BriefKind, Bucket, DraftAttempt, Item, SelectionPolicy } from '../core/domain/types'
+import { BUCKETS, BUCKET_LABEL, DRAFT_FAILURE_LABEL } from '../core/domain/types'
+import type { ComposeInput, Composer, TokenUsage } from '../core/ports/composer'
 import { briefDay, briefTitle } from './brief-identity'
 import { citedItemIds, scanLinks } from './brief-selection'
 import { parseBrief } from './parse-brief'
@@ -27,15 +27,37 @@ export const PROMPT_BUCKET_LABEL: Record<Bucket, string> = {
   community: '⑨ 社区热议'
 }
 
-export interface BriefSourceStats {
-  sourceId?: string
+interface Contributor {
   name: string
-  ok: boolean
   n: number
+}
+
+export interface BriefSourceStats extends Contributor {
+  sourceId?: string
+  ok: boolean
   note: string
 }
 
-export interface ComposeBriefContext {
+export type BriefSources =
+  | { sourceStats: BriefSourceStats[]; elapsedMs?: number }
+  | { contributors: Contributor[] }
+
+export type BriefCoverage = { sourceCount: number; failedSources: number } | { reusedSources: number }
+
+export function coverageOf(input: BriefSources): BriefCoverage {
+  if ('contributors' in input) return { reusedSources: input.contributors.length }
+  return { sourceCount: input.sourceStats.length, failedSources: input.sourceStats.filter(s => !s.ok).length }
+}
+
+export function reuseNotice(sources: number, candidates: number) {
+  return `复用 ${sources} 个来源的 ${candidates} 条本地素材，未重新抓取，当前覆盖情况未知`
+}
+
+function windowLabel(ctx: ComposeBriefContext) {
+  return `${'contributors' in ctx ? '回看' : '覆盖'}最近 ${ctx.windowHours} 小时`
+}
+
+export type ComposeBriefContext = BriefSources & {
   now: number
   windowHours: number
   dateLabel: string
@@ -46,9 +68,6 @@ export interface ComposeBriefContext {
   editorialFocus?: string
   /** 选材策略：影响目标条数与板块提示 */
   policy: SelectionPolicy
-  sourceStats: BriefSourceStats[]
-  /** 本次消耗的 wall time，由调用方传 */
-  elapsedMs?: number
 }
 
 export interface BriefItem extends Item {
@@ -67,8 +86,7 @@ export interface BriefOutcome {
   kind: BriefKind
   markdown: string
   citedIds: string[]
-  /** 被拒时保存的是本地聚合版，试跑仍需记录供应商返回的实际模型。 */
-  rejectedModel?: string
+  attempt?: DraftAttempt
   /** 存在时只准本地回退，禁止替换旧稿、回填已推送或对外发送。 */
   rejection?: string
   degraded: boolean
@@ -77,8 +95,6 @@ export interface BriefOutcome {
   usage: TokenUsage
   model: string
   nItems: number
-  /** 输出被 max_tokens 截断（正文可能少了结尾） */
-  truncated: boolean
   /** 结构性问题，例如缺"今日一句" */
   issues: string[]
 }
@@ -102,7 +118,7 @@ function checkLinks(md: string, allowedUrls: Iterable<string>) {
 }
 
 function rejectionReason(truncated: boolean, links: LinkCheck, citedIds: string[]): string | undefined {
-  if (truncated) return '模型输出被截断'
+  if (truncated) return DRAFT_FAILURE_LABEL['output-limit']
   if (!links.passed) return `模型正文链接未通过校验（${links.good}/${links.total}）`
   if (!citedIds.length) return '模型正文缺少带有效来源的可读条目'
 }
@@ -122,7 +138,7 @@ function aggregate(items: BriefItem[], ctx: ComposeBriefContext, label = '仅聚
   }
 
   const lines: string[] = [`# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`, '']
-  lines.push(`> 覆盖最近 ${ctx.windowHours} 小时 · ${label}`, '')
+  lines.push(`> ${windowLabel(ctx)} · ${label}`, '')
   lines.push('---', '')
 
   for (const bucket of BUCKETS) {
@@ -143,6 +159,16 @@ function aggregate(items: BriefItem[], ctx: ComposeBriefContext, label = '仅聚
 
 /** 程序生成的编辑说明：数字一律不由模型写 */
 export function editorialBlock(ctx: ComposeBriefContext, local = false): string {
+  if ('contributors' in ctx) {
+    const total = ctx.contributors.reduce((n, s) => n + s.n, 0)
+    return [
+      '', '---', '', '<details>', '<summary>编辑说明与复用素材</summary>', '',
+      reuseNotice(ctx.contributors.length, total), '',
+      '| 来源 | 复用条数 |', '|---|---|',
+      ...ctx.contributors.map(s => `| ${s.name} | ${s.n} |`),
+      '', '</details>'
+    ].join('\n')
+  }
   const okCount = ctx.sourceStats.filter((s) => s.ok).length
   const bad = ctx.sourceStats.filter((s) => !s.ok)
   const rows = ctx.sourceStats
@@ -205,19 +231,18 @@ export async function composeBrief(
   const res = await composer.compose(toComposeInput(items, ctx), signal)
 
   if (!res.ok) {
-    const rejection = res.reason === 'no-key' ? undefined
-      : res.reason === 'empty-output' ? '模型未返回正文' : '模型成稿失败'
+    const attempt = res.reason === 'no-key' ? undefined : { model: composer.model, reason: res.reason }
+    const rejection = attempt && DRAFT_FAILURE_LABEL[attempt.reason]
     return {
       kind: rejection ? 'preview' : 'aggregate',
       ...aggregate(items, ctx, rejection && rejection + '，仅聚合原始素材'),
-      ...(rejection ? { rejection } : {}),
+      ...(attempt ? { attempt, rejection } : {}),
       degraded: true,
       degradedReason: `${res.reason}: ${res.detail}`,
       linkCheck: { good: 0, total: 0, rate: 0, bad: [], passed: false },
       usage: { input: 0, output: 0 },
       model: 'none',
       nItems: items.length,
-      truncated: false,
       issues: []
     }
   }
@@ -225,26 +250,27 @@ export async function composeBrief(
   const { body, linkCheck } = checkLinks(normalizedBody(res.markdown), items.map((i) => i.url))
   const { markdown, cited } = formatModelDraft(body, ctx)
   const citedIds = citedItemIds(cited, items)
-  const truncated = isOutputTruncated(res.finishReason)
+  const truncated = res.truncated === true
   const rejection = rejectionReason(truncated, linkCheck, citedIds)
 
   // 结构性校验：模型偶尔会漏掉结尾段（实测被 max_tokens 截断时最容易发生）
   const issues: string[] = []
-  if (truncated) issues.push('输出被 max_tokens 截断，正文可能不完整')
   if (!/今日一句/.test(body)) issues.push('缺少「今日一句」段')
   if (!/三句话速览/.test(body)) issues.push('缺少「三句话速览」段')
 
   return {
     kind: rejection ? 'preview' : 'model',
     ...(rejection
-      ? { ...aggregate(items, ctx, rejection + '，仅聚合原始素材'), rejection, rejectedModel: res.model, degradedReason: rejection }
+      ? {
+          ...aggregate(items, ctx, rejection + '，仅聚合原始素材'), rejection, degradedReason: rejection,
+          attempt: { model: res.model, reason: truncated ? 'output-limit' : 'rejected' }
+        }
       : { markdown: markdown + editorialBlock(ctx), citedIds }),
     degraded: !!rejection,
     linkCheck,
     usage: res.usage,
     model: rejection ? 'none' : res.model,
     nItems: items.length,
-    truncated,
     issues
   }
 }
@@ -273,10 +299,10 @@ function formatModelDraft(body: string, ctx: ComposeBriefContext) {
   }
 
   const title = `# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`
-  const meta =
-    `> 覆盖最近 ${ctx.windowHours} 小时 · ` +
-    `${ctx.sourceStats.filter((s) => s.ok).length} 个信息源 · ` +
-    `精选 ${cards.length} 条 · ${ctx.dateLabel} ${briefDay(ctx.now).time}`
+  const sources = 'contributors' in ctx
+    ? `复用 ${ctx.contributors.length} 个来源`
+    : `${ctx.sourceStats.filter(s => s.ok).length} 个信息源`
+  const meta = `> ${windowLabel(ctx)} · ${sources} · 精选 ${cards.length} 条 · ${ctx.dateLabel} ${briefDay(ctx.now).time}`
 
   const markdown = [title, '', meta, '', body].join('\n').replace(/\n{3,}/g, '\n\n').trim()
   return { markdown, cited }

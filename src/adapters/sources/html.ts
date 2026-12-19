@@ -7,7 +7,7 @@
  *  1. 用宽松正则 + 形状匹配，不用精确的 DOM 路径
  *  2. 解析不出内容返回空数组而不是抛错，让上游按"该源本次 0 条"处理
  */
-import type { RawItem, Source } from '../../core/domain/types'
+import { DEFAULT_HF_PAPERS_URL, type RawItem, type Source } from '../../core/domain/types'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
 import { httpGet } from '../http/client'
 import { cleanHtml } from '../../core/pipeline/text'
@@ -118,7 +118,7 @@ export const hfPapersFetcher: Fetcher = {
   async fetch(source: Source, ctx: FetchContext): Promise<FetchResult> {
     const started = Date.now()
     try {
-      const res = await httpGet(source.url ?? 'https://huggingface.co/papers', {
+      const res = await httpGet(source.url ?? DEFAULT_HF_PAPERS_URL, {
         ...(ctx.signal ? { signal: ctx.signal } : {})
       })
       const items = parseHfPapers(res.body, ctx.now, 8)

@@ -111,6 +111,13 @@ describe('首启引导：选方向', () => {
     expect(el.textContent).toContain('第一份简报好了')
   })
 
+  it('成功页显示任务返回的简报日期，不取设备日期', async () => {
+    const props = baseProps({ startRun: vi.fn().mockResolvedValue({ ...okPayload, date: '2026-11-02' }) })
+    const el = await render(<Onboarding {...props} />)
+    await click(el, '生成第一份简报')
+    expect(el.textContent).toContain('2026-11-02')
+  })
+
   it('成功页以主进程的实际说明为准', async () => {
     const notice = '覆盖不全，请稍后重试'
     const props = baseProps({

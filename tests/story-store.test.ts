@@ -6,6 +6,7 @@ import { expect, it, onTestFinished } from 'vitest'
 import { MIGRATIONS } from '../src/adapters/store-sqlite/schema'
 import { reportVersionKey } from '../src/core/pipeline/change'
 import { createStore } from '../src/adapters/store-sqlite/store'
+import { refreshStories } from '../src/app/story-tracking'
 import type { Item, Story, StoryUpdate } from '../src/core/domain/types'
 
 const story: Story = {
@@ -163,7 +164,7 @@ it('升级 v29 根据原文还原摘要版本，已关联的撤回保留原先�
   const store = createStore(file)
   try {
     const read = (version: string) => store.stories.comparison('track', {
-      subjects: [{ version, scope: '自托管' }], targetIds: [], reportIds: []
+      subjects: [{ version, scope: '自托管' }], targetIds: [], reportUrls: []
     })
     expect(read('3.8')).toMatchObject({
       known: [{ summary: '3.8 自托管正式版已支持 SAML 登录' }],
@@ -265,6 +266,33 @@ it('同一素材在多个跟踪中的对比基线相互独立，较早的批次�
   }
 })
 
+it('重启后保留被同址新版本替换的静默撤回，明确恢复后才再提醒', () => {
+  const file = tempFile()
+  const store = seed(file)
+  const report = (at: number, summary: string, publishedAt: number, id = 'post') => ({
+    ...article, id, title: 'Orbit 自托管公告', url: 'https://example.org/' + id, summary, fetchedAt: at, publishedAt
+  })
+  function ingest(db: ReturnType<typeof createStore>, item: Item) {
+    db.items.upsertMany([item])
+    return refreshStories(db, { topicId: 'ai', now: item.fetchedAt, itemIds: [item.id] })[0]!.updates
+  }
+  try {
+    store.stories.update(story.id, { watch: { mode: 'condition', condition: '自托管正式版支持 SAML' } })
+    expect(ingest(store, report(10, '3.8 已停止支持 SAML', 6))).toEqual([])
+    expect(ingest(store, report(11, '3.9 已支持 SAML', 7))).toHaveLength(1)
+  } finally {
+    store.close()
+  }
+  const reopened = createStore(file)
+  try {
+    expect(ingest(reopened, report(12, '3.8 已支持 SAML', 5, 'late'))).toEqual([])
+    expect(ingest(reopened, report(13, '3.8 恢复支持 SAML', 9))).toHaveLength(1)
+    expect(reopened.stories.updates(story.id)).toHaveLength(2)
+  } finally {
+    reopened.close()
+  }
+})
+
 it('重启后保留同一条目各版本的进展和撤回对象，按同一批次重放不会增加记录', () => {
   const file = tempFile()
   const store = seed(file)
@@ -283,11 +311,11 @@ it('重启后保留同一条目各版本的进展和撤回对象，按同一批�
   const reopened = createStore(file)
   try {
     const { stories } = reopened
-    const { history } = stories.comparison(story.id, { subjects: [{}], targetIds: [], reportIds: ['a'] })
+    const { history } = stories.comparison(story.id, { subjects: [{}], targetIds: [], reportUrls: [article.url] })
     expect(history.map(row => row.subject?.version)).toEqual(['3.9', '3.8'])
     for (const row of history) stories.addUpdate(row)
     expect(stories.updates(story.id)).toEqual(history)
-    const byVersion = stories.comparison(story.id, { subjects: [{ version: '3.8' }], targetIds: [], reportIds: [] })
+    const byVersion = stories.comparison(story.id, { subjects: [{ version: '3.8' }], targetIds: [], reportUrls: [] })
     expect(byVersion.history).toEqual([history[1]])
   } finally {
     reopened.close()

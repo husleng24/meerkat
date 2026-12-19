@@ -139,6 +139,27 @@ describe('评论面板的会话归属', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('主题未覆盖当前来源')
   })
 
+  it('失败后保留原输入，成功后清除已发送的草稿，保留等待期间的新输入', async () => {
+    const chat = bridge()
+    await render()
+    await act(async () => host.querySelector('button')!.click())
+    await type('我的问题')
+    chat.send.mockResolvedValueOnce({ ok: false, error: '模型未配置' })
+    await act(async () => button('发送').click())
+    expect(input().value).toBe('我的问题')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('模型未配置')
+    await act(async () => button('发送').click())
+    expect(input().value).toBe('')
+
+    const reply = Promise.withResolvers<{ ok: boolean }>()
+    chat.send.mockReturnValueOnce(reply.promise)
+    await type('下一轮')
+    await act(async () => button('发送').click())
+    await type('新草稿')
+    await act(async () => reply.resolve({ ok: true }))
+    expect(input().value).toBe('新草稿')
+  })
+
   it('仅当前评论串收到新进展时刷新，保留草稿并忽略切换后迟到的刷新', async () => {
     const chat = bridge()
     await render()

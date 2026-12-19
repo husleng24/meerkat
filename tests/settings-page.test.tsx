@@ -59,7 +59,7 @@ afterEach(async () => {
 async function show(topicId: string) {
   await act(async () => root.render(
     <SettingsPage topicId={topicId} topics={topics} domains={[{ id: 'ai', name: 'AI', createdAt: 1, topicCount: 2 }]}
-      onPickTopic={vi.fn()} onTopicsChanged={vi.fn()} onDomainsChanged={vi.fn()}
+      onPickTopic={vi.fn()} onCreateTopic={vi.fn()} onTopicsChanged={vi.fn()} onDomainsChanged={vi.fn()}
       onCreateDomain={vi.fn()} onRenameDomain={vi.fn()} onRemoveDomain={vi.fn()} />
   ))
 }

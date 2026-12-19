@@ -8,8 +8,8 @@
  * 一旦泄露一次，这个功能就永久失去信任。
  */
 import type { ProviderId } from '../core/chat/providers'
-import type { Brief, BriefKind, Source } from '../core/domain/types'
-import { briefKind } from './brief-trace'
+import type { Brief, BriefKind, DraftAttempt, Source } from '../core/domain/types'
+import { briefKind, parseBriefTrace } from './brief-trace'
 
 export interface RunSummary {
   startedAt: number
@@ -47,7 +47,12 @@ export interface DiagnosticBundle {
   schedule: Record<string, unknown>
   model: {
     configured: DiagnosticInput['configuredModel']
-    latestBrief: { kind: BriefKind; model: string | null } | null
+    latestBrief: {
+      kind: BriefKind
+      call: 'attempted' | 'skipped' | 'unknown'
+      model: string | null
+      reason?: DraftAttempt['reason']
+    } | null
   }
   runs: Array<Record<string, unknown>>
   sources: {
@@ -89,11 +94,25 @@ export function redactPath(p: string, homeDir: string): string {
   return redact(p)
 }
 
+function latestGeneration(
+  brief: DiagnosticInput['latestBrief'],
+  sanitize: (value: string) => string
+): DiagnosticBundle['model']['latestBrief'] {
+  if (!brief) return null
+  const trace = parseBriefTrace(brief.irJson)
+  const kind = briefKind(brief, trace)
+  const attempt = trace?.attempt
+  if (kind === 'model' || attempt) {
+    const model = (attempt?.model ?? brief.model).trim()
+    return { kind, call: 'attempted', model: model ? sanitize(model) : null, ...(attempt ? { reason: attempt.reason } : {}) }
+  }
+  // A legacy local model label alone cannot distinguish a preview from a skipped call.
+  return { kind, call: trace?.kind && kind !== 'preview' ? 'skipped' : 'unknown', model: null }
+}
+
 export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
   const sanitize = (text: string) => redactPath(text, input.homeDir)
   const { configuredModel, latestBrief } = input
-  const kind = latestBrief && briefKind(latestBrief)
-  const model = kind === 'model' ? latestBrief?.model.trim() : undefined
   const failing = input.sources.filter((s) => s.failStreak >= 3)
   const degraded = input.sources.filter((s) => s.failStreak > 0 && s.failStreak < 3)
   const ok = input.sources.filter((s) => s.failStreak === 0 && s.lastOkAt !== undefined)
@@ -120,7 +139,7 @@ export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
       configured: configuredModel
         ? { provider: configuredModel.provider, model: sanitize(configuredModel.model) }
         : null,
-      latestBrief: kind ? { kind, model: model ? sanitize(model) : null } : null
+      latestBrief: latestGeneration(latestBrief, sanitize)
     },
     runs: input.runs.map((r) => ({
       startedAt: new Date(r.startedAt).toISOString(),

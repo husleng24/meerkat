@@ -22,7 +22,7 @@ export async function dryRunPrompt(
     if (!systemMd.trim()) return { ok: false, error: '提示词不能为空' }
 
     const { out, maxTokens } = await composePrepared(store, deps, prepared, systemMd)
-    const itemIds = prepared.items.map((item) => item.id)
+    const itemIds = prepared.materials.items.map((item) => item.id)
     return {
       ok: true,
       result: {
@@ -34,7 +34,7 @@ export async function dryRunPrompt(
         trial: {
           fingerprint: createHash('sha256').update(systemMd).digest('hex'),
           draft: systemMd !== base.systemMd,
-          model: out.rejectedModel ?? (out.rejection ? deps.compose?.model ?? out.model : out.model),
+          model: out.attempt?.model ?? out.model,
           maxTokens,
           itemIds
         },
@@ -49,7 +49,7 @@ export async function dryRunPrompt(
           linkRate: Math.round(out.linkCheck.rate * 100),
           sections: out.markdown.split('\n').filter((l) => /^##\s/.test(l)).length,
           chars: out.markdown.length,
-          truncated: out.truncated ? 1 : 0
+          truncated: out.attempt?.reason === 'output-limit' ? 1 : 0
         }
       }
     }

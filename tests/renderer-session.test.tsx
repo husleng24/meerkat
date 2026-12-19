@@ -13,7 +13,7 @@ function edition(topicId = 'a', createdAt = 1): BriefPayload {
   const id = topicId + createdAt
   const url = 'https://example.org/' + id
   return {
-    topicId, createdAt, date: '2026-12-17', model: 'test', urlToId: { [url]: id },
+    topicId, createdAt, revision: id, date: '2026-12-17', kind: 'model', model: 'test', urlToId: { [url]: id },
     markdown: '# 测试简报 · 2026-12-17\n\n## ① 模型与产品发布\n\n- **文章' + id + '** 这是测试正文。[报道](' + url + ')'
   }
 }
@@ -43,11 +43,15 @@ function desktop() {
 let api: ReturnType<typeof desktop>
 let root: Root
 let host: HTMLDivElement
+const scrollIntoView = HTMLElement.prototype.scrollIntoView
+const scrollTo = HTMLElement.prototype.scrollTo
 
 beforeEach(() => {
   history.replaceState(null, '', '/')
   localStorage.clear()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+  HTMLElement.prototype.scrollTo = vi.fn()
   api = desktop()
   vi.stubGlobal('meerkat', api)
   host = document.createElement('div')
@@ -58,6 +62,8 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
+  HTMLElement.prototype.scrollIntoView = scrollIntoView
+  HTMLElement.prototype.scrollTo = scrollTo
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -85,6 +91,183 @@ async function draft(note = '草稿甲'): Promise<void> {
   })
 }
 
+describe('主题选择', () => {
+  async function createFromSidebar(name: string) {
+    await click('新建主题')
+    const input = host.querySelector<HTMLInputElement>('input[placeholder="主题名，回车创建"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, name)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  }
+
+  it('侧栏连续创建后，乱序刷新既不撤销后一次创建也不覆盖用户主动切换', async () => {
+    const existing = await api.topics.list()
+    const first = Promise.withResolvers<typeof existing>()
+    const second = Promise.withResolvers<typeof existing>()
+    const list = vi.fn().mockResolvedValueOnce(existing).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const create = vi.fn().mockResolvedValueOnce({ ok: true, id: 'one' }).mockResolvedValueOnce({ ok: true, id: 'two' })
+    Object.assign(api.topics, { list, create })
+    await render()
+    await createFromSidebar('第一项')
+    expect(localStorage.getItem('meerkat.topic')).toBe('one')
+    await createFromSidebar('第二项')
+    await act(async () => first.resolve([...existing, { ...existing[0]!, id: 'one' }]))
+    expect(localStorage.getItem('meerkat.topic')).toBe('two')
+    await click('主题b')
+    await act(async () => second.resolve([...existing, { ...existing[0]!, id: 'one' }, { ...existing[0]!, id: 'two' }]))
+    expect(localStorage.getItem('meerkat.topic')).toBe('b')
+  })
+
+  it('侧栏创建遇到 ID 冲突时不选中已有主题', async () => {
+    const create = vi.fn().mockResolvedValue({ ok: false, error: '主题已存在' })
+    Object.assign(api.topics, { create })
+    await render()
+    await createFromSidebar('新主题')
+    expect(create).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('meerkat.topic')).toBe('a')
+    expect(host.textContent).toContain('创建失败')
+  })
+
+  it('创建响应尚未返回就切走时，不重复提交或抢回选择', async () => {
+    const pending = Promise.withResolvers<{ ok: boolean; id: string }>()
+    const existing = await api.topics.list()
+    const list = vi.fn().mockResolvedValueOnce(existing).mockResolvedValue([...existing, { ...existing[0]!, id: 'new' }])
+    const create = vi.fn().mockReturnValue(pending.promise)
+    Object.assign(api.topics, { create, list })
+    await render()
+    await createFromSidebar('新主题')
+    const input = host.querySelector<HTMLInputElement>('input[placeholder="主题名，回车创建"]')!
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      input.blur()
+    })
+    await click('主题b')
+    await act(async () => pending.resolve({ ok: true, id: 'new' }))
+    expect(create).toHaveBeenCalledOnce()
+    expect(localStorage.getItem('meerkat.topic')).toBe('b')
+  })
+
+  async function createFromSettings() {
+    const input = host.querySelector<HTMLInputElement>('input[placeholder^="新主题名"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '芯片')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('新建主题')
+  }
+
+  it('设置中正在创建时禁止重复提交，响应返回后尊重用户后选的主题', async () => {
+    history.replaceState(null, '', '#settings')
+    const pending = Promise.withResolvers<{ ok: boolean; id: string }>()
+    const existing = await api.topics.list()
+    const list = vi.fn().mockResolvedValueOnce(existing).mockResolvedValue([...existing, { ...existing[0]!, id: 'new' }])
+    const create = vi.fn().mockReturnValue(pending.promise)
+    Object.assign(api.topics, { list, create })
+    await render()
+    await createFromSettings()
+    await click('新建主题')
+    await click('主题b')
+    await act(async () => pending.resolve({ ok: true, id: 'new' }))
+    expect(localStorage.getItem('meerkat.topic')).toBe('b')
+    expect(create).toHaveBeenCalledOnce()
+  })
+
+  it('设置中创建主题时，旧列表和迟到的刷新都不能把来源写回原主题', async () => {
+    history.replaceState(null, '', '#settings')
+    const existing = await api.topics.list()
+    const old = Promise.withResolvers<typeof existing>()
+    const updated = Promise.withResolvers<typeof existing>()
+    const list = vi.fn().mockResolvedValueOnce(existing).mockReturnValueOnce(old.promise).mockReturnValueOnce(updated.promise)
+    const create = vi.fn(async ({ id }: { id: string; name: string }) => ({ ok: true, id, sourceCount: 1 }))
+    const sourceIds = vi.fn(async () => ['s'])
+    const setSources = vi.fn(async () => ({ ok: true }))
+    Object.assign(api.topics, { list, create, sourceIds, setSources })
+    api.sources.list = vi.fn().mockResolvedValue([{ id: 's', name: '示例源', bucketHint: 'product', kind: 'rss', enabled: true }])
+    await render()
+    await act(async () => api.emitBriefUpdated())
+    await createFromSettings()
+    const created = create.mock.calls[0]![0]
+    expect(localStorage.getItem('meerkat.topic')).toBe(created.id)
+    await act(async () => old.resolve(existing))
+    expect(sourceIds).toHaveBeenLastCalledWith(created.id)
+    await act(async () => updated.resolve([...existing, { ...existing[0]!, ...created }]))
+    await click('全不选')
+    expect(setSources.mock.calls).toEqual([[{ topicId: created.id, sourceIds: [] }]])
+  })
+
+  it('刷新失败保留选择，仅在最新列表确认主题已删除后回退并记住新选择', async () => {
+    localStorage.setItem('meerkat.topic', 'b')
+    const existing = await api.topics.list()
+    api.topics.list = vi.fn().mockResolvedValueOnce(existing).mockRejectedValueOnce(new Error('暂不可用'))
+      .mockResolvedValueOnce(existing.slice(0, 1))
+    await render()
+    await act(async () => api.emitBriefUpdated())
+    expect(api.briefLatest).toHaveBeenLastCalledWith('b')
+    await act(async () => api.emitBriefUpdated())
+    expect(api.briefLatest).toHaveBeenLastCalledWith('a')
+    expect(localStorage.getItem('meerkat.topic')).toBe('a')
+  })
+})
+
+describe('简报的期次与类型', () => {
+  it('报头和对话使用期次日期；同日重写刷新过期提示，重复通知不重开会话', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T16:00Z'))
+    localStorage.setItem('meerkat.topic', 'a')
+    localStorage.setItem('meerkat.chat.open', '1')
+    let version = 1
+    api.briefLatest.mockImplementation(async () => {
+      const data = edition('a', version)
+      return { ...data, createdAt: 1, markdown: data.markdown.replace('测试简报', '模型观察 2026-10-19（周一） 简报') }
+    })
+    const ensure = vi.fn(async ({ topicId, briefDate }) => ({
+      id: 'thread', scope: 'brief', topicId, briefDate, model: 'test', briefStale: version > 1
+    }))
+    Object.assign(api, { chat: {
+      models: async () => [], ensure,
+      messages: async () => [{ id: 'msg', threadId: 'thread', role: 'user', content: '上一版的问题', createdAt: 1 }]
+    } })
+    await render()
+    expect(host.querySelector('header')?.textContent).toContain('2026年12月17日')
+    expect(host.querySelector('h1')?.textContent).toBe('最新简报')
+    expect(ensure).toHaveBeenCalledTimes(1)
+    expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ topicId: 'a', briefDate: '2026-12-17' }))
+    expect(host.textContent).not.toContain('历史回答可能对不上')
+    version++
+    await act(async () => api.emitBriefUpdated())
+    expect(host.textContent).toContain('历史回答可能对不上')
+    expect(host.textContent).toContain('上一版的问题')
+    await act(async () => api.emitBriefUpdated())
+    expect(ensure).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['incomplete', 'none', 'short', 'no-change'])('模型名为 %s 的成稿正常阅读，历史页显示模型名', async (model) => {
+    const current = { ...edition(), model, kind: 'model' as const }
+    api.briefLatest.mockResolvedValue(current)
+    Object.assign(api, { briefList: async () => [{ ...current, summary: '历史稿' }] })
+    await render()
+    expect(host.querySelector('article')?.textContent).toContain('文章a1')
+    expect(host.textContent).not.toContain('去设置接模型')
+    await click('历史简报')
+    const row = Array.from(host.querySelectorAll('button')).find(el => el.textContent?.includes('历史稿'))
+    expect(row?.textContent).toContain('当前')
+    expect(row?.textContent).toContain(model)
+  })
+
+  it('上一期无变化不代表今天无变化，仍可重新检查', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T16:00Z'))
+    const previous = { ...edition(), kind: 'no-change' as const, model: 'no-change' }
+    api.briefLatest.mockResolvedValue(previous)
+    await render()
+    expect(host.querySelector('h1')?.textContent).toContain('当天没有值得改变判断的变化')
+    expect(host.textContent).not.toContain('明天再看')
+    expect(host.textContent).not.toContain('检查了 1 个信息源')
+    expect(Array.from(host.querySelectorAll('dd'), el => el.textContent)).toEqual(['—', '—', '—'])
+    expect(host.textContent).toContain('重新检查')
+  })
+})
+
 describe('简报的阅读状态', () => {
   it('历史证据仍能查看和打开原文，失效条目不提供收藏、隐藏、评论或判断入口', async () => {
     const url = 'https://example.org/a1'
@@ -99,19 +282,21 @@ describe('简报的阅读状态', () => {
   })
 
   it.each(['short', 'test', 'incomplete', 'no-change', 'missing'])('回看 %s 历史稿不提供当日采集入口，回到最新仍能重新检查', async (model) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T01:00Z'))
     const date = '2026-12-16'
     const trace = makeTrace({ failedSources: 1, notice: '抓取不完整' })
     const current = { ...edition(), trace }
-    const noChange = model === 'no-change'
+    const kind = model === 'test' || model === 'missing' ? 'model' : model
+    const noChange = kind === 'no-change'
     const historical = {
-      ...current, date, model, noChange, trace: noChange ? makeTrace({ noChange }) : trace,
+      ...current, date, model, kind, trace: noChange ? makeTrace({ noChange }) : trace,
       markdown: noChange ? '' : current.markdown
     }
     api.briefLatest.mockResolvedValue(current)
     const runNow = vi.fn(async () => ({ ok: true }))
     Object.assign(api, {
       briefByDate: async () => model === 'missing' ? null : historical,
-      briefList: async () => [{ date, createdAt: 1, model, linkCheck: '', chars: 40, summary: '旧简报' }],
+      briefList: async () => [{ date, createdAt: 1, model, kind, linkCheck: '', chars: 40, summary: '旧简报' }],
       runNow
     })
     history.replaceState(null, '', '#timeline')
@@ -136,6 +321,82 @@ describe('简报的阅读状态', () => {
     expect(host.querySelector('h1')?.textContent).toBe('今日简报')
     await click('重新检查')
     expect(runNow.mock.calls).toEqual([['a']])
+  })
+
+  it('同一条目在两张卡片间共享一个编辑器，旧卡片不能写回过期草稿', async () => {
+    const first = edition()
+    api.briefLatest.mockResolvedValue({
+      ...first, markdown: first.markdown + '\n\n- **同一报道的补充** 第二段内容。[报道](https://example.org/a1)'
+    })
+    await render()
+    const cards = host.querySelectorAll('article')
+    expect(cards).toHaveLength(2)
+    await draft('第一张输入')
+    expect(cards[0]!.querySelector('textarea')?.value).toBe('第一张输入')
+    const staleSave = [...cards[0]!.querySelectorAll('button')].find(b => b.textContent === '保存判断')!
+    const resume = [...cards[1]!.querySelectorAll('button')].find(b => b.textContent?.includes('继续编辑'))
+    expect(resume).toBeDefined()
+    await act(async () => resume!.click())
+    expect(cards[0]!.querySelector('textarea')).toBeNull()
+    expect(cards[1]!.querySelector('textarea')?.value).toBe('第一张输入')
+    await draft('第二张更新')
+    await click('保存判断')
+    await act(async () => staleSave.click())
+    expect(api.decisions.save.mock.calls).toEqual([[{ itemId: 'a1', note: '第二张更新' }]])
+    expect(editor()).toBeNull()
+    for (const card of cards) expect(card.textContent).toContain('第二张更新')
+  })
+
+  it('保存中拒绝重复写入，失败保留草稿供重试', async () => {
+    const pending = Promise.withResolvers<void>()
+    api.decisions.save.mockImplementationOnce(async () => {
+      await pending.promise
+      throw new Error('写入失败')
+    })
+    await render()
+    await draft()
+    await click('保存判断')
+    await act(async () => {
+      editor()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    })
+    expect(api.decisions.save).toHaveBeenCalledTimes(1)
+    await act(async () => pending.resolve())
+    expect(host.textContent).toContain('保存失败')
+    expect(editor()?.value).toBe('草稿甲')
+    await click('保存判断')
+    expect(editor()).toBeNull()
+    expect(host.querySelector('article')?.textContent).toContain('草稿甲')
+  })
+
+  it('迟到的初次读取不能覆盖已完成的判断写入', async () => {
+    const pending = Promise.withResolvers<never[]>()
+    api.decisions.list = () => pending.promise
+    await render()
+    await draft()
+    await click('保存判断')
+    await act(async () => pending.resolve([]))
+    expect(editor()).toBeNull()
+    expect(host.querySelector('article')?.textContent).toContain('草稿甲')
+  })
+
+  it('重排后按条目而非卡片位置找回草稿，删除失败时原判断和编辑文本都保留', async () => {
+    const first = edition()
+    await render()
+    await draft()
+    api.briefLatest.mockResolvedValue({
+      ...first, createdAt: 2, markdown: first.markdown.replace('- **文章', '- **新增报道** 预告。\n\n- **文章')
+    })
+    await act(async () => api.emitBriefUpdated())
+    expect(host.querySelectorAll('article')[1]!.querySelector('textarea')?.value).toBe('草稿甲')
+    await click('保存判断')
+    Object.assign(api.decisions, { remove: async () => ({ ok: false, error: '删除被拒绝' }) })
+    await click('编辑')
+    await draft('修改内容')
+    await click('删除')
+    expect(host.textContent).toContain('删除被拒绝')
+    expect(editor()?.value).toBe('修改内容')
+    await click('取消')
+    expect(host.querySelectorAll('article')[1]!.textContent).toContain('草稿甲')
   })
 
   it.each(['继续输入', '切换主题后输入', '取消后重新输入'])('旧判断保存完成不清除新草稿（%s）', async (scenario) => {
@@ -178,7 +439,7 @@ describe('简报的阅读状态', () => {
 
   it('部分失败时显示覆盖说明和重新检查入口，没有新候选也不报无变化', async () => {
     const trace = makeTrace({ sourceCount: 10, failedSources: 9 })
-    api.briefLatest.mockResolvedValue({ ...edition(), model: 'incomplete', trace })
+    api.briefLatest.mockResolvedValue({ ...edition(), model: 'incomplete', kind: 'incomplete', trace })
     await render()
     expect(host.textContent).toContain('9 个抓取失败')
     expect(host.textContent).toContain('重新检查')

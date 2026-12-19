@@ -16,9 +16,8 @@ import { fetchSource } from '../adapters/sources'
 import { dedupeAll } from '../core/pipeline/dedupe'
 import { createChatComposer, createNoopComposer } from '../adapters/llm/chat-composer'
 import { createProviderInstance, type ComposeTarget } from './providers'
-import { composeBrief, type BriefItem, type BriefSourceStats } from '../app/compose-brief'
+import { composeBrief, coverageOf, type BriefItem, type BriefSources } from '../app/compose-brief'
 import { allSourcesFailed, localBrief } from '../app/no-change'
-import { indexEntityItems } from '../app/entities'
 import { briefDay, briefTitle } from '../app/brief-identity'
 import { runCollect, COLLECT_DEFAULTS, type CollectProgress, type CollectResult } from '../app/run-collect'
 import { filterAlreadyBriefed } from '../app/brief-selection'
@@ -38,10 +37,8 @@ export interface DailyDeps {
   promptText: string
 }
 
-export interface DailyOutcome extends Publication {
-  /** collect：真的抓了一轮；recompose：只用库里已有素材重新成稿 */
-  kind: 'collect' | 'recompose'
-  collect: CollectResult
+interface EditionOutcome extends Publication {
+  date: string
   degraded: boolean
   title: string
   /** 跨天去重丢掉的条数 */
@@ -49,6 +46,16 @@ export interface DailyOutcome extends Publication {
   /** kept 低于下限；只用于说明这期偏薄，不再改变 items */
   filterOverridden: boolean
   linkCheck: { good: number; total: number; rate: number }
+}
+
+export interface DailyOutcome extends EditionOutcome {
+  kind: 'collect'
+  collect: CollectResult
+}
+
+export interface RecomposeOutcome extends EditionOutcome {
+  kind: 'recompose'
+  reuse: ReturnType<typeof collectReusableItems>
 }
 
 /** 已推送记录保留 90 天，与 Python 原型的口径一致 */
@@ -86,8 +93,7 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
     `采集完成：${collect.nOk}/${collect.nSources} 源 · ${collect.nRaw} 原始 → ${collect.nKept} 条 · ${(collect.elapsedMs / 1000).toFixed(1)}s`
   )
 
-  // Tracking sees distinct observations. Indexing and composition use the merged articles.
-  const itemIds = collect.items.map((item) => item.id)
+  // Tracking sees distinct observations, even when composition merges articles.
   const batch = {
     topicId: topic.id, now, observedAt: collect.observedAt, itemIds: collect.itemIds, sourceStats: collect.sourceStats
   }
@@ -101,84 +107,59 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
       if (!(e instanceof StoryRefreshFailure)) break
     }
   }
-  if (collect.nOk > 0) {
-    try {
-      indexEntityItems(store, itemIds)
-    } catch (e) {
-      log('warn', `实体索引失败：${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
+
+  if (!collect.nSources) throw new Error('这个主题没有启用的信息源，先添加事实源再运行')
+  if (allSourcesFailed(collect.sourceStats)) throw new Error('所有信息源采集失败，无法判断今天是否有变化')
 
   // ── 跨天去重 ──────────────────────────────────────────
   // 去重按主题算：A 主题推过的内容，B 主题仍然该看到
   const briefed = store.items.briefedIds(now - BRIEFED_TTL_MS, topic.id)
   const filtered = filterAlreadyBriefed(collect.items, briefed)
 
-  return finishBrief(store, deps, {
-    kind: 'collect',
+  const edition = await finishBrief(store, deps, {
     topic,
     policy,
-    items: applySelectionPolicy(filtered.items, policy),
+    materials: {
+      items: applySelectionPolicy(filtered.items, policy),
+      sourceStats: collect.sourceStats,
+      elapsedMs: collect.elapsedMs
+    },
     droppedAsBriefed: filtered.dropped,
     filterOverridden: filtered.overridden,
-    collect,
     now,
     ...(opts.signal ? { signal: opts.signal } : {})
   })
+  return { kind: 'collect', collect, ...edition }
 }
 
-/**
- * 重新成稿：不抓取，直接用库里最近 48 小时的素材再让模型写一遍。
- *
- * 素材范围刻意是"今天还没被推过的 + 今天已经推过的"：
- * 今天推过的必须允许重排（这正是用户想改的那一版），昨天推过的不能再翻出来。
- */
+/** Reuse today’s eligible material without recording a collection or advancing watches. */
 export async function recomposeDaily(
   store: Store,
   deps: DailyDeps,
   opts: { topicId: string; now?: number; signal?: AbortSignal }
-): Promise<DailyOutcome> {
+): Promise<RecomposeOutcome> {
   const input = prepareRecompose(store, opts)
-  log('info', `重新成稿：复用 ${input.items.length} 条素材（不重新抓取）`)
-  return finishBrief(store, deps, input)
+  log('info', `重新成稿：复用 ${input.materials.items.length} 条素材（不重新抓取）`)
+  const edition = await finishBrief(store, deps, input)
+  return { kind: 'recompose', reuse: input.materials, ...edition }
 }
 
 /** 正式重写和试跑从相同的本地窗口与选材规则开始。 */
 export function prepareRecompose(
   store: Store,
   opts: { topicId: string; now?: number; signal?: AbortSignal; selectionPolicy?: Partial<SelectionPolicy> }
-): FinishInput {
+) {
   const now = opts.now ?? Date.now()
   const topic = store.topics.get(opts.topicId)
   if (!topic) throw new Error(`主题不存在：${opts.topicId}`)
   const policy = resolveSelectionPolicy(opts.selectionPolicy ?? topic.selectionPolicy)
 
-  const pool = collectReusableItems(store, topic.id, now, policy.windowHours)
-  pool.items = applySelectionPolicy(pool.items, policy)
-  if (pool.items.length === 0) {
-    throw new Error(`最近 ${policy.windowHours} 小时没有可用素材，先跑一次「立即采集」`)
-  }
-
-  const collect: CollectResult = {
-    runId: `recompose-${now}`,
-    nSources: pool.sourceStats.length,
-    nOk: pool.sourceStats.filter((s) => s.ok).length,
-    nRaw: pool.items.length,
-    nFiltered: 0,
-    nKept: pool.items.length,
-    items: pool.items,
-    sourceStats: pool.sourceStats,
-    elapsedMs: 0
-  }
-
   return {
-    kind: 'recompose',
+    materials: collectReusableItems(store, topic.id, now, policy),
     topic,
     policy,
-    items: pool.items,
     droppedAsBriefed: 0,
     filterOverridden: false,
-    collect,
     now,
     ...(opts.signal ? { signal: opts.signal } : {})
   }
@@ -195,45 +176,39 @@ export function collectReusableItems(
   store: Store,
   topicId: string,
   now: number,
-  windowHours: number = COLLECT_DEFAULTS.windowHours
-): { items: BriefItem[]; sourceStats: BriefSourceStats[] } {
-  const sourceIds = new Set(store.topics.sourceIds(topicId))
-  const sources = store.sources.list().filter((s) => sourceIds.has(s.id))
-  const byId = new Map(sources.map((s) => [s.id, s.name]))
+  policy = resolveSelectionPolicy(store.topics.get(topicId)?.selectionPolicy)
+) {
+  const byId = new Map(store.sources.list().map((s) => [s.id, s.name]))
 
   const staleIds = store.items.briefedIdsBefore(now - BRIEFED_TTL_MS, briefDay(now).start, topicId)
 
   // One topic's duplicate may be another topic's only source.
   const reports = store.items
-    .forTopicSince(topicId, now - windowHours * 3_600_000)
+    .forTopicSince(topicId, now - policy.windowHours * 3_600_000)
     .map((item) => ({ item, sourceName: byId.get(item.sourceId) ?? item.sourceId }))
-  const items = dedupeAll(reports).filter((it) => !staleIds.has(it.id))
+  const items = applySelectionPolicy(dedupeAll(reports).filter((it) => !staleIds.has(it.id)), policy)
 
   const counts = new Map<string, number>()
   for (const it of items) counts.set(it.sourceId, (counts.get(it.sourceId) ?? 0) + 1)
-  const sourceStats: BriefSourceStats[] = sources
-    .filter((s) => (counts.get(s.id) ?? 0) > 0)
-    .map((s) => ({ name: s.name, ok: true, n: counts.get(s.id) ?? 0, note: '' }))
+  const contributors = Array.from(counts, ([id, n]) => ({ name: byId.get(id) ?? id, n }))
 
-  return { items, sourceStats }
+  return { items, contributors }
 }
 
 interface FinishInput {
-  kind: 'collect' | 'recompose'
   topic: Topic
-  policy: ReturnType<typeof resolveSelectionPolicy>
-  items: BriefItem[]
+  policy: SelectionPolicy
+  materials: BriefSources & { items: BriefItem[] }
   droppedAsBriefed: number
   filterOverridden: boolean
-  collect: CollectResult
   now: number
   signal?: AbortSignal
 }
 
 /** 只生成和校验，试跑到此结束。预算以实际发给供应商的值为准。 */
 export async function composePrepared(store: Store, deps: DailyDeps, input: FinishInput, systemMd?: string) {
-  const { topic, items, now, collect } = input
-  const { sourceStats, elapsedMs } = collect
+  const { topic, now } = input
+  const { items, ...sources } = input.materials
   const { date, weekday } = briefDay(now)
   const ctx = {
     now,
@@ -243,13 +218,9 @@ export async function composePrepared(store: Store, deps: DailyDeps, input: Fini
     topicName: topic.name,
     policy: input.policy,
     ...(topic.editorialFocus ? { editorialFocus: topic.editorialFocus } : {}),
-    sourceStats,
-    elapsedMs
+    ...sources
   }
-  let out = localBrief(items, {
-    ...ctx, sourceCount: collect.nSources, failedSources: collect.nSources - collect.nOk,
-    droppedAsBriefed: input.droppedAsBriefed
-  })
+  let out = localBrief(items, { ...ctx, droppedAsBriefed: input.droppedAsBriefed })
   let maxTokens = 0
   if (!out) {
     const target = deps.compose
@@ -277,23 +248,16 @@ export async function composePrepared(store: Store, deps: DailyDeps, input: Fini
   return { out, maxTokens }
 }
 
-async function finishBrief(store: Store, deps: DailyDeps, input: FinishInput): Promise<DailyOutcome> {
-  const { topic, items, now, collect, kind, droppedAsBriefed, filterOverridden } = input
+async function finishBrief(store: Store, deps: DailyDeps, input: FinishInput): Promise<EditionOutcome> {
+  const { topic, materials, now, droppedAsBriefed, filterOverridden } = input
   if (input.signal?.aborted) throw new RunCancelledError('compose')
-  if (kind === 'collect' && !collect.nSources) {
-    throw new Error('这个主题没有启用的信息源，先添加事实源再运行')
-  }
-  if (allSourcesFailed(collect.sourceStats)) {
-    throw new Error('所有信息源采集失败，无法判断今天是否有变化')
-  }
 
   const { date, weekday } = briefDay(now)
   const title = briefTitle(topic.name, date, weekday)
-  const run = { kind, collect, droppedAsBriefed, filterOverridden, title }
-  const plan = preparePublication(store, kind, {
-    topicId: topic.id, date, now, items, droppedAsBriefed, filterOverridden,
-    sourceCount: kind === 'recompose' ? store.topics.sourceIds(topic.id).length : collect.nSources,
-    failedSources: collect.nSources - collect.nOk
+  const run = { date, droppedAsBriefed, filterOverridden, title }
+  const plan = preparePublication(store, {
+    topicId: topic.id, date, now, items: materials.items, droppedAsBriefed, filterOverridden,
+    ...coverageOf(materials)
   })
   if (plan.kept) {
     log('info', `未写入简报：${plan.kept.notice}`)
