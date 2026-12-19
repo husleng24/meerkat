@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { migrate } from '../src/adapters/store-sqlite/db'
 import { MIGRATIONS } from '../src/adapters/store-sqlite/schema'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
+import { bootstrapEntities } from '../src/app/entities'
 import { entityEvents, findEvent, restoreEventBindings, saveEventNote } from '../src/app/event-identity'
 import { mergeEvents, mergeHistory, splitEvent, undoMerge } from '../src/app/event-merge'
 import { storyTargets } from '../src/app/story-target'
@@ -67,6 +68,33 @@ function twoTopics() {
 }
 
 describe('事件跟踪按当前成员提醒', () => {
+  it.each([
+    ['ChatGPT', 'https://example.org/report'],
+    ['Orbit', 'https://openai.com/index/report']
+  ])('因产品或官网关联到公司后，仍按报道主体 %s 判断进展', (subject, url) => {
+    const store = createMemoryStore()
+    try {
+      bootstrapEntities(store)
+      store.sources.upsert({ id: 's', name: '公告', kind: 'rss', enabled: true, tier: 1, bucketHint: 'product', failStreak: 0 })
+      store.topics.setSources('ai', ['s'])
+      const seed = { ...release('Atlas', 1, Date.now()), title: subject + ' 发布 Atlas v1', url }
+      store.items.upsertMany([seed])
+      const [cluster] = entityEvents(store, 'openai')
+      expect(cluster?.items.map(row => row.id)).toEqual([seed.id])
+      const event = findEvent(store, cluster!.key, 'openai')!
+      const watch = startWatch(store, { itemId: seed.id, topicId: 'ai', event, watch: { mode: 'progress' } })
+      expect(watch.ok).toBe(true)
+      const now = Date.now() + 60_000
+      const right = { ...release('Atlas', 2, now), title: subject + ' 发布 Atlas v2' }
+      const wrong = { ...right, id: 'unrelated', title: 'OpenAI 发布 Atlas v3', url: 'https://example.org/unrelated' }
+      store.items.upsertMany([right, wrong])
+      const [result] = refreshStories(store, { topicId: 'ai', itemIds: [right.id, wrong.id], now })
+      expect(result!.updates).toMatchObject([{ evidence: { itemId: right.id } }])
+    } finally {
+      store.close()
+    }
+  })
+
   it('迁移只采用原绑定成员，不能凭已拆出的旧锚点或普通历史材料扩大范围', () => {
     const db = new Database(':memory:')
     try {

@@ -13,14 +13,51 @@ export function entityAliasPatterns(aliases: string[]): RegExp[] {
   )
 }
 
-/** Use the same primary text for incremental links and historical rebuilds. */
+// Publication and product ownership only affect timeline links. Watch actors keep their own aliases.
+const openaiSites = new Set([
+  'openai.com', 'www.openai.com', 'developers.openai.com', 'platform.openai.com', 'help.openai.com', 'learn.chatgpt.com'
+])
+const anthropicSites = new Set([
+  'anthropic.com', 'www.anthropic.com', 'institute.anthropic.com', 'docs.anthropic.com',
+  'claude.com', 'www.claude.com', 'platform.claude.com'
+])
+
+function publisher(link: string) {
+  let url: URL
+  try {
+    url = new URL(link)
+  } catch {
+    return
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return
+  if (openaiSites.has(url.host)) return 'openai'
+  if (anthropicSites.has(url.host)) return 'anthropic'
+  // Issue and discussion authors need not belong to the repository owner.
+  if (url.host !== 'github.com') return
+  const repo = /^\/(openai|anthropics)\/[\w.-]+(?:\/releases(?:\/.*)?|\/?)$/i.exec(url.pathname)
+  if (repo) return repo[1]!.toLowerCase() === 'openai' ? 'openai' : 'anthropic'
+}
+
+function mentionsOpenAIProduct(text: string): boolean {
+  // A bare codex can be a manuscript; GPT alone can refer to disk partitioning.
+  return /\b(?:chat ?gpt|gpt-\d+(?:\.\d+)?o?)\b/i.test(text) ||
+    /\bcodex\b[ -]*(?:(?:cli|sdk|ide|coding|agent|app|cloud|desktop)\b|编程|代码助手|桌面版|插件)/i.test(text)
+}
+
+/** Match the same primary report during collection and historical rebuilds. */
 export function entityMatcher(entities: Entity[]) {
-  const rules = entities.map(({ id, aliases }) => ({ id, aliases: entityAliasPatterns(aliases) }))
-  return (item: Pick<Item, 'title' | 'summary'>): string[] => {
+  const rules = entities.map(({ id, name, kind, aliases }) => ({
+    id,
+    aliases: entityAliasPatterns(aliases),
+    builtInCompany: kind === 'company' && name.toLowerCase() === id
+  }))
+  return (item: Pick<Item, 'title' | 'summary' | 'url'>): string[] => {
+    const owner = publisher(item.url)
     const text = `${item.title}\n${item.summary}`
     const ids: string[] = []
     for (const rule of rules) {
-      if (rule.aliases.some((a) => a.test(text))) ids.push(rule.id)
+      const related = rule.builtInCompany && (rule.id === owner || (rule.id === 'openai' && mentionsOpenAIProduct(text)))
+      if (related || rule.aliases.some((a) => a.test(text))) ids.push(rule.id)
     }
     return ids
   }

@@ -6,7 +6,7 @@ import type { ReviewedDecision, StorySummary } from '../../core/ports/store'
 import { comparisonKey, describeStoryUpdate, factIndex, storyChangeKey } from '../../core/domain/story'
 import { inspect } from '../../core/domain/story-claim'
 import type {
-  Store, SourceStore, ItemStore, BriefStore, RunStore, FlagStore, SettingsStore, SearchOptions, TopicStore,
+  Store, SourceStore, ItemStore, CollectedItem, BriefStore, RunStore, FlagStore, SettingsStore, SearchOptions, TopicStore,
   DomainStore, ChatStore, StoryStore, StoryPatch, VideoStore, DecisionStore, EntityStore, EventNoteStore, ManualEventStore,
   PromptProfileStore, SourceRemovalImpact, TopicRemovalImpact, TimelineEntry, TimelineQuery
 } from '../../core/ports/store'
@@ -457,19 +457,25 @@ function sourceItemKey(item: Item): string {
   return JSON.stringify([item.id, item.sourceId])
 }
 
+type ReportBody = Pick<Item, 'title' | 'summary' | 'url'>
+
+function sameIndexInputs(a: ReportBody, b: ReportBody): boolean {
+  return a.title === b.title && a.summary === b.summary && a.url === b.url
+}
+
 function sameContent(a: Item, b: Item): boolean {
-  return a.title === b.title && a.summary === b.summary && a.url === b.url && a.publishedAt === b.publishedAt
+  return sameIndexInputs(a, b) && a.publishedAt === b.publishedAt
 }
 
 class SqliteItemStore implements ItemStore {
   constructor(private db: DB) {}
 
-  recordCollection(observations: Item[], displayed: Item[], batchId?: number): string[] {
+  recordCollection(observations: CollectedItem[], displayed: Item[], batchId?: number): string[] {
     if (!observations.length) return []
     const ids = [...new Set(observations.map((item) => item.id))]
     // The brief decides priority, never the text or merged attribution stored as evidence.
     const preferred = new Map(displayed.map(item => [sourceItemKey(item), item]))
-    const bySource = new Map<string, Item[]>(displayed.map(item => [sourceItemKey(item), []]))
+    const bySource = new Map<string, CollectedItem[]>(displayed.map(item => [sourceItemKey(item), []]))
     for (const item of observations) {
       const key = sourceItemKey(item)
       const entries = bySource.get(key) ?? []
@@ -492,7 +498,7 @@ class SqliteItemStore implements ItemStore {
         if (!items.length) continue
         const previous = prior.get(key)
         const reports = items.map((item) => ({
-          ...item, changedAt: previous?.find((p) => sameContent(p, item))?.changedAt ?? item.fetchedAt
+          ...item, changedAt: previous?.find((p) => sameContent(p, item))?.changedAt ?? item.changedAt ?? item.fetchedAt
         }))
         save(reports, previous?.[0], batchId)
       }
@@ -526,7 +532,7 @@ class SqliteItemStore implements ItemStore {
         batch_id=excluded.batch_id, reports_json=excluded.reports_json
     `)
     let index: ((item: Item) => void) | undefined
-    return (reports: Observation[], previous: Pick<Item, 'title' | 'summary'> | undefined, batchId?: number) => {
+    return (reports: Observation[], previous: ReportBody | undefined, batchId?: number) => {
       const item = reports[0]!
       const result = primary.run({
         ...item, author: item.author ?? null, publishedAt: item.publishedAt ?? null,
@@ -535,7 +541,7 @@ class SqliteItemStore implements ItemStore {
       })
       if (!result.changes) {
         copy.run(item.id, item.sourceId, batchId ?? null, JSON.stringify(reports))
-      } else if (!previous || previous.title !== item.title || previous.summary !== item.summary) {
+      } else if (!previous || !sameIndexInputs(previous, item)) {
         index ??= new SqliteEntityStore(this.db).itemIndexer()
         index(item)
       }
@@ -545,10 +551,10 @@ class SqliteItemStore implements ItemStore {
   /** Preserve shared articles before cascading a source deletion. */
   replaceSource(id: string): void {
     const rows = this.db.prepare(`
-      SELECT i.title, i.summary, c.* FROM items i JOIN item_source_copies c ON c.item_id = i.id
+      SELECT i.title, i.summary, i.url, c.* FROM items i JOIN item_source_copies c ON c.item_id = i.id
       WHERE i.source_id = ? ORDER BY c.item_id, c.source_id
-    `).all(id) as Array<{
-      title: string; summary: string; item_id: string; source_id: string; batch_id: number | null; reports_json: string
+    `).all(id) as Array<ReportBody & {
+      item_id: string; source_id: string; batch_id: number | null; reports_json: string
     }>
     if (!rows.length) return
     const promote = this.db.prepare('UPDATE items SET source_id = ? WHERE id = ? AND source_id = ?')
@@ -783,12 +789,12 @@ class SqliteItemStore implements ItemStore {
     return rows.map(toItem)
   }
 
-  *textBatches(): Iterable<Array<Pick<Item, 'id' | 'title' | 'summary'>>> {
-    // id 唯一且已建索引；不要用发布时间作游标，同一秒可能有多条内容。
-    const next = this.db.prepare('SELECT id, title, summary FROM items WHERE id > ? ORDER BY id LIMIT 500')
+  *textBatches() {
+    // The primary key gives a stable cursor even for identical publication times.
+    const next = this.db.prepare('SELECT id, title, summary, url FROM items WHERE id > ? ORDER BY id LIMIT 500')
     let after = ''
     while (true) {
-      const rows = next.all(after) as Array<Pick<Item, 'id' | 'title' | 'summary'>>
+      const rows = next.all(after) as Array<ReportBody & { id: string }>
       if (!rows.length) return
       yield rows
       after = rows[rows.length - 1]!.id

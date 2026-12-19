@@ -43,11 +43,14 @@ export interface SearchOptions {
   sort?: 'score' | 'time'
 }
 
+/** Only a verified historical observation may supply an earlier change time. */
+export type CollectedItem = Item & { changedAt?: number }
+
 export interface ItemStore {
   /** Both write paths maintain entity links for the stored primary text in the same transaction. */
   upsertMany(items: Item[]): number
   /** Persist one collection and return all observed IDs, including reports merged for display. */
-  recordCollection(observations: Item[], displayed: Item[], batchId?: number): string[]
+  recordCollection(observations: CollectedItem[], displayed: Item[], batchId?: number): string[]
   /** One entry per requested article ID, including disabled sources and empty lists for missing IDs. */
   origins(itemIds: string[]): ItemOrigins[]
   /** 历史引用可以长于原始条目，只有仍在库中的条目可以写标记。 */
@@ -78,8 +81,8 @@ export interface ItemStore {
   search(query: string, opts?: SearchOptions): Item[]
   /** 按发布时间倒序取所有条目（有上限，防止诊断页一次拉爆） */
   all(limit?: number): Item[]
-  /** 按主键分批遍历全库正文，供索引重建使用。 */
-  textBatches(): Iterable<Array<Pick<Item, 'id' | 'title' | 'summary'>>>
+  /** Read primary reports in key order for bounded entity reindexing. */
+  textBatches(): Iterable<Array<Pick<Item, 'id' | 'title' | 'summary' | 'url'>>>
   count(): number
 }
 

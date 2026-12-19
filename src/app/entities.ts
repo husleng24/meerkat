@@ -1,17 +1,9 @@
-/**
- * 实体记忆：公司/人物词表 + 本地倒排，不靠模型自由抽取。
- *
- * 第一版刻意用「固定词表 + 别名」：
- * - 可解释：为什么这条内容归到 OpenAI，能指到具体别名；
- * - 可重复：同样的输入永远得到同样的实体，不会每次模型编一个；
- * - 可扩展：以后可以由用户加实体，而不是只依赖内置名单。
- */
 import { entityMatcher } from '../core/domain/entity'
 import type { Entity, EntityKind } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 
 const SEEDED_KEY = 'entities.seeded.v1'
-const INDEXED_KEY = 'entities.fullIndex.v2'
+const INDEXED_KEY = 'entities.fullIndex.v3'
 
 interface SeedEntity {
   id: string
@@ -110,7 +102,7 @@ export function rebuildEntityIndex(store: Store): number {
   })
 }
 
-/** Earlier indexes could retain stale links after primary edits or cover only recent items. */
+/** Rebuild derived links once per rule revision without reseeding user-edited entities. */
 export function bootstrapEntities(store: Store): number {
   const added = seedEntities(store)
   if (added > 0 || !store.settings.get<boolean>(INDEXED_KEY)) rebuildEntityIndex(store)

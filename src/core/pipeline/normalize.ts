@@ -3,7 +3,7 @@
  * 与 radar.py::_mk + main() 里"逐条 assign_bucket / score_item"两段等价。
  */
 import type { Item, RawItem, Source } from '../domain/types'
-import { cleanHtml, canonicalUrl } from './text'
+import { cleanHtml, canonicalItemUrl } from './text'
 import { itemId } from './item-id'
 import { classifyForSource } from './classify'
 import { scoreItem, type ScoreContext } from './rank'
@@ -14,7 +14,7 @@ const SUMMARY_MAX = 900
 
 export function toItem(raw: RawItem, source: Source, ctx: ScoreContext): Item {
   const title = cleanHtml(raw.title).slice(0, TITLE_MAX)
-  const url = canonicalUrl(raw.url)
+  const url = canonicalItemUrl(raw.url)
   const summary = cleanHtml(raw.summary ?? '').slice(0, SUMMARY_MAX)
 
   const bucket = classifyForSource(source, { title, summary })

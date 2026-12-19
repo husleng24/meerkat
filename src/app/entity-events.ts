@@ -7,6 +7,8 @@
  * - 先解决「一眼看出结构」，不追求语义完美。
  */
 import type { TimelineEntry } from '../core/ports/store'
+import { isReleaseEntry } from '../core/pipeline/text'
+import { itemId } from '../core/pipeline/item-id'
 
 export type EntityEvent =
   | 'funding'
@@ -40,15 +42,16 @@ export const EVENT_LABEL: Record<EntityEvent, string> = {
   other: '其他'
 }
 
-/** 顺序有意义：安全/裁员这类负面事件优先于泛泛的“发布/合作”关键词。 */
-export function classifyEntityEvent(title: string, summary = ''): EntityEvent {
+/** Explicit risks outrank the product signal supplied by release links. */
+export function classifyEntityEvent(title: string, summary = '', url = ''): EntityEvent {
   const text = `${title}\n${summary}`.toLowerCase()
   if (/(layoff|layoffs|laid off|lays off|lay off|job cuts|restructur|裁员|离职|缩编)/.test(text)) return 'layoff'
   if (/(breach|hack|hacked|exploit|vulnerab|leak|security|攻击|漏洞|泄露|入侵)/.test(text)) return 'security'
-  if (/(lawsuit|sue|sued|regulat|antitrust|investigat|fine|penalt|ban|监管|诉讼|调查|罚款|禁令)/.test(text)) {
+  if (/\b(?:lawsuits?|sue[ds]?|suing|regulat\w*|antitrust|investigat\w*|fine[ds]?(?!-)|penalt\w*|ban(?:s|ned|ning)?)\b|监管|诉讼|调查|罚款|禁令/.test(text)) {
     return 'regulation'
   }
-  if (/(raises|raised|funding|financing|series [a-z]|valuation|ipo|估值|融资|上市|轮融资)/.test(text)) return 'funding'
+  if (isReleaseEntry(url)) return 'product'
+  if (/\b(?:raises|raised|funding|financing|series [a-z]|valuations?|ipo)\b|估值|融资|上市|轮融资/.test(text)) return 'funding'
   if (/(acquire|acquisition|merger|partner|partnership|收购|合并|合作)/.test(text)) return 'partnership'
   if (/(paper|benchmark|research|study|论文|研究|基准|实验)/.test(text)) return 'research'
   if (/(launch|release|introduc|unveil|announc|发布|上线|推出|更新|升级)/.test(text)) return 'product'
@@ -134,7 +137,8 @@ function sharesToken(a: string, b: string): boolean {
 }
 
 export function eventKeyForItem(entityId: string, item: EventTimelineItem): string {
-  const anchor = titleTokens(item.title)[0] ?? item.id.slice(0, 8)
+  // A feed can publish several identically titled entries on the same day.
+  const anchor = isReleaseEntry(item.url) ? itemId(item.url, '') : titleTokens(item.title)[0] ?? item.id.slice(0, 8)
   return `${entityId}:${item.event}:${dateOf(item.at)}:${anchor}`
 }
 
@@ -153,10 +157,8 @@ export function eventCluster(key: string, items: EventTimelineItem[]): EntityEve
 
 export const EVENT_GAP_MS = 3 * 86_400_000
 
-/**
- * 事件页：同一实体、同一事件类型、间隔不超过 3 天，且标题有共同实词的内容归为一组。
- * 加实词重叠是为了避免把「ChatGPT for Accounting」「ChatGPT for Sales」合并成同一个事件。
- */
+/** Group nearby reports of the same type. Independent releases need an exact
+ * link match even if the publisher gives every update the same headline. */
 export function buildEntityEventClusters(
   entityId: string,
   items: EventTimelineItem[],
@@ -170,10 +172,12 @@ export function buildEntityEventClusters(
   // 先放已保存的成员，再匹配新报道。即使首篇被补录或标题被修改，也不会拆散原事件。
   const groups = fixed.map(({ key, event, items }) => ({ key, event, items: [...items] }))
   for (const item of sorted) {
-    const target = groups.find(
-      (g) => g.event === item.event && Math.abs(g.items[0]!.at - item.at) <= gapMs &&
-        (sharesToken(g.items[0]!.title, item.title) || titleTokens(g.items[0]!.title).length === 0)
-    )
+    const target = groups.find(g => {
+      const first = g.items[0]!
+      if (g.event !== item.event || Math.abs(first.at - item.at) > gapMs) return false
+      if (isReleaseEntry(first.url) || isReleaseEntry(item.url)) return first.url === item.url
+      return sharesToken(first.title, item.title) || titleTokens(first.title).length === 0
+    })
     if (target) target.items.push(item)
     else groups.push({ key: '', event: item.event, items: [item] })
   }

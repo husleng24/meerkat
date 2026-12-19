@@ -7,7 +7,7 @@
  * 复用跨天去重的链接和标题相似度规则。匹配只说明两期可能提到同一件事，
  * 无法核实数字修订、辟谣或事实进展。未匹配也可能是标题与链接同时变化。
  */
-import { canonicalUrl, titleKey } from './text'
+import { canonicalItemUrl, isReleaseEntry, titleKey } from './text'
 import { sequenceRatio } from './similarity'
 import { DEDUPE_MAX_LEN_DIFF, DEDUPE_RATIO } from '../policy/ranking'
 
@@ -37,6 +37,14 @@ export interface BriefComparison {
   yesterdayTotal: number
 }
 
+/** A shared background link must not pair two different release entries.
+ * Only ordinary articles can fall back to a headline match. */
+function comparisonKeys(entry: CompareEntry) {
+  const urls = entry.urls.map(canonicalItemUrl)
+  const releases = urls.filter(isReleaseEntry)
+  return releases.length ? { urls: releases, title: '' } : { urls, title: titleKey(entry.title) }
+}
+
 /**
  * 对账。两趟匹配：
  *
@@ -52,15 +60,16 @@ export function compareBriefs(today: CompareEntry[], yesterday: CompareEntry[]):
   /** today 下标 → yesterday 下标 */
   const pairs = new Map<number, number>()
 
-  const urlKeys = (e: CompareEntry): Set<string> => new Set(e.urls.map(canonicalUrl))
+  const current = today.map(comparisonKeys)
+  const previous = yesterday.map(comparisonKeys)
 
   // 第一趟：URL 命中
   for (let i = 0; i < today.length; i += 1) {
-    const keys = urlKeys(today[i]!)
+    const keys = new Set(current[i]!.urls)
     if (keys.size === 0) continue
     for (let j = 0; j < yesterday.length; j += 1) {
       if (takenYesterday.has(j)) continue
-      if (yesterday[j]!.urls.some((u) => keys.has(canonicalUrl(u)))) {
+      if (previous[j]!.urls.some(u => keys.has(u))) {
         pairs.set(i, j)
         takenToday.add(i)
         takenYesterday.add(j)
@@ -71,16 +80,13 @@ export function compareBriefs(today: CompareEntry[], yesterday: CompareEntry[]):
 
   // 第二趟：标题相似度，取最优
   for (let i = 0; i < today.length; i += 1) {
-    if (takenToday.has(i)) continue
+    const ka = current[i]!.title
+    if (takenToday.has(i) || !ka) continue
     let bestJ = -1
     let bestRatio = DEDUPE_RATIO
     for (let j = 0; j < yesterday.length; j += 1) {
-      if (takenYesterday.has(j)) continue
-      const a = today[i]!.title
-      const b = yesterday[j]!.title
-      const ka = titleKey(a)
-      const kb = titleKey(b)
-      if (!ka || !kb) continue
+      const kb = previous[j]!.title
+      if (takenYesterday.has(j) || !kb) continue
       if (Math.abs(ka.length - kb.length) >= DEDUPE_MAX_LEN_DIFF) continue
       const ratio = sequenceRatio(ka, kb)
       if (ratio > bestRatio) {

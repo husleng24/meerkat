@@ -1,16 +1,9 @@
-/**
- * 事件时间线的「检索 + 整理」。
- *
- * 纯逻辑与提示词都放这里，主进程只负责取模型和落库：
- *  - 从一条新闻的标题/评论里抽关键词（实体词），去本地库里找相关条目
- *  - 合并同事件的不同报道（同一 URL / 标题高度相似）
- *  - 没模型时给一个确定性的按天时间线，模型不可用也不能白屏
- *  - 解析模型输出时做引用校验：只允许引用传入的条目
- */
+/** Group related reports, build a local timeline and validate model citations. */
 import type { Store } from '../core/ports/store'
 import type { Item } from '../core/domain/types'
 import type { ChatMessage } from '../core/ports/chat'
 import { overlap, tokenize } from '../core/pipeline/text-match'
+import { isReleaseEntry } from '../core/pipeline/text'
 
 export interface TimelineItemRef {
   id: string
@@ -119,6 +112,7 @@ export function mergeDuplicates(items: Item[]): Array<{ main: Item; ids: string[
     const tokens = tokenize(item.title)
     const found = groups.find((g) => {
       if (g.urls.has(item.url)) return true
+      if (isReleaseEntry(item.url) || isReleaseEntry(g.main.url)) return false
       const shared = overlap(tokens, g.tokens)
       const denom = Math.max(1, Math.min(tokens.size, g.tokens.size))
       return shared / denom >= 0.55
@@ -172,51 +166,46 @@ function refOf(item: Item, store: Store): TimelineItemRef {
   }
 }
 
-export function toTimelineRefs(store: Store, items: Item[]): TimelineItemRef[] {
-  return items.map((it) => refOf(it, store))
+/** Count the distinct outlets a reader can inspect, even when a report is cited twice. */
+function citations(ids: unknown, byId: ReadonlyMap<string, TimelineItemRef>): Pick<TimelinePhase, 'sourceItemIds' | 'confidence'> {
+  const sourceItemIds = Array.isArray(ids)
+    ? [...new Set(ids.filter((id): id is string => typeof id === 'string' && byId.has(id)))]
+    : []
+  const outlets = new Set(sourceItemIds.map(id => byId.get(id)!.sourceName))
+  return { sourceItemIds, confidence: outlets.size > 1 ? 'multi-source' : 'single-source' }
 }
 
-/** 没有模型时的确定性时间线：按天分组，多来源标注，不编造 */
+/** Keep each distinct group visible even when several changes share a publication day. */
 export function buildDeterministicTimeline(
   store: Store,
-  groups: Array<{ main: Item; ids: string[] }>,
+  related: RelatedResult,
   title: string,
   note?: string
-): EventTimeline {
-  const refs = groups.map((g) => ({
-    date: dateOf(g.main.publishedAt ?? g.main.fetchedAt),
-    ref: refOf(g.main, store),
-    ids: g.ids
-  }))
-  refs.sort((a, b) => a.date.localeCompare(b.date))
-
-  const phases: TimelinePhase[] = []
-  for (const r of refs) {
-    const last = phases.at(-1)
-    if (last && last.date === r.date) {
-      last.sourceItemIds.push(...r.ids)
-      last.confidence = last.sourceItemIds.length > 1 ? 'multi-source' : 'single-source'
-      continue
-    }
-    phases.push({
-      date: r.date,
-      headline: r.ref.title,
-      detail: r.ref.summary,
+): EventTimeline & { items: TimelineItemRef[] } {
+  const refs = related.items.map(item => refOf(item, store))
+  const byId = new Map(refs.map(ref => [ref.id, ref]))
+  const groups = [...related.groups].sort((a, b) =>
+    (a.main.publishedAt ?? a.main.fetchedAt) - (b.main.publishedAt ?? b.main.fetchedAt))
+  const phases = groups.map(({ main, ids }): TimelinePhase => {
+    const ref = byId.get(main.id)!
+    return {
+      date: ref.date,
+      headline: ref.title,
+      detail: ref.summary,
       status: 'reported',
-      confidence: r.ids.length > 1 ? 'multi-source' : 'single-source',
-      sourceItemIds: [...r.ids]
-    })
-  }
+      ...citations(ids, byId)
+    }
+  })
 
   return {
     title,
-    range: { from: refs[0]?.date ?? '', to: refs.at(-1)?.date ?? '' },
+    range: { from: phases[0]?.date ?? '', to: phases.at(-1)?.date ?? '' },
     phases,
     gaps: findGaps(phases.map((p) => p.date)),
     openQuestions: [],
     mode: 'deterministic',
     ...(note ? { note } : {}),
-    items: refs.map((r) => r.ref)
+    items: refs
   }
 }
 
@@ -277,8 +266,8 @@ export function buildTimelinePrompt(
   ]
 }
 
-/** 解析并校验模型输出：引用不存在、日期非法、没有来源的阶段一律丢弃 */
-export function parseTimelineJson(raw: string, validIds: Set<string>, fallbackTitle: string): EventTimeline | null {
+/** Only accept references included in this specific prompt, including on a smaller retry. */
+export function parseTimelineJson(raw: string, refs: TimelineItemRef[], fallbackTitle: string): EventTimeline | null {
   const text = raw.trim().replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```$/, '')
   let data: unknown
   try {
@@ -288,6 +277,7 @@ export function parseTimelineJson(raw: string, validIds: Set<string>, fallbackTi
   }
   if (typeof data !== 'object' || data === null) return null
   const d = data as Record<string, unknown>
+  const byId = new Map(refs.map(ref => [ref.id, ref]))
   const phasesRaw = Array.isArray(d['phases']) ? d['phases'] : []
   const phases: TimelinePhase[] = []
   for (const p of phasesRaw) {
@@ -295,17 +285,14 @@ export function parseTimelineJson(raw: string, validIds: Set<string>, fallbackTi
     const r = p as Record<string, unknown>
     const date = typeof r['date'] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r['date']) ? r['date'] : null
     const headline = typeof r['headline'] === 'string' ? r['headline'].trim() : ''
-    const ids = Array.isArray(r['sourceItemIds'])
-      ? r['sourceItemIds'].filter((x): x is string => typeof x === 'string' && validIds.has(x))
-      : []
-    if (!date || !headline || ids.length === 0) continue
+    const cited = citations(r['sourceItemIds'], byId)
+    if (!date || !headline || !cited.sourceItemIds.length) continue
     phases.push({
       date,
       headline,
       ...(typeof r['detail'] === 'string' ? { detail: r['detail'] } : {}),
       status: r['status'] === 'confirmed' || r['status'] === 'rumor' ? r['status'] : 'reported',
-      confidence: ids.length > 1 ? 'multi-source' : 'single-source',
-      sourceItemIds: [...new Set(ids)]
+      ...cited
     })
   }
   if (phases.length === 0) return null
@@ -320,6 +307,7 @@ export function parseTimelineJson(raw: string, validIds: Set<string>, fallbackTi
     openQuestions: Array.isArray(d['openQuestions'])
       ? d['openQuestions'].filter((x): x is string => typeof x === 'string').slice(0, 6)
       : [],
-    mode: 'agent'
+    mode: 'agent',
+    items: refs
   }
 }

@@ -1,18 +1,8 @@
-/**
- * 去重：有状态的累加器，不是纯函数（见 ADR-7）。
- *
- * 为什么做成累加器：「同批次内合并」与「跨天不重复推送」是同一个机制的两面，
- * 共用一套阈值与状态，才不会出现"今天的重复被合并、昨天的却没有"。
- *
- * 沿用 radar.py::dedupe 的阈值，并保留互相冲突的进展：
- *  - 先按分数降序
- *  - URL 相同即重复
- *  - 否则标题指纹长度差 <45 且相似度 >0.86、版本和阶段等无明确冲突才合并
- *  - 重复时把对方的来源名记进 alsoIn（同一事件的多来源证据）
- */
+/** Compare each report with the retained representatives only. Fuzzy matches
+ * are not transitive, and a merged report must not bridge distinct entries. */
 import type { Item } from '../domain/types'
 import { conflictingChanges } from './change'
-import { titleKey } from './text'
+import { isReleaseEntry, titleKey } from './text'
 import { sequenceRatio } from './similarity'
 import { DEDUPE_MAX_LEN_DIFF, DEDUPE_RATIO } from '../policy/ranking'
 
@@ -36,6 +26,7 @@ export function createDedupeState(): DedupeState {
 
 function isDuplicate(item: Item, key: string, candidate: DedupedItem): boolean {
   if (item.url === candidate.url) return true
+  if (isReleaseEntry(item.url) || isReleaseEntry(candidate.url)) return false
   const k2 = titleKey(candidate.title)
   if (!key || !k2) return false
   if (Math.abs(key.length - k2.length) >= DEDUPE_MAX_LEN_DIFF) return false

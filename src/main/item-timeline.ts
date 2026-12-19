@@ -10,7 +10,6 @@ import {
   buildTimelinePrompt,
   collectRelatedItems,
   parseTimelineJson,
-  toTimelineRefs,
   type EventTimeline
 } from '../app/event-timeline'
 import { createProviderInstance, modelCatalog, resolveModel, type ProviderKeys } from './providers'
@@ -53,12 +52,12 @@ export async function composeItemTimeline(
   const item = related.items[0]
   if (!item) return null
 
-  const fallback = buildDeterministicTimeline(store, related.groups, item.title)
+  const fallback = buildDeterministicTimeline(store, related, item.title)
   const chat = pickModel(deps, input.model)
   if (!chat) return { timeline: { ...fallback, note: '未配置模型，先给你按报道日期整理的时间线' } }
 
-  const refs = toTimelineRefs(store, related.groups.map((g) => g.main))
-  const validIds = new Set(related.groups.flatMap((g) => g.ids))
+  const representatives = new Set(related.groups.map(group => group.main.id))
+  const refs = fallback.items.filter(ref => representatives.has(ref.id))
 
   // 第一次给足上下文；模型返回空/无法校验时，用更少素材重试一次。
   // 素材太多时模型容易直接空输出，缩到 12 条通常能稳定出结果。
@@ -74,12 +73,12 @@ export async function composeItemTimeline(
         log('warn', `时间线整理失败（第 ${index + 1} 次）：${r.ok ? '空输出' : `${r.reason} ${r.detail}`}`)
         continue
       }
-      const parsed = parseTimelineJson(r.text, validIds, item.title)
+      const parsed = parseTimelineJson(r.text, subset, item.title)
       if (!parsed) {
         log('warn', `时间线输出无法校验（第 ${index + 1} 次）：${r.text.slice(0, 400)}`)
         continue
       }
-      return { timeline: { ...parsed, items: refs }, model: r.model }
+      return { timeline: parsed, model: r.model }
     } catch {
       log('warn', `时间线整理异常（第 ${index + 1} 次）`)
     }

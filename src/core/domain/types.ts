@@ -93,7 +93,7 @@ export interface RawItem {
 
 /** 归一化 + 打分后的条目，落库的那个形状 */
 export interface Item {
-  /** sha1(canonicalUrl + titleKey)，跨天去重的基石 */
+  /** Stable article key. An entry recovered from a legacy feed can retain its original ID. */
   id: string
   sourceId: string
   title: string

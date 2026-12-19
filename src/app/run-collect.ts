@@ -6,6 +6,7 @@ import { buildCandidates, type SourceBatch } from '../core/pipeline/run'
 import type { DedupedItem } from '../core/pipeline/dedupe'
 import type { BriefSourceStats } from './compose-brief'
 import { RunCancelledError } from './run-cancel'
+import { reconcileReleaseHistory } from './release-history'
 
 export interface CollectDeps {
   store: Store
@@ -139,12 +140,13 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
       })
     }
 
-    const built = buildCandidates(batches, {
+    const candidates = buildCandidates(batches, {
       now: opts.now,
       windowHours: opts.windowHours,
       arxivKeep: opts.arxivKeep
     })
 
+    const built = reconcileReleaseHistory(store.items, candidates)
     const observedAt = clock()
     const itemIds = store.items.recordCollection(built.observations, built.items, opts.now)
 

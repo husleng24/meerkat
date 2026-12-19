@@ -38,7 +38,7 @@ export function storedEvent(store: EventStore, key: string): ManualEvent | undef
 }
 
 function classify(item: TimelineEntry): EventTimelineItem {
-  return { ...item, event: classifyEntityEvent(item.title, item.summary) }
+  return { ...item, event: classifyEntityEvent(item.title, item.summary, item.url) }
 }
 
 export function entityTimeline(store: Store, entityId: string, extraIds: string[] = [], limit = 1000): EventTimelineItem[] {

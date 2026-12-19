@@ -12,8 +12,12 @@ import {
 import { composeItemTimeline } from '../src/main/item-timeline'
 import type { Item } from '../src/core/domain/types'
 
-// main/chat -> log -> electron；Node 环境必须 mock，避免 Electron 44 触发二进制下载
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp/meerkat-test' } }))
+const chat = vi.hoisted(() => vi.fn())
+vi.mock('../src/main/log', () => ({ log: vi.fn() }))
+vi.mock('../src/main/providers', async (load) => ({
+  ...await load<typeof import('../src/main/providers')>(),
+  createProviderInstance: () => ({ chat })
+}))
 
 const at = (iso: string): number => new Date(`${iso}T10:00:00+08:00`).getTime()
 
@@ -93,10 +97,42 @@ describe('检索与合并', () => {
 })
 
 describe('确定性时间线', () => {
+  it('同日不同发布项各有节点，同源的多条证据不会标成多来源', async () => {
+    const store = seed()
+    try {
+      const page = 'https://platform.claude.com/docs/en/release-notes/overview'
+      const a = item('a', 'Claude Platform release notes', '2026-11-10', page + '#one')
+      const b = { ...a, id: 'b', url: page + '#two', summary: '平台新功能' }
+      store.items.upsertMany([a, b, { ...a, id: 'copy' }])
+      const out = await composeItemTimeline(store, { keys: {} }, { itemId: 'a', memberIds: ['a', 'b', 'copy'] })
+      expect(out?.timeline.phases).toMatchObject([
+        { date: '2026-11-10', detail: a.summary, confidence: 'single-source', sourceItemIds: ['a', 'copy'] },
+        { date: '2026-11-10', detail: b.summary, confidence: 'single-source', sourceItemIds: ['b'] }
+      ])
+      expect(out?.timeline.items?.map(ref => ref.id).sort()).toEqual(['a', 'b', 'copy'])
+    } finally {
+      store.close()
+    }
+  })
+
+  it('同组不同来源均可追溯', async () => {
+    const store = seed()
+    try {
+      store.sources.upsert({ ...store.sources.get('s1')!, id: 's2', name: '另一家媒体' })
+      const a = item('a', '英伟达发布新芯片', '2026-11-10')
+      store.items.upsertMany([a, { ...a, id: 'b', sourceId: 's2', url: 'https://example.org/b' }])
+      const out = await composeItemTimeline(store, { keys: {} }, { itemId: 'a', memberIds: ['a', 'b'] })
+      expect(out?.timeline.phases).toMatchObject([{ confidence: 'multi-source', sourceItemIds: ['a', 'b'] }])
+      expect(out?.timeline.items?.map(ref => ref.sourceName)).toEqual(['量子位', '另一家媒体'])
+    } finally {
+      store.close()
+    }
+  })
+
   it('按日期排序并标出断档', () => {
     const store = seed()
     const r = collectRelatedItems(store, { itemId: 'i1' })
-    const t = buildDeterministicTimeline(store, r.groups, '黄仁勋辞职风波')
+    const t = buildDeterministicTimeline(store, r, '黄仁勋辞职风波')
     expect(t.phases.map((p) => p.date)).toEqual(['2026-11-09', '2026-11-12', '2026-11-13'])
     expect(t.gaps.join('')).toContain('2 天没有新进展')
     expect(t.mode).toBe('deterministic')
@@ -130,7 +166,34 @@ describe('确定性时间线', () => {
 })
 
 describe('模型输出校验', () => {
-  const valid = new Set(['i1', 'i2'])
+  const valid = ['i1', 'i2'].map(id => ({
+    id, sourceName: '媒体' + id, title: '报道', date: '2026-11-10', url: 'https://example.org/' + id, summary: ''
+  }))
+
+  it('仅接受本次实际发送的素材，重复引用和同源引用不增加来源数', async () => {
+    const store = seed()
+    try {
+      const rows = Array.from({ length: 13 }, (_, n) => {
+        const id = 'r' + String(n).padStart(2, '0')
+        return item(id, 'Codex app', '2026-11-10', 'https://developers.openai.com/codex/changelog#' + id)
+      })
+      store.items.upsertMany([...rows, { ...rows[0]!, id: 'copy' }])
+      const reply = (ids: string[]) => ({
+        ok: true, model: 'test',
+        text: JSON.stringify({ phases: [{ date: '2026-11-10', headline: '更新', sourceItemIds: ids }] })
+      })
+      chat.mockResolvedValueOnce(reply(['copy'])).mockResolvedValueOnce(reply(['r00', 'r00', 'r01', 'r12', 'copy']))
+      const out = await composeItemTimeline(store, { keys: { openai: 'test' } }, {
+        itemId: 'r00', memberIds: [...rows.map(row => row.id), 'copy']
+      })
+      expect(chat).toHaveBeenCalledTimes(2)
+      expect(out?.timeline.mode).toBe('agent')
+      expect(out?.timeline.phases).toMatchObject([{ sourceItemIds: ['r00', 'r01'], confidence: 'single-source' }])
+      expect(out?.timeline.items?.map(ref => ref.id)).toEqual(rows.slice(0, 12).map(row => row.id))
+    } finally {
+      store.close()
+    }
+  })
 
   it('保留有合法来源的阶段，丢弃悬空引用', () => {
     const raw = JSON.stringify({

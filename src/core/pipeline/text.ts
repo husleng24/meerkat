@@ -1,10 +1,4 @@
-/**
- * 文本与 URL 归一化。与 Python 原型 radar.py 的对应函数保持逐行等价，
- * 差异只允许出现在语言特性上，不允许出现在行为上（有 golden test 兜底）。
- *
- * 这个模块必须保持"纯"：不能 import node:*，因为渲染层的「和昨天比」要复用
- * titleKey / canonicalUrl。需要哈希的 itemId 在 ./item-id.ts。
- */
+/** Shared by ingestion and brief comparison. Keep Node dependencies out of the renderer. */
 
 /** 去标签、解实体、压空白。对应 radar.py::clean_html */
 export function cleanHtml(s: string | null | undefined): string {
@@ -56,6 +50,33 @@ export function canonicalUrl(input: string): string {
   } catch {
     return raw
   }
+}
+
+const logPage = /^https?:\/\/[^/?#]+\/(?:[^?#]*\/)?(?:changelog|release-notes)(?:\/overview)?(?:\?[^#]*)?$/i
+const logPost = /^https?:\/\/[^/?#]+\/(?:[^?#]*\/)?(?:changelog|release-notes)\/(?!overview(?:\?|$))[^/?#]+(?:\?[^#]*)?$/i
+const releaseTag = /^https?:\/\/github\.com\/[^/?#]+\/[^/?#]+\/releases\/tag\/[^?#]+/
+
+/** A release feed can publish many independently addressable entries on one page.
+ * Keep plain anchor IDs there, never browser text selections or navigation fragments. */
+export function canonicalItemUrl(input: string): string {
+  const page = canonicalUrl(input)
+  const start = input.indexOf('#')
+  if (start < 0 || !logPage.test(page)) return page
+  const anchor = input.slice(start + 1).split(':~:')[0]!.trim()
+  if (!/^[a-z0-9_][a-z0-9_.:-]*$/i.test(anchor) || /^(?:top|comments?|main|content)$/i.test(anchor)) return page
+  return page + '#' + anchor
+}
+
+/** Return the shared page of a canonical log URL, with or without an entry anchor. */
+export function releasePage(url: string): string | undefined {
+  const start = url.indexOf('#')
+  const page = start < 0 ? url : url.slice(0, start)
+  return logPage.test(page) ? page : undefined
+}
+
+/** Repeated headlines and bare version numbers cannot identify these publications. */
+export function isReleaseEntry(url: string): boolean {
+  return (url.includes('#') && releasePage(url) !== undefined) || releaseTag.test(url) || logPost.test(url)
 }
 
 const STOP_WORDS = new Set([

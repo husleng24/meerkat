@@ -41,6 +41,58 @@ const entities: Entity[] = [
 ]
 
 describe('实体记忆', () => {
+  const companies = SEED_ENTITIES.filter(e => e.id === 'openai' || e.id === 'anthropic')
+    .map(e => ({ ...e, createdAt: 1, updatedAt: 1 }))
+  const matchCompany = entityMatcher(companies)
+
+  it.each([
+    ['openai', 'https://openai.com/products/release-notes/#new-model'],
+    ['openai', 'https://developers.openai.com/codex/changelog'],
+    ['openai', 'https://github.com/OpenAI/openai-agents-python/releases/tag/v1.2.3'],
+    ['anthropic', 'https://www.anthropic.com/research/article'],
+    ['anthropic', 'https://institute.anthropic.com/report'],
+    ['anthropic', 'https://claude.com/resources/articles/example'],
+    ['anthropic', 'https://platform.claude.com/docs/en/release-notes/overview'],
+    ['anthropic', 'https://github.com/anthropics/claude-code/releases/tag/v1.2.3']
+  ])('标题和摘要未提及公司时，%s 的官方发布链接仍提供归属依据 %s', (company, url) => {
+    expect(matchCompany({ title: 'New in v1.2.3', summary: '', url })).toEqual([company])
+  })
+
+  it('只认发布站点和仓库的实际归属，忽略混淆地址、用户内容和查询参数', () => {
+    for (const url of [
+      'https://openai.com.example.org/products/release-notes/',
+      'https://github.com.example.org/anthropics/claude-code/releases',
+      'https://www.anthropic.com@example.org/news',
+      'https://example.org/?next=https://claude.com/changelog',
+      'https://community.openai.com/t/user-post',
+      'https://chatgpt.com/share/123',
+      'https://github.com/openai-community/openai-python/releases/tag/v2',
+      'https://github.com/third-party/openai/releases',
+      'https://github.com/anthropics/claude-code/issues/4',
+      'ftp://openai.com/products/release-notes',
+      'openai.com/not-a-url'
+    ]) expect(matchCompany({ title: 'New release', summary: '', url }), url).toEqual([])
+  })
+
+  it('产品报道归到公司，保留提及的其他实体，同一公司仅关联一次', () => {
+    expect(matchCompany(item('a', '新版 ChatGPT 上线'))).toEqual(['openai'])
+    expect(matchCompany(item('b', '模型对比', 'GPT-4o 与 Claude Code'))).toEqual(['openai', 'anthropic'])
+    expect(matchCompany(item('c', 'Codex CLI is now available'))).toEqual(['openai'])
+    expect(matchCompany(item('d', 'Codex 编程助手升级'))).toEqual(['openai'])
+    expect(matchCompany({ title: 'ChatGPT 与 Claude 的对比', summary: 'OpenAI', url: 'https://claude.com/changelog' }))
+      .toEqual(['openai', 'anthropic'])
+    expect(matchCompany(item('e', 'The medieval Codex', 'GPT partition table, MyChatGPTX and Codex Alimentarius'))).toEqual([])
+  })
+
+  it('内置公司的发布归属不会套用到改名、改类型或删除后新建的实体', () => {
+    const official = { title: 'ChatGPT', summary: '', url: 'https://openai.com/index/article' }
+    const company = companies[0]!
+    expect(entityMatcher([{ ...company, name: 'Other', aliases: ['Other'] }])(official)).toEqual([])
+    expect(entityMatcher([{ ...company, kind: 'person' }])(official)).toEqual([])
+    expect(entityMatcher([{ ...company, id: 'custom-openai' }])(official)).toEqual([])
+    expect(entityMatcher([])(official)).toEqual([])
+  })
+
   it('移除主来源后按接替的正文替换实体，增量索引与全量重建相同', () => {
     const s = createMemoryStore()
     try {
@@ -214,5 +266,64 @@ describe('实体记忆', () => {
     expect(rebuildEntityIndex(store)).toBeGreaterThan(0)
     expect(store.entities.linkCount()).toBe(first)
     store.close()
+  })
+
+  it('升级已有 v2 索引时仅补建一次，保留用户词表、手动合并和判断', () => {
+    const s = createMemoryStore()
+    try {
+      s.sources.upsert(source)
+      s.items.upsertMany([
+        { ...item('a', 'v1.0.0'), url: 'https://github.com/openai/openai-python/releases/tag/v1.0.0' },
+        item('b', 'OpenAI 发布公告'),
+        item('c', '自定义别名'),
+        item('d', 'Anthropic 宣布新计划')
+      ])
+      const custom = { ...entities[0]!, aliases: ['OpenAI', '自定义别名'], updatedAt: 2 }
+      s.entities.upsert(custom)
+      s.entities.link('openai', ['b', 'c'])
+      s.settings.set('entities.seeded.v1', true)
+      s.settings.set('entities.fullIndex.v2', true)
+      const event = {
+        id: 'merged', entityId: 'openai', eventKey: 'manual:merged', title: '手动合并',
+        event: 'product', itemIds: ['b', 'c'], createdAt: 2, updatedAt: 2
+      }
+      const note = { eventKey: event.eventKey, note: '关注后续变化', createdAt: 3, updatedAt: 3 }
+      s.manualEvents.upsert(event)
+      s.eventNotes.upsert(note)
+
+      const scan = vi.spyOn(s.items, 'textBatches')
+      bootstrapEntities(s)
+      bootstrapEntities(s)
+      expect(scan).toHaveBeenCalledTimes(1)
+      expect(s.entities.itemIds('openai').sort()).toEqual(['a', 'b', 'c'])
+      expect(s.entities.list()).toEqual([custom])
+      expect(s.manualEvents.get(event.id)).toEqual(event)
+      expect(s.eventNotes.get(event.eventKey)).toEqual(note)
+    } finally {
+      s.close()
+    }
+  })
+
+  it('只变更代表稿地址也更新归属，副本晋升前不串入其归属', () => {
+    const s = createMemoryStore()
+    try {
+      s.sources.upsertMany([source, { ...source, id: 's2' }])
+      bootstrapEntities(s)
+      const original = item('shared', '更新说明')
+      const primary = { ...original, url: 'https://developers.openai.com/codex/changelog' }
+      const copy = { ...original, sourceId: 's2', url: 'https://platform.claude.com/docs/en/release-notes/overview' }
+      s.items.upsertMany([original])
+      s.items.recordCollection([primary, copy], [primary], 2)
+      const links = () => ['openai', 'anthropic'].map(id => s.entities.itemIds(id))
+      expect(links()).toEqual([['shared'], []])
+      expect(s.sources.remove('s1').action).toBe('delete')
+      expect(links()).toEqual([[], ['shared']])
+      rebuildEntityIndex(s)
+      expect(links()).toEqual([[], ['shared']])
+      s.items.upsertMany([{ ...original, sourceId: 's2' }])
+      expect(links()).toEqual([[], []])
+    } finally {
+      s.close()
+    }
   })
 })
