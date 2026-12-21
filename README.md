@@ -111,7 +111,7 @@ model output fails citation checks — it falls back to a plain date-grouped ver
 
 ### Brief styles
 
-Each topic can bind its own versioned prompt profile: built-in is read-only, custom profiles live locally with version history and variable preview. Hard rules and link validation stay in code.
+Edit the prompt directly in Settings → Briefing style. Preview variables or try the draft on recent material before saving. The first save creates a local copy of the built-in template for the current topic. Restoring the default keeps the custom profile and its version history. The app still enforces hard rules and validates links.
 
 ### AI chat
 

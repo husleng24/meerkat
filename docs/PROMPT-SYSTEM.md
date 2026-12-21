@@ -24,12 +24,13 @@ prompt_profiles(
 prompt_profile_versions(
   profile_id, version, system_md, created_at
 )
-topics.prompt_profile_id  -- 空 = 内置模板
+topics.prompt_profile_id  -- NULL selects the built-in template
 ```
 
-- 内置模板：`resources/prompts/compose.zh.md`，只读
-- 自定义：SQLite，保存即新版本，旧内容进 versions
-- 删除自定义后，主题自动退回内置模板
+- 内置模板来自 `resources/prompts/compose.zh.md`。编辑、预览和试跑使用草稿，均不改写资源文件或主题绑定。
+- `saveTopicPrompt` 在同一事务内核对当前主题绑定与模板版本。首次保存修改时创建本地 v1 并绑定当前主题。绑定失败则回滚，过期草稿不能覆盖新版。
+- 保存已有自定义风格会归档旧内容并创建新版本，所有使用它的主题都会生效。另存为副本只切换当前主题。
+- 恢复默认仅清除当前主题的绑定。删除自定义风格会删除其历史，并让所有使用该风格的主题恢复默认。
 
 ## 变量
 
@@ -58,9 +59,9 @@ topics.prompt_profile_id  -- 空 = 内置模板
 
 设置 → 简报风格：
 
-- 下拉绑定内置或自定义 profile
-- 内置只读；「复制为自定义」后可编辑
-- 保存为新版本；历史版本可恢复
+- 直接编辑内置提示词，点击「保存」即可为当前主题创建并应用自定义风格
+- 从下拉框切换已有风格。点击「恢复默认」后仍可在下拉框中重新选择自定义风格
+- 自定义风格可「保存为新版本」或「另存为副本」，历史版本可恢复
 - 变量预览（用当前主题名/日期渲染）
 - 缺 `{topic}` / `{editorialFocus}` / 三句话速览 / 链接约束时给警告，但不阻止保存
 

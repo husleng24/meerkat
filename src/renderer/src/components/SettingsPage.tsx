@@ -239,9 +239,9 @@ export function SettingsPage({
       <section className="mb-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">简报风格</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          每个主题可以绑定自己的提示词；内置模板只读，自定义版本会存本机并保留历史。
+          直接编辑「{topicName}」的提示词。首次保存会为这个主题创建自定义风格，恢复默认会保留已保存的版本。
         </p>
-        <PromptSettings key={topicId} topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
+        <PromptSettings topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
       </section>
 
       <section className="mb-8">

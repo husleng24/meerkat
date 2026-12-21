@@ -218,11 +218,12 @@ export interface PromptProfileStore {
   list(): PromptProfile[]
   get(id: string): PromptProfile | undefined
   create(profile: PromptProfile): void
-  /** 更新内容/名称；旧版本写入 versions */
+  /** Archive the previous revision and write the new revision atomically. */
   update(id: string, patch: { name?: string; systemMd?: string }): PromptProfile | undefined
   versions(id: string): PromptProfileVersion[]
-  /** 把历史版本恢复成新版本 */
+  /** Restore the historical text as a new revision, keeping the current name. */
   restore(id: string, version: number): PromptProfile | undefined
+  /** Delete the profile and its history and return all bound topics to the built-in template. */
   remove(id: string): void
   /** 人工评测记录，按时间倒序 */
   evaluations(topicId: string, limit?: number): PromptEvaluation[]

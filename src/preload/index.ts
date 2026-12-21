@@ -1,6 +1,4 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../app/prompt-profile'
-import type { PromptEvaluation } from '../core/domain/types'
 import type { WeeklyReview } from '../app/weekly-review'
 import type { SourceReplacement } from '../app/topics'
 import type { AddSourceResult, NewSourceInput } from '../app/source-edit'
@@ -10,6 +8,7 @@ import type {
   BriefPayload,
   SearchResult,
   VideosBridge,
+  PromptsBridge,
   DecisionsBridge,
   EventsBridge,
   StoriesBridge,
@@ -545,41 +544,15 @@ const api = {
   },
 
   prompts: {
-    list: (): Promise<
-      Array<{
-        id: string
-        name: string
-        version: number
-        systemMd: string
-        builtin: boolean
-        createdAt: number
-        updatedAt: number
-      }>
-    > => ipcRenderer.invoke('prompts:list'),
-    create: (input: { name: string; systemMd: string }): Promise<{
-      ok: boolean
-      profile?: { id: string; name: string; version: number; systemMd: string; createdAt: number; updatedAt: number }
-      error?: string
-    }> => ipcRenderer.invoke('prompts:create', input),
-    update: (input: { id: string; name?: string; systemMd?: string }): Promise<{
-      ok: boolean
-      profile?: { id: string; name: string; version: number; systemMd: string; createdAt: number; updatedAt: number }
-      error?: string
-    }> => ipcRenderer.invoke('prompts:update', input),
-    remove: (id: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('prompts:remove', id),
-    versions: (id: string): Promise<Array<{ profileId: string; version: number; systemMd: string; createdAt: number }>> =>
-      ipcRenderer.invoke('prompts:versions', id),
-    restore: (input: { id: string; version: number }): Promise<{
-      ok: boolean
-      profile?: { id: string; name: string; version: number; systemMd: string }
-      error?: string
-    }> => ipcRenderer.invoke('prompts:restore', input),
-    dryRun: (input: PromptTrialInput): Promise<{ ok: boolean; result?: PromptTrialResult; error?: string }> =>
-      ipcRenderer.invoke('prompts:dryRun', input),
-    evaluate: (input: TrialRating): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke('prompts:evaluate', input),
-    evaluations: (topicId: string): Promise<PromptEvaluation[]> => ipcRenderer.invoke('prompts:evaluations', topicId)
-  },
+    list: () => ipcRenderer.invoke('prompts:list'),
+    save: (input) => ipcRenderer.invoke('prompts:save', input),
+    remove: (id) => ipcRenderer.invoke('prompts:remove', id),
+    versions: (id) => ipcRenderer.invoke('prompts:versions', id),
+    restore: (input) => ipcRenderer.invoke('prompts:restore', input),
+    dryRun: (input) => ipcRenderer.invoke('prompts:dryRun', input),
+    evaluate: (input) => ipcRenderer.invoke('prompts:evaluate', input),
+    evaluations: (topicId) => ipcRenderer.invoke('prompts:evaluations', topicId)
+  } satisfies PromptsBridge,
 
   topics: {
     list: (): Promise<

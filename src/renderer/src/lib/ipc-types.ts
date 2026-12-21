@@ -16,8 +16,8 @@ import type { ProductHistoryEntry, ProductPreview } from '../../../core/domain/p
 import type { ProductTarget } from '../../../app/product-watch'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
 export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
-import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
-import type { BriefKind, BriefTrace, PromptEvaluation, SelectionPolicy, Source } from '../../../core/domain/types'
+import type { PromptSaveInput, PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
+import type { BriefKind, BriefTrace, PromptEvaluation, PromptProfile, PromptProfileVersion, SelectionPolicy, Source } from '../../../core/domain/types'
 
 export interface ProbeProgress {
   id: string
@@ -574,24 +574,22 @@ export interface DomainPayload {
   topicCount: number
 }
 
-export interface PromptProfilePayload {
-  id: string
-  name: string
-  version: number
-  systemMd: string
-  builtin: boolean
-  createdAt: number
-  updatedAt: number
-}
-
+export type PromptProfilePayload = PromptProfile & { builtin: boolean }
+export type PromptVersionPayload = PromptProfileVersion
 export type PromptDryRunPayload = PromptTrialResult
 export type PromptEvaluationPayload = PromptEvaluation
 
-export interface PromptVersionPayload {
-  profileId: string
-  version: number
-  systemMd: string
-  createdAt: number
+type PromptWriteResult = { ok: true; profile: PromptProfilePayload } | { ok: false; error: string }
+
+export interface PromptsBridge {
+  list: () => Promise<PromptProfilePayload[]>
+  save: (input: PromptSaveInput) => Promise<PromptWriteResult>
+  remove: (id: string) => Promise<{ ok: boolean; error?: string }>
+  versions: (id: string) => Promise<PromptVersionPayload[]>
+  restore: (input: { id: string; version: number }) => Promise<PromptWriteResult>
+  dryRun: (input: PromptTrialInput) => Promise<{ ok: boolean; result?: PromptDryRunPayload; error?: string }>
+  evaluate: (input: TrialRating) => Promise<{ ok: boolean; error?: string }>
+  evaluations: (topicId: string) => Promise<PromptEvaluationPayload[]>
 }
 
 export interface TopicPayload {
@@ -709,29 +707,7 @@ export interface MeerkatBridge {
     rename: (input: { id: string; name: string }) => Promise<{ ok: boolean; error?: string }>
     remove: (id: string) => Promise<{ ok: boolean; error?: string }>
   }
-  prompts?: {
-    list: () => Promise<PromptProfilePayload[]>
-    create: (input: { name: string; systemMd: string }) => Promise<{
-      ok: boolean
-      profile?: PromptProfilePayload
-      error?: string
-    }>
-    update: (input: { id: string; name?: string; systemMd?: string }) => Promise<{
-      ok: boolean
-      profile?: PromptProfilePayload
-      error?: string
-    }>
-    remove: (id: string) => Promise<{ ok: boolean; error?: string }>
-    versions: (id: string) => Promise<PromptVersionPayload[]>
-    restore: (input: { id: string; version: number }) => Promise<{
-      ok: boolean
-      profile?: PromptProfilePayload
-      error?: string
-    }>
-    dryRun: (input: PromptTrialInput) => Promise<{ ok: boolean; result?: PromptDryRunPayload; error?: string }>
-    evaluate: (input: TrialRating) => Promise<{ ok: boolean; error?: string }>
-    evaluations: (topicId: string) => Promise<PromptEvaluationPayload[]>
-  }
+  prompts?: PromptsBridge
   topics?: {
     list: () => Promise<TopicPayload[]>
     create: (input: {

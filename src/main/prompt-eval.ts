@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { Store } from '../core/ports/store'
 import type { PromptEvaluation } from '../core/domain/types'
-import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../app/prompt-profile'
+import { BUILTIN_PROMPT_ID, builtinPrompt, type PromptTrialInput, type PromptTrialResult, type TrialRating } from '../app/prompt-profile'
 import { composePrepared, prepareRecompose, type DailyDeps } from './daily'
 
 export async function dryRunPrompt(
@@ -12,8 +12,8 @@ export async function dryRunPrompt(
 ): Promise<{ ok: true; result: PromptTrialResult } | { ok: false; error: string }> {
   try {
     const prepared = prepareRecompose(store, input)
-    const base = input.profileId === 'builtin'
-      ? { version: 0, name: '内置 · 通用', systemMd: deps.promptText }
+    const base = input.profileId === BUILTIN_PROMPT_ID
+      ? builtinPrompt(deps.promptText)
       : store.prompts.get(input.profileId)
     if (!base || base.version !== input.profileVersion) {
       return { ok: false, error: '模板已更新或被删除，请重新选择后试跑' }

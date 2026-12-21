@@ -1945,53 +1945,35 @@ class SqliteManualEventStore implements ManualEventStore {
   }
 }
 
+const promptColumns = 'id, name, version, system_md AS systemMd, created_at AS createdAt, updated_at AS updatedAt'
+
 class SqlitePromptStore implements PromptProfileStore {
   constructor(private db: DB) {}
   list(): PromptProfile[] {
-    const rows = this.db.prepare('SELECT * FROM prompt_profiles ORDER BY created_at ASC').all() as Array<{
-      id: string; name: string; version: number; system_md: string; created_at: number; updated_at: number
-    }>
-    return rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      version: r.version,
-      systemMd: r.system_md,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at
-    }))
+    return this.db.prepare(`SELECT ${promptColumns} FROM prompt_profiles ORDER BY created_at ASC`).all() as PromptProfile[]
   }
   get(id: string): PromptProfile | undefined {
-    return this.list().find((p) => p.id === id)
+    return this.db.prepare(`SELECT ${promptColumns} FROM prompt_profiles WHERE id = ?`).get(id) as PromptProfile | undefined
   }
   create(profile: PromptProfile): void {
     this.db
       .prepare(
         `INSERT INTO prompt_profiles (id,name,version,system_md,created_at,updated_at)
-         VALUES (@id,@name,@version,@system_md,@created_at,@updated_at)`
+         VALUES (@id,@name,@version,@systemMd,@createdAt,@updatedAt)`
       )
-      .run({
-        id: profile.id,
-        name: profile.name,
-        version: profile.version,
-        system_md: profile.systemMd,
-        created_at: profile.createdAt,
-        updated_at: profile.updatedAt
-      })
+      .run(profile)
   }
   update(id: string, patch: { name?: string; systemMd?: string }): PromptProfile | undefined {
-    const cur = this.get(id)
-    if (!cur) return undefined
-    const now = Date.now()
-    const version = cur.version + 1
-    this.db
-      .prepare(
-        'INSERT OR REPLACE INTO prompt_profile_versions (profile_id,version,system_md,created_at) VALUES (?,?,?,?)'
-      )
-      .run(id, cur.version, cur.systemMd, cur.createdAt)
-    this.db
-      .prepare('UPDATE prompt_profiles SET name=?, system_md=?, version=?, updated_at=? WHERE id=?')
-      .run(patch.name ?? cur.name, patch.systemMd ?? cur.systemMd, version, now, id)
-    return this.get(id)
+    return this.db.transaction(() => {
+      this.db.prepare(
+        `INSERT INTO prompt_profile_versions (profile_id, version, system_md, created_at)
+         SELECT id, version, system_md, updated_at FROM prompt_profiles WHERE id = ?`
+      ).run(id)
+      return this.db.prepare(
+        `UPDATE prompt_profiles SET name=COALESCE(?, name), system_md=COALESCE(?, system_md),
+           version=version+1, updated_at=? WHERE id=? RETURNING ${promptColumns}`
+      ).get(patch.name ?? null, patch.systemMd ?? null, Date.now(), id) as PromptProfile | undefined
+    })()
   }
   versions(id: string): PromptProfileVersion[] {
     return (
@@ -2006,12 +1988,16 @@ class SqlitePromptStore implements PromptProfileStore {
     }))
   }
   restore(id: string, version: number): PromptProfile | undefined {
-    const old = this.versions(id).find((v) => v.version === version)
-    if (!old) return undefined
-    return this.update(id, { systemMd: old.systemMd })
+    const old = this.db.prepare(
+      'SELECT system_md AS systemMd FROM prompt_profile_versions WHERE profile_id = ? AND version = ?'
+    ).get(id, version) as { systemMd: string } | undefined
+    return old && this.update(id, old)
   }
   remove(id: string): void {
-    this.db.prepare('DELETE FROM prompt_profiles WHERE id = ?').run(id)
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE topics SET prompt_profile_id = NULL, updated_at = ? WHERE prompt_profile_id = ?').run(Date.now(), id)
+      this.db.prepare('DELETE FROM prompt_profiles WHERE id = ?').run(id)
+    })()
   }
   evaluations(topicId: string, limit = 20): PromptEvaluation[] {
     return (

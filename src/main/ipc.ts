@@ -45,6 +45,7 @@ import { lastRunKey } from '../core/domain/schedule'
 import { copyBriefRichText, exportBrief } from './export'
 import { extractBriefSummary } from '../app/brief-summary'
 import { loadBuiltinPrompt } from './prompts'
+import { builtinPrompt, MAX_PROMPT_NAME_LENGTH, saveTopicPrompt } from '../app/prompt-profile'
 import { resolveSelectionPolicy } from '../app/selection-policy'
 import { BUCKETS } from '../core/domain/types'
 import { TrialRatings } from './prompt-eval'
@@ -259,22 +260,21 @@ const topicUpdateSchema = z.object({
 })
 const onboardingStartSchema = z.object({ topicId: topicIdSchema })
 const onboardingCompleteSchema = z.object({ skipped: z.literal(true) })
-const promptCreateSchema = z.object({
-  name: z.string().min(1).max(40),
-  systemMd: z.string().min(1).max(200_000)
-})
-const promptUpdateSchema = z.object({
-  id: z.string().min(1).max(80),
-  name: z.string().min(1).max(40).optional(),
-  systemMd: z.string().min(1).max(200_000).optional()
-})
 const promptIdSchema = z.string().min(1).max(80)
-const promptRestoreSchema = z.object({ id: z.string().min(1).max(80), version: z.number().int().min(1) })
-const promptDryRunSchema = z.object({
+const promptRestoreSchema = z.object({ id: promptIdSchema, version: z.number().int().min(1) })
+const promptBaseSchema = z.object({
   topicId: topicIdSchema,
-  systemMd: z.string().max(200_000).optional(),
-  profileId: z.string().max(80),
-  profileVersion: z.number().int().min(0),
+  profileId: promptIdSchema,
+  profileVersion: z.number().int().min(0)
+})
+const promptTextSchema = z.string().max(200_000)
+const promptSaveSchema = promptBaseSchema.extend({
+  systemMd: promptTextSchema,
+  name: z.string().trim().min(1).max(MAX_PROMPT_NAME_LENGTH).optional(),
+  saveAs: z.literal('copy').optional()
+})
+const promptDryRunSchema = promptBaseSchema.extend({
+  systemMd: promptTextSchema.optional(),
   selectionPolicy: selectionPolicySchema.optional()
 })
 const promptEvalSchema = z.object({
@@ -739,44 +739,21 @@ export function registerIpc(): void {
   ipcMain.handle('prompts:list', () => {
     const s = requireStore()
     return [
-      {
-        id: 'builtin',
-        name: '内置 · 通用',
-        version: 0,
-        systemMd: loadBuiltinPrompt(),
-        builtin: true,
-        createdAt: 0,
-        updatedAt: 0
-      },
+      { ...builtinPrompt(loadBuiltinPrompt()), builtin: true },
       ...s.prompts.list().map((p) => ({ ...p, builtin: false }))
     ]
   })
 
-  ipcMain.handle('prompts:create', (_e, raw: unknown) => {
-    const parsed = promptCreateSchema.safeParse(raw)
+  ipcMain.handle('prompts:save', (_e, raw: unknown) => {
+    const parsed = promptSaveSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    const s = requireStore()
-    const now = Date.now()
-    const profile = {
-      id: `pp-${now}-${Math.random().toString(36).slice(2, 6)}`,
-      name: parsed.data.name.trim(),
-      version: 1,
-      systemMd: parsed.data.systemMd,
-      createdAt: now,
-      updatedAt: now
+    try {
+      const result = saveTopicPrompt(requireStore(), parsed.data, loadBuiltinPrompt())
+      return result.ok ? { ok: true, profile: { ...result.profile, builtin: false } } : result
+    } catch (error) {
+      log('error', `保存简报风格失败：${error instanceof Error ? error.message : String(error)}`)
+      return { ok: false, error: '保存失败，请重试' }
     }
-    s.prompts.create(profile)
-    return { ok: true, profile }
-  })
-
-  ipcMain.handle('prompts:update', (_e, raw: unknown) => {
-    const parsed = promptUpdateSchema.safeParse(raw)
-    if (!parsed.success) return { ok: false, error: '参数非法' }
-    const profile = requireStore().prompts.update(parsed.data.id, {
-      ...(parsed.data.name !== undefined ? { name: parsed.data.name.trim() } : {}),
-      ...(parsed.data.systemMd !== undefined ? { systemMd: parsed.data.systemMd } : {})
-    })
-    return profile ? { ok: true, profile } : { ok: false, error: '提示词不存在' }
   })
 
   ipcMain.handle('prompts:remove', (_e, raw: unknown) => {
@@ -796,7 +773,7 @@ export function registerIpc(): void {
     const parsed = promptRestoreSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const profile = requireStore().prompts.restore(parsed.data.id, parsed.data.version)
-    return profile ? { ok: true, profile } : { ok: false, error: '版本不存在' }
+    return profile ? { ok: true, profile: { ...profile, builtin: false } } : { ok: false, error: '版本不存在' }
   })
 
   const trials = new TrialRatings()
@@ -954,7 +931,10 @@ export function registerIpc(): void {
       if (error) return { ok: false, error }
     }
     if (parsed.data.promptProfileId === null) delete next.promptProfileId
-    else if (parsed.data.promptProfileId !== undefined) next.promptProfileId = parsed.data.promptProfileId
+    else if (parsed.data.promptProfileId !== undefined) {
+      if (!s.prompts.get(parsed.data.promptProfileId)) return { ok: false, error: '提示词不存在' }
+      next.promptProfileId = parsed.data.promptProfileId
+    }
     if (parsed.data.selectionPolicy !== undefined) {
       next.selectionPolicy = resolveSelectionPolicy(parsed.data.selectionPolicy)
     }

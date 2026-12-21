@@ -1606,6 +1606,68 @@ describe('事件与个人记录共用稳定身份', () => {
   })
 })
 
+describe('IPC：提示词保存与恢复默认', () => {
+  const topicId = 'pp-' + crypto.randomUUID()
+  const draft = { topicId, profileId: 'builtin', profileVersion: 0, systemMd: '为 {topic} 写一份简报' }
+  const failure = { ok: false, error: expect.any(String) }
+
+  beforeEach(() => {
+    const { topics, prompts } = getStore()!
+    const existing = new Set(prompts.list().map(p => p.id))
+    topics.upsert({ ...topics.get('ai')!, id: topicId, name: '提示词保存测试', promptProfileId: undefined })
+    return () => {
+      topics.remove(topicId)
+      for (const profile of prompts.list()) if (!existing.has(profile.id)) prompts.remove(profile.id)
+    }
+  })
+
+  it('拒绝空白正文、缺失主题和不存在的模板，不写入无效绑定', () => {
+    const { topics, prompts } = getStore()!
+    const before = prompts.list()
+    expect(call('topics:update', { id: topicId, promptProfileId: 'missing-profile' })).toMatchObject(failure)
+    expect(call('prompts:save', { ...draft, systemMd: '  \n ' })).toMatchObject(failure)
+    expect(call('prompts:save', { ...draft, topicId: 'missing-topic' })).toMatchObject(failure)
+    expect(topics.get(topicId)?.promptProfileId).toBeUndefined()
+    expect(prompts.list()).toEqual(before)
+  })
+
+  it('首次保存时若主题绑定失败，新建模板也要回滚', () => {
+    const { topics, prompts } = getStore()!
+    const before = prompts.list()
+    const bind = vi.spyOn(topics, 'upsert').mockImplementationOnce(() => { throw new Error('绑定失败') })
+    try {
+      expect(call('prompts:save', draft)).toMatchObject(failure)
+      expect(topics.get(topicId)?.promptProfileId).toBeUndefined()
+      expect(prompts.list()).toEqual(before)
+    } finally {
+      bind.mockRestore()
+    }
+    expect(call('prompts:save', draft)).toMatchObject({ ok: true, profile: { version: 1 } })
+    expect(prompts.list()).toHaveLength(before.length + 1)
+  })
+
+  it('从内置模板创建并绑定，拒绝陈旧保存，更新至第二版后恢复默认保留模板和历史', () => {
+    const { topics, prompts } = getStore()!
+    const first = call('prompts:save', draft)
+    expect(first).toMatchObject({ ok: true, profile: { id: expect.any(String), version: 1, systemMd: draft.systemMd, builtin: false } })
+    const { id } = first.profile
+    expect(topics.get(topicId)?.promptProfileId).toBe(id)
+    const created = prompts.list()
+    expect(call('prompts:save', draft)).toMatchObject(failure)
+    expect(prompts.list()).toEqual(created)
+    const edit = { topicId, profileId: id, profileVersion: 1, name: '自定义简报', systemMd: '优先呈现 {topic} 的重要变化' }
+    expect(call('prompts:save', edit)).toMatchObject({
+      ok: true, profile: { id, name: edit.name, version: 2, systemMd: edit.systemMd, builtin: false }
+    })
+    expect(call('prompts:save', { ...edit, systemMd: '过期草稿' })).toMatchObject(failure)
+    expect(topics.get(topicId)?.promptProfileId).toBe(id)
+    expect(call('topics:update', { id: topicId, promptProfileId: null })).toEqual({ ok: true })
+    expect(topics.get(topicId)?.promptProfileId).toBeUndefined()
+    expect(prompts.get(id)).toMatchObject({ version: 2, systemMd: edit.systemMd })
+    expect(prompts.versions(id)).toMatchObject([{ version: 1, systemMd: draft.systemMd }])
+  })
+})
+
 describe('试跑评分归属', () => {
   function setupTrials() {
     const store = getStore()!
