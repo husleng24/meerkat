@@ -167,8 +167,9 @@ body {
   min-width: 0;
 }
 
-.brief-facts > span::before,
-.brief-source::before {
+.brief-when > span::before,
+.brief-facts > span:not(:first-child)::before,
+.brief-facts:not(:empty) + .brief-source::before {
   content: '·';
   margin-inline: var(--separator-space);
   color: var(--color-ink-3);
@@ -222,15 +223,41 @@ body {
   transform: rotate(225deg);
 }
 
-@container (width <= 536px) {
-  .brief-heading {
+/* Today's date stays with the topic when the statistics move to a second line. */
+.brief-heading[data-period='today'] {
+  --separator-space: 6px;
+  row-gap: 2px;
+
+  .brief-title { gap: 11px; }
+  .brief-when { flex: none; white-space: nowrap; }
+  time { color: var(--color-ink); font-weight: 500; }
+  .brief-disclosure { gap: 6px; }
+}
+
+@container (width >= 685px) {
+  .brief-heading[data-period='today']:not([data-wrap]) {
+    grid-template-columns: fit-content(257px) minmax(0, 1fr) auto auto;
+    grid-template-areas: "heading meta compare actions";
+    column-gap: 10px;
+
+    .brief-meta { margin-left: -10px; }
+    .brief-compare { margin-right: 0; padding-inline: 5px; }
+    .brief-facts > span:first-child::before,
+    .brief-facts:empty + .brief-source::before {
+      content: '·';
+      margin-inline: var(--separator-space);
+      color: var(--color-ink-3);
+    }
+  }
+}
+
+@container (370px <= width <= 536px) {
+  .brief-heading:not([data-period='today']) {
     grid-template-areas:
       "heading compare actions"
       "meta    meta    meta";
     column-gap: 6px;
-  }
-  .brief-compare {
-    margin-right: 0;
+    .brief-compare { margin-right: 0; }
   }
 }
 
@@ -238,17 +265,17 @@ body {
   .brief-heading { --separator-space: 6px; }
 }
 
-@container (370px <= width <= 442px) or (width <= 288px) {
-  .brief-year { display: none; }
-}
-
-@container (370px <= width < 400px) {
-  .brief-heading { --separator-space: 3px; }
+@container (width < 407px) {
+  .brief-heading[data-period='today'] {
+    --separator-space: 5px;
+    column-gap: 5px;
+    .brief-title { gap: 8px; }
+  }
 }
 
 /* Leave room for the full year on past editions. */
 @container (370px <= width < 424px) {
-  .brief-heading:not(:has(.brief-year)) { --separator-space: 3px; }
+  .brief-heading:not([data-period='today']) { --separator-space: 3px; }
 }
 
 @container (width < 370px) {
@@ -261,8 +288,20 @@ body {
   }
   .brief-meta { display: contents; }
   .brief-source { grid-area: source; }
-  .brief-source::before { content: none; }
-  .brief-compare { margin-right: -8px; }
+  .brief-facts:not(:empty) + .brief-source::before { content: none; }
+
+  .brief-heading[data-period='today'] {
+    grid-template-columns: fit-content(88px) minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "heading date date actions"
+      "window  meta meta meta"
+      "source  source source compare";
+    .brief-title, .brief-when { display: contents; }
+    .brief-title > span { grid-area: heading; }
+    time { grid-area: date; }
+    .brief-when > span { grid-area: window; white-space: nowrap; }
+    .brief-when > span::before { content: none; }
+  }
 }
 
 /*

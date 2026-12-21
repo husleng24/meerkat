@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ParsedBrief } from '../lib/parseBrief'
 import type { BriefData } from '../lib/useBriefData'
 import type { BriefComparison } from '../lib/compareBriefs'
@@ -271,17 +271,44 @@ export function BriefView({
   }, [allItems, cursor, jumpTo, flags, openFirstLink])
 
   const meta = readMeta(brief.meta)
-  const year = period === 'today' ? /^\d+年/.exec(dateLine)?.[0] ?? '' : ''
+  const today = period === 'today'
+  const year = today ? /^\d+年/.exec(dateLine)?.[0] ?? '' : ''
+  const timing = (
+    <>
+      <time dateTime={date || undefined} title={dateLine}>
+        {year && <span className="sr-only">{year}</span>}
+        {dateLine.slice(year.length).replace('日周', '日 周')}
+      </time>
+      {meta.window && <span>{meta.window}</span>}
+    </>
+  )
   const { added, notice } = editionNotice(trace)
   const canCompare = comparison && comparison.yesterdayTotal > 0
   const sourceLabel = sourceSummary(audit)
+  const headingRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const heading = headingRef.current
+    if (!heading || !today) return
+    // A long topic or source can outgrow even the widest reading column.
+    const fit = () => {
+      heading.removeAttribute('data-wrap')
+      const labels = heading.querySelectorAll('.truncate')
+      if (Array.from(labels).some(label => label.scrollWidth > label.clientWidth)) {
+        heading.setAttribute('data-wrap', '')
+      }
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [today, topicName, dateLine, brief.meta, added, sourceLabel, canCompare, refreshing, shareBusy])
 
   return (
     <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-24 pt-8 max-[760px]:px-[22px] @container">
       <header className="mb-4 border-b border-ink/10 pb-2">
-        <div className="brief-heading text-[12px] text-ink-2">
-          <div className="flex min-w-0 items-center gap-3 [grid-area:heading] @max-[289px]:gap-1.5">
-            <h1 className="shrink-0 text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink">
+        <div ref={headingRef} data-period={period} className="brief-heading text-[12px] text-ink-2">
+          <div className="brief-title flex min-w-0 items-center gap-3 [grid-area:heading] @max-[289px]:gap-1.5">
+            <h1 className={today ? 'sr-only' : 'shrink-0 text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink'}>
               {editionHeading[period]}
             </h1>
             {topicName && (
@@ -289,6 +316,7 @@ export function BriefView({
                 {topicName}
               </span>
             )}
+            {today && <div className="brief-when">{timing}</div>}
           </div>
           <div className="-mr-2 flex items-center justify-self-end gap-1 whitespace-nowrap [grid-area:actions] @max-[289px]:[&>button]:px-1.5">
             {onRefresh && (
@@ -315,11 +343,7 @@ export function BriefView({
           </div>
           <div className="brief-meta">
             <div className="brief-facts">
-              <time dateTime={date || undefined} title={dateLine}>
-                {year && <span className="brief-year">{year}</span>}
-                {dateLine.slice(year.length).replace('日周', '日 周')}
-              </time>
-              {meta.window && <span>{meta.window}</span>}
+              {!today && timing}
               {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
               {meta.sources && <span>{meta.sources} 个<span className="@max-[443px]:hidden">信息</span>源</span>}
               {meta.picked && <span>精选 {meta.picked} 条</span>}

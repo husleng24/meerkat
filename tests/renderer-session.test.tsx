@@ -231,6 +231,7 @@ describe('简报的期次与类型', () => {
     await render()
     expect(host.querySelector('header')?.textContent).toContain('2026年12月17日')
     expect(host.querySelector('h1')?.textContent).toBe('最新简报')
+    expect(host.querySelector('h1')?.classList.contains('sr-only')).toBe(false)
     expect(ensure).toHaveBeenCalledTimes(1)
     expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ topicId: 'a', briefDate: '2026-12-17' }))
     expect(host.textContent).not.toContain('历史回答可能对不上')
@@ -278,6 +279,44 @@ describe('简报页头', () => {
       trace: makeTrace({ kind: 'short', candidates: 1, cited, sourceCount: 1, failedSources: 0, notice: '简讯 · 新增 1 条', ...fields })
     }
   }
+
+  it('当日主题旁只显示一次日期和时段，保留完整日期供查看', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
+    api.briefLatest.mockResolvedValue(shortBrief())
+    await render()
+    const header = host.querySelector('header')!
+    const title = header.querySelector('h1')!.parentElement!
+    const time = title.querySelector('time')
+    expect(title.textContent).toContain('主题a')
+    expect(time?.dateTime).toBe('2026-12-17')
+    expect(time?.title).toContain('2026年12月17日')
+    expect(time?.querySelector('.sr-only')?.textContent).toBe('2026年')
+    expect(header.querySelectorAll('time')).toHaveLength(1)
+    expect(title.textContent).toContain('近 48 小时')
+    expect(header.textContent?.match(/近 48 小时/g)).toHaveLength(1)
+  })
+
+  it('当日来源过长时换行，恢复空间后回到单行，已展开的引用保持打开', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
+    api.briefLatest.mockResolvedValue(shortBrief())
+    await render()
+    const heading = host.querySelector('.brief-heading')!
+    const source = heading.querySelector('.brief-source button')!
+    const label = source.querySelector('span')!
+    // jsdom has no layout engine. Simulate the measured widths of the same source label.
+    let available = 90
+    Object.defineProperties(label, {
+      scrollWidth: { value: 140 },
+      clientWidth: { get: () => available }
+    })
+    await click('仅来自 ROS Discourse')
+    window.dispatchEvent(new Event('resize'))
+    expect(heading.hasAttribute('data-wrap')).toBe(true)
+    available = 140
+    window.dispatchEvent(new Event('resize'))
+    expect(heading.hasAttribute('data-wrap')).toBe(false)
+    expect(source.getAttribute('aria-expanded')).toBe('true')
+  })
 
   it('来源提示与日期、时段和新增条数合并，引用与对比互斥且展开不触发模型', async () => {
     const semantic = vi.spyOn(api.claims, 'semanticBind')
@@ -411,6 +450,7 @@ describe('简报的阅读状态', () => {
     await click(date)
     expect(host.textContent).toContain('正在回看 ' + date)
     expect(host.querySelector('h1')?.textContent).toBe('历史简报')
+    expect(host.querySelector('h1')?.classList.contains('sr-only')).toBe(false)
     if (model === 'missing') {
       expect(host.textContent).toContain(date + ' 没有简报')
     } else if (noChange || model === 'incomplete') {
@@ -426,6 +466,8 @@ describe('简报的阅读状态', () => {
     expect(buttons).not.toContain('立即采集')
     await click('回到最新')
     expect(host.querySelector('h1')?.textContent).toBe('今日简报')
+    expect(host.querySelector('header h1')?.classList.contains('sr-only')).toBe(true)
+    expect(host.querySelector('header')?.textContent).toContain('主题a')
     await click('重新检查')
     expect(runNow.mock.calls).toEqual([['a']])
   })
