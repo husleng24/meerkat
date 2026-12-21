@@ -9,33 +9,58 @@ import type { BriefPayload, BriefTraceEntryPayload } from '../lib/ipc-types'
 import { ItemCard } from './ItemCard'
 import { CompareStrip } from './CompareStrip'
 import { renderBriefDocument } from '../lib/briefHtml'
-import { auditClaimCoverage, auditTrust, bindClaimCitations, type TrustItem } from '../../../app/trust'
+import { coverageWarning, shortLabel } from '../../../app/no-change'
+import { auditClaimCoverage, auditTrust, bindClaimCitations, type TrustAudit, type TrustItem } from '../../../app/trust'
 import type { SemanticBindingPayload } from '../lib/ipc-types'
 
 interface Props {
   brief: ParsedBrief
   flags: FlagsApi
   decisions: ReturnType<typeof useDecisions>
-  /** 这期引用的条目证据；旧简报没有 */
   trace?: BriefPayload['trace']
-  /** 与上一期的对比；没有上一期时为 null */
   comparison: BriefComparison | null
   previousDate: string
   date: string
   period: BriefData['period']
-  /** 立即采集并重新生成；入口在报头右侧，不藏在设置里 */
+  /** Omit when viewing an archived edition. */
   onRefresh?: () => void
   refreshing?: boolean
-  /** 当前领域名：显示在标题上方，说明这一页属于哪个作用域 */
   topicName?: string
   topicId?: string
-  /** 原始 Markdown：无变化简报解析后没有条目，手机分享要拿原文兜底 */
+  /** Fallback for sharing an edition without parsed items. */
   rawMarkdown?: string
+}
+
+// Only compact known publication notices. Keep older and custom warnings intact.
+function editionNotice(trace: Props['trace']) {
+  const notice = trace?.notice
+  if (trace?.kind !== 'short' || trace.reusedSources !== undefined || !trace.candidates) return { notice }
+
+  const label = shortLabel(trace.candidates)
+  if (!trace.failedSources && notice === label) return { added: trace.candidates }
+  if (
+    trace.failedSources && trace.sourceCount !== undefined &&
+    notice === `${coverageWarning(trace.failedSources, trace.sourceCount)} · ${label}`
+  ) {
+    return {
+      added: trace.candidates,
+      notice: `覆盖不全 · ${trace.sourceCount} 个信息源中有 ${trace.failedSources} 个抓取失败`
+    }
+  }
+  return { notice }
+}
+
+function sourceSummary(audit: TrustAudit) {
+  if (audit.unsupported === null) return '旧简报无来源证据'
+  if (audit.unsupported) return `${audit.unsupported} 条缺少来源证据`
+  if (audit.sources === 1 && audit.topShare === 100) return `仅来自 ${audit.topSource}`
+  const top = audit.topShare >= 60 ? ` · ${audit.topSource} 占 ${audit.topShare}%` : ''
+  return `引用 ${audit.sources} 个来源${top}`
 }
 
 function readMeta(meta: string) {
   return {
-    window: /(?:覆盖|回看)最近\s*\d+\s*小时/.exec(meta)?.[0],
+    window: /(?:覆盖|回看)最近\s*\d+\s*小时/.exec(meta)?.[0].replace('覆盖最近', '近'),
     sources: /(\d+)\s*个信息源/.exec(meta)?.[1],
     picked: /精选\s*(\d+)\s*条/.exec(meta)?.[1]
   }
@@ -46,14 +71,7 @@ const editionDate = new Intl.DateTimeFormat('zh-CN', {
 })
 const editionHeading = { history: '历史简报', today: '今日简报', latest: '最新简报' }
 
-/**
- * 简报阅读视图（Lumen）。
- *
- * 结构：标题行 → 三句话卡 → 板块卡片流 → 今日一句，全部悬浮在冷白底上。
- * 光只出现在两处：页面顶部的极淡光晕、以及"今日一句"卡片里的靛蓝辉光。
- *
- * 键盘模型：j/k 上下、s 收藏、o 打开、m 已读、h 隐藏、g/G 首尾。
- */
+/** Key by edition revision so open panels, sharing and model results stay with their own brief. */
 export function BriefView({
   brief,
   flags,
@@ -83,18 +101,19 @@ export function BriefView({
     [evidence, idOf]
   )
   const [cursor, setCursor] = useState(0)
-  const trust = useMemo(() => {
-    const items: TrustItem[] = allItems.map((item) => {
-      const t = traceFor(item)
-      return {
-        title: item.title,
-        body: item.body,
-        sourceNames: t ? [t.sourceName, ...t.alsoIn] : item.links.map((l) => l.label),
-        hasTrace: Boolean(t)
-      }
-    })
-    return { items, audit: auditTrust(items) }
-  }, [allItems, traceFor])
+  const [panel, setPanel] = useState<'sources' | 'compare' | null>(null)
+  const audit = useMemo(() => {
+    // Reading state uses one primary item, but every cited link contributes to the source count.
+    const items: TrustItem[] = allItems.map(({ title, body, links }) => ({
+      title,
+      body,
+      sourceNames: links.flatMap(({ url, label }) =>
+        evidence.get(url)?.flatMap(entry => [entry.sourceName, ...entry.alsoIn]) ?? [label]
+      ),
+      hasTrace: links.some(({ url }) => evidence.has(url))
+    }))
+    return auditTrust(items)
+  }, [allItems, evidence])
   const claimCoverage = useMemo(
     () =>
       auditClaimCoverage(
@@ -252,176 +271,208 @@ export function BriefView({
   }, [allItems, cursor, jumpTo, flags, openFirstLink])
 
   const meta = readMeta(brief.meta)
+  const year = period === 'today' ? /^\d+年/.exec(dateLine)?.[0] ?? '' : ''
+  const { added, notice } = editionNotice(trace)
+  const canCompare = comparison && comparison.yesterdayTotal > 0
+  const sourceLabel = sourceSummary(audit)
 
   return (
-    <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-24 pt-8">
-      <header className="mb-5 flex items-start justify-between gap-4">
-        <div>
-          {topicName && (
-            <span className="mb-1.5 inline-flex rounded-full bg-accent-soft px-2.5 py-0.5 text-[10.5px] font-medium text-accent">
-              {topicName}
-            </span>
-          )}
-          <h1 className="text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink">
-            {editionHeading[period]}
-          </h1>
-          <p className="mt-1.5 text-[11.5px] text-ink-3">
-            {dateLine}
-            {meta.window ? ` · ${meta.window}` : ''}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {onRefresh && (
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              title="立即采集并重新生成今天的简报（约 1–2 分钟）"
-              className="rounded-full border border-rule px-2.5 py-1 text-[11px] text-ink-2 transition-colors hover:border-accent hover:text-ink disabled:opacity-50"
-            >
-              {refreshing ? '更新中…' : '更新'}
-            </button>
-          )}
-          <button
-            onClick={() => void startShare()}
-            disabled={shareBusy}
-            title="生成手机可读的临时链接"
-            className="rounded-full border border-rule px-2.5 py-1 text-[11px] text-ink-2 transition-colors hover:border-accent hover:text-ink disabled:opacity-50"
-          >
-            {shareBusy ? '生成中…' : '手机阅读'}
-          </button>
-          {(meta.sources !== undefined || meta.picked !== undefined) && (
-            <span className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent">
-              {meta.sources !== undefined ? `${meta.sources} 源` : ''}
-              {meta.sources !== undefined && meta.picked !== undefined ? ' · ' : ''}
-              {meta.picked !== undefined ? `${meta.picked} 条` : ''}
-            </span>
-          )}
-        </div>
-      </header>
-      {flags.error && (
-        <p role="alert" className="mb-3 rounded-lg bg-alert/10 px-4 py-3 text-[12px] text-alert">{flags.error}</p>
-      )}
-      {trace?.notice && (
-        <div role="status" className="mb-5 flex items-center gap-3 rounded-lg bg-cream px-4 py-3 text-[13px] leading-6 text-ink">
-          <span>{trace.notice}</span>
-          {!!trace.failedSources && onRefresh && (
-            <button className="ml-auto shrink-0 text-accent hover:underline" onClick={onRefresh} disabled={refreshing}>
-              {refreshing ? '检查中…' : '重新检查'}
-            </button>
-          )}
-        </div>
-      )}
-
-      {shareUrl && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[11px] text-ink-2">
-          <span className="font-medium text-accent">手机阅读</span>
-          <a href={shareUrl} target="_blank" rel="noreferrer" className="min-w-0 break-all text-ink underline underline-offset-2">
-            {shareUrl}
-          </a>
-          <button
-            onClick={() => void navigator.clipboard.writeText(shareUrl)}
-            className="ml-auto rounded border border-accent/30 px-2 py-0.5 text-[10.5px] hover:bg-white"
-          >
-            复制链接
-          </button>
-          <button onClick={() => void stopShare()} className="rounded border border-accent/30 px-2 py-0.5 text-[10.5px] hover:bg-white">
-            停止
-          </button>
-        </div>
-      )}
-      {shareMsg && !shareUrl && <p className="mb-3 text-[10.5px] text-ink-3">{shareMsg}</p>}
-
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-ink-3">
-        <span title="按 trace 的来源名去重；最大单源占比超过 60% 会标黄">
-          来源 <strong className="font-semibold text-ink-2">{trust.audit.sources}</strong>
-          {trust.audit.topSource ? ` · ${trust.audit.topSource} ${trust.audit.topShare}%` : ''}
-          {trust.audit.topShare >= 60 && <span className="ml-1 text-amber-700">集中</span>}
-        </span>
-        <span>事实 {trust.audit.fact} · 推断 {trust.audit.inference} · 传闻 {trust.audit.rumor}</span>
-        <span title="句子级：条目有链接即视为整条正文有出处；三句话速览没有逐条链接">
-          引用覆盖 {claimCoverage.rate}% · {claimCoverage.cited}/{claimCoverage.claims} 句
-        </span>
-        <span title="没有 trace 来源证据的条目；旧简报可能没有 trace">
-          {trust.audit.unsupported === null
-            ? '旧简报无来源证据'
-            : `无依据 ${trust.audit.unsupported}/${trust.audit.total} · ${trust.audit.unsupportedRate ?? 0}%`}
-        </span>
-      </div>
-
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[10.5px] text-ink-3">
-        <button
-          onClick={() => void semanticBind()}
-          disabled={semanticBusy || claimCitations.length === 0}
-          className="rounded-full border border-cream px-2.5 py-1 text-[10px] text-ink-2 hover:border-accent disabled:opacity-40"
-        >
-          {semanticBusy ? '语义核对中…' : '语义核对（模型）'}
-        </button>
-        {semanticMsg && <span>{semanticMsg}</span>}
-      </div>
-
-      <details className="mb-3 rounded-xl border border-rule bg-white/70 px-3 py-2 text-[10.5px] text-ink-3">
-        <summary className="cursor-pointer select-none hover:text-ink">每句引用明细</summary>
-        <div className="mt-2 max-h-[260px] space-y-1.5 overflow-y-auto pr-1">
-          {claimCitations.length === 0 && <p>这一期没有可拆分的断言。</p>}
-          {claimCitations.map((claim) => {
-            const semanticRow = semantic[claim.id]
-            const sources =
-              semanticRow && semanticRow.sources.length > 0
-                ? semanticRow.sources.map((url) => ({
-                    name: claim.candidates.find((c) => c.url === url)?.label ?? url,
-                    url
-                  }))
-                : claim.sources
-            const label = semanticRow
-              ? semanticRow.sources.length > 0
-                ? `语义 ${Math.round(semanticRow.confidence * 100)}%`
-                : '语义无匹配'
-              : sources.length === 0
-                ? '无来源'
-                : claim.direct
-                  ? '直接'
-                  : '条目级'
-            return (
-              <div key={claim.id} className="flex gap-2 border-t border-rule/70 pt-1.5 first:border-t-0">
-                <span
-                  className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] ${
-                    sources.length === 0
-                      ? 'bg-red-50 text-red-700'
-                      : semanticRow
-                        ? 'bg-violet-50 text-violet-700'
-                        : claim.direct
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-cream text-ink-2'
-                  }`}
+    <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-24 pt-8 max-[760px]:px-[22px] @container">
+      <header className="mb-4 border-b border-ink/10 pb-2">
+        <div className="brief-heading text-[12px] text-ink-2">
+          <div className="flex min-w-0 items-center gap-3 [grid-area:heading] @max-[289px]:gap-1.5">
+            <h1 className="shrink-0 text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink">
+              {editionHeading[period]}
+            </h1>
+            {topicName && (
+              <span className="truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-accent" title={topicName}>
+                {topicName}
+              </span>
+            )}
+          </div>
+          <div className="-mr-2 flex items-center justify-self-end gap-1 whitespace-nowrap [grid-area:actions] @max-[289px]:[&>button]:px-1.5">
+            {onRefresh && (
+              <>
+                <button
+                  onClick={onRefresh}
+                  disabled={refreshing}
+                  title="立即采集并重新生成今天的简报（约 1–2 分钟）"
+                  className="rounded-md px-2 py-1.5 hover:bg-white hover:text-accent disabled:opacity-50"
                 >
-                  {label}
-                </span>
-                <div className="min-w-0">
-                  <p className="leading-5 text-ink-2">{claim.text}</p>
-                  {sources.length > 0 && (
-                    <p className="mt-0.5 flex flex-wrap gap-x-2">
-                      {sources.map((s) => (
-                        <a key={`${s.name}-${s.url}`} href={s.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-                          {s.name}
-                        </a>
-                      ))}
-                    </p>
-                  )}
-                  {semanticRow?.reason && <p className="mt-0.5 text-ink-3">{semanticRow.reason}</p>}
-                </div>
-              </div>
-            )
-          })}
+                  {refreshing ? '更新中…' : '更新'}
+                </button>
+                <span className="h-3 w-px bg-ink/15" />
+              </>
+            )}
+            <button
+              onClick={() => void startShare()}
+              disabled={shareBusy}
+              title="生成手机可读的临时链接"
+              className="rounded-md px-2 py-1.5 hover:bg-white hover:text-accent disabled:opacity-50"
+            >
+              {shareBusy ? '生成中…' : '手机阅读'}
+            </button>
+          </div>
+          <div className="brief-meta">
+            <div className="brief-facts">
+              <time dateTime={date || undefined} title={dateLine}>
+                {year && <span className="brief-year">{year}</span>}
+                {dateLine.slice(year.length).replace('日周', '日 周')}
+              </time>
+              {meta.window && <span>{meta.window}</span>}
+              {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
+              {meta.sources && <span>{meta.sources} 个<span className="@max-[443px]:hidden">信息</span>源</span>}
+              {meta.picked && <span>精选 {meta.picked} 条</span>}
+            </div>
+            <div className="brief-source" data-warning={audit.unsupported !== 0 || audit.topShare >= 60}>
+              <button
+                type="button"
+                className="brief-disclosure"
+                title={`${sourceLabel}，查看来源与引用`}
+                aria-label={`${sourceLabel}，来源与引用`}
+                aria-expanded={panel === 'sources'}
+                onClick={() => setPanel(panel === 'sources' ? null : 'sources')}
+              >
+                <span className="truncate">{sourceLabel}</span>
+              </button>
+            </div>
+          </div>
+          {canCompare && (
+            <button
+              type="button"
+              className="brief-disclosure brief-compare"
+              aria-expanded={panel === 'compare'}
+              onClick={() => setPanel(panel === 'compare' ? null : 'compare')}
+            >
+              与上期对比
+            </button>
+          )}
         </div>
-      </details>
+        {flags.error && (
+          <p role="alert" className="my-3 rounded-lg bg-alert/10 px-4 py-3 text-[12px] text-alert">{flags.error}</p>
+        )}
+        {notice && (
+          <div role="status" className="my-3 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-3 py-2.5 text-[12px] leading-5 text-amber-900">
+            <span>{notice}</span>
+            {!!trace?.failedSources && onRefresh && (
+              <button className="ml-auto shrink-0 text-accent hover:underline" onClick={onRefresh} disabled={refreshing}>
+                {refreshing ? '检查中…' : '重新检查'}
+              </button>
+            )}
+          </div>
+        )}
 
-      {comparison && (
-        <CompareStrip
-          comparison={comparison}
-          previousDate={previousDate}
-          onJump={(key) => jumpTo(allItems.findIndex((item) => item.key === key))}
-        />
-      )}
+        {shareUrl && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[11px] text-ink-2">
+            <span className="font-medium text-accent">手机阅读</span>
+            <a href={shareUrl} target="_blank" rel="noreferrer" className="min-w-0 break-all text-ink underline underline-offset-2">
+              {shareUrl}
+            </a>
+            <button
+              onClick={() => void navigator.clipboard.writeText(shareUrl)}
+              className="ml-auto rounded border border-accent/30 px-2 py-0.5 text-[10.5px] hover:bg-white"
+            >
+              复制链接
+            </button>
+            <button onClick={() => void stopShare()} className="rounded border border-accent/30 px-2 py-0.5 text-[10.5px] hover:bg-white">
+              停止
+            </button>
+          </div>
+        )}
+        {shareMsg && !shareUrl && <p className="mb-3 text-[10.5px] text-ink-3">{shareMsg}</p>}
+
+        {panel === 'sources' && (
+          <section className="mt-2 mb-1 rounded-xl border border-rule bg-white p-4 text-[12px] text-ink-2 [overflow-wrap:anywhere]">
+            <h2 className="mb-2 text-[13px] font-semibold text-ink">来源与引用</h2>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-3">
+              <span title="按来源名去重，单一来源占比达到 60% 时提示集中">
+                来源 <strong className="font-semibold text-ink-2">{audit.sources}</strong>
+                {audit.topSource ? ` · ${audit.topSource} ${audit.topShare}%` : ''}
+                {audit.topShare >= 60 && <span className="ml-1 text-amber-700">集中</span>}
+              </span>
+              <span>事实 {audit.fact} · 推断 {audit.inference} · 传闻 {audit.rumor}</span>
+              <span title="条目有链接即视为整条正文有出处，三句话速览没有逐条链接">
+                引用覆盖 {claimCoverage.rate}% · {claimCoverage.cited}/{claimCoverage.claims} 句
+              </span>
+              <span title="未保存来源证据的条目数量和占比">
+                {audit.unsupported === null
+                  ? '旧简报无来源证据'
+                  : `缺少来源证据 ${audit.unsupported}/${audit.total} · ${audit.unsupportedRate ?? 0}%`}
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
+              <h3 className="font-semibold text-ink">每句引用明细</h3>
+              <button
+                onClick={() => void semanticBind()}
+                disabled={semanticBusy || claimCitations.length === 0}
+                className="py-1 text-accent hover:underline disabled:opacity-40"
+              >
+                {semanticBusy ? '语义核对中…' : '语义核对（模型）'}
+              </button>
+            </div>
+            {semanticMsg && <p role="status">{semanticMsg}</p>}
+            <div className="mt-2 max-h-[260px] space-y-1.5 overflow-y-auto pr-1">
+              {claimCitations.length === 0 && <p>这一期没有可拆分的断言。</p>}
+              {claimCitations.map((claim) => {
+                const semanticRow = semantic[claim.id]
+                const sources =
+                  semanticRow && semanticRow.sources.length > 0
+                    ? semanticRow.sources.map((url) => ({
+                        name: claim.candidates.find((c) => c.url === url)?.label ?? url,
+                        url
+                      }))
+                    : claim.sources
+                const label = semanticRow
+                  ? semanticRow.sources.length > 0
+                    ? `语义 ${Math.round(semanticRow.confidence * 100)}%`
+                    : '语义无匹配'
+                  : sources.length === 0
+                    ? '无来源'
+                    : claim.direct
+                      ? '直接'
+                      : '条目级'
+                return (
+                  <div key={claim.id} className="flex gap-2 border-t border-rule/70 pt-1.5 first:border-t-0">
+                    <span
+                      className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 self-start text-[11px] ${
+                        sources.length === 0
+                          ? 'bg-red-50 text-red-700'
+                          : semanticRow
+                            ? 'bg-violet-50 text-violet-700'
+                            : claim.direct
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-cream text-ink-2'
+                      }`}
+                    >
+                      {label}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="leading-5 text-ink-2">{claim.text}</p>
+                      {sources.length > 0 && (
+                        <p className="mt-0.5 flex flex-wrap gap-x-2">
+                          {sources.map((s) => (
+                            <a key={`${s.name}-${s.url}`} href={s.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                              {s.name}
+                            </a>
+                          ))}
+                        </p>
+                      )}
+                      {semanticRow?.reason && <p className="mt-0.5 text-ink-3">{semanticRow.reason}</p>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        )}
+        {panel === 'compare' && canCompare && (
+          <CompareStrip
+            comparison={comparison}
+            previousDate={previousDate}
+            onJump={(key) => jumpTo(allItems.findIndex((item) => item.key === key))}
+          />
+        )}
+      </header>
 
       {brief.highlights.length > 0 && (
         <section className="card px-[22px] py-1">
@@ -439,7 +490,7 @@ export function BriefView({
       {brief.sections.map((section) => {
         const visible = section.items.filter((i) => !flags.of(flags.idOf(i.key)).isHidden).length
         return (
-          <section key={section.heading} className="mt-6">
+          <section key={section.heading} className="mt-5">
             <h2 className="mb-2.5 flex items-center gap-2 pl-0.5 text-[13px] font-bold text-ink">
               {section.heading.replace(/^[\u2460-\u2473]\s*/, '')}
               <span className="text-[11px] font-medium tabular-nums text-ink-3">{visible}</span>

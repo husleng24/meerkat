@@ -42,10 +42,9 @@ describe('两期对账只报告清单上能够确认的变化', () => {
     await act(async () => root.render(<CompareStrip comparison={comparison} previousDate="2026-12-16" onJump={jump} />))
     expect(host.textContent).toContain('再次提及 ' + repeats)
     expect(host.textContent).toContain('上期未列出 ' + (1 - repeats))
-    await act(async () => host.querySelector('button')!.click())
     expect(host.textContent).not.toMatch(/有进展|新增|今天新出现/)
     expect(host.textContent).toContain('标题')
-    const current = host.querySelectorAll('button')[1]!
+    const current = [...host.querySelectorAll('button')].find(button => button.textContent?.includes(after))!
     await act(async () => current.click())
     expect(jump).toHaveBeenCalledWith('s0-i0')
   })
@@ -143,7 +142,8 @@ describe('卡片标记的最终状态', () => {
     Element.prototype.scrollIntoView = vi.fn()
     await act(async () => root.render(<App />))
     const click = (text: string) => act(async () => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text))!.click())
-    await click('再次提及')
+    await click('与上期对比')
+    expect(host.textContent).toContain('再次提及 1')
     await click('重复提到的第二张')
     await key('s')
     await act(async () => first.resolve({ ok: true }))

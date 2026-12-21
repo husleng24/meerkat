@@ -268,6 +268,112 @@ describe('简报的期次与类型', () => {
   })
 })
 
+describe('简报页头', () => {
+  function shortBrief(fields: Partial<BriefTracePayload> = {}): BriefPayload {
+    const url = 'https://example.org/a1'
+    const cited = [{ itemId: 'a1', title: '社区新闻', url, urls: [url], sourceName: 'ROS Discourse', tier: 3, score: 1, alsoIn: [] }]
+    return {
+      ...edition(), kind: 'short', model: 'short',
+      markdown: '# 简报\n\n> 覆盖最近 48 小时 · 简讯 · 新增 1 条\n\n## 社区热议\n\n- **社区新闻** 今天发布了新的公告。\n  [ROS Discourse](' + url + ')',
+      trace: makeTrace({ kind: 'short', candidates: 1, cited, sourceCount: 1, failedSources: 0, notice: '简讯 · 新增 1 条', ...fields })
+    }
+  }
+
+  it('来源提示与日期、时段和新增条数合并，引用与对比互斥且展开不触发模型', async () => {
+    const semantic = vi.spyOn(api.claims, 'semanticBind')
+    api.briefLatest.mockResolvedValue({
+      ...shortBrief(), previous: { date: '2026-12-16', markdown: edition('b').markdown }
+    })
+    await render()
+    const header = host.querySelector('header')!
+    expect(header.textContent).toContain('2026年12月17日')
+    expect(header.textContent).toContain('近 48 小时')
+    expect(header.textContent).toContain('简讯新增 1 条')
+    expect(host.textContent).not.toContain('简讯 · 新增')
+    const source = [...header.querySelectorAll('button')].find(b => b.textContent?.includes('仅来自 ROS Discourse'))!
+    const compare = [...header.querySelectorAll('button')].find(b => b.textContent === '与上期对比')!
+    expect(source.getAttribute('aria-expanded')).toBe('false')
+    expect(compare.getAttribute('aria-expanded')).toBe('false')
+    expect(host.textContent).not.toMatch(/上期未列出|每句引用明细/)
+    await act(async () => source.click())
+    expect(source.getAttribute('aria-expanded')).toBe('true')
+    expect(host.textContent).toContain('引用覆盖 100% · 1/1 句')
+    expect(host.textContent).toContain('每句引用明细')
+    expect(semantic).not.toHaveBeenCalled()
+    await click('语义核对（模型）')
+    expect(semantic).toHaveBeenCalledOnce()
+    await act(async () => compare.click())
+    expect(source.getAttribute('aria-expanded')).toBe('false')
+    expect(compare.getAttribute('aria-expanded')).toBe('true')
+    expect(host.textContent).not.toContain('每句引用明细')
+    expect(host.textContent).toContain('上期未列出 1')
+    await act(async () => source.click())
+    expect(compare.getAttribute('aria-expanded')).toBe('false')
+    expect(host.textContent).toContain('已核对')
+    await act(async () => source.click())
+    expect(source.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('同一卡片的多个链接和共同来源都参与页头统计，不把阅读主条目当作唯一来源', async () => {
+    const main = shortBrief().trace!.cited[0]!
+    const other = { ...main, itemId: 'b1', url: 'https://example.org/b1', urls: [], sourceName: '开发者周刊', alsoIn: ['机器人学会'] }
+    const brief = shortBrief({ cited: [main, other] })
+    api.briefLatest.mockResolvedValue({
+      ...brief,
+      markdown: brief.markdown + ' · [开发者周刊](' + other.url + ')',
+      urlToId: { [main.url]: main.itemId, [other.url]: other.itemId }
+    })
+    await render()
+    const header = host.querySelector('header')!
+    expect(header.textContent).not.toContain('仅来自')
+    expect(header.textContent).toContain('引用 3 个来源')
+    await click('引用 3 个来源')
+    expect(header.textContent).toContain('来源 3 · ROS Discourse 100%')
+  })
+
+  it('完整简报同时显示采集源数、精选条数和缺少来源证据的条数', async () => {
+    const { markdown, trace, ...brief } = shortBrief()
+    api.briefLatest.mockResolvedValue({
+      ...brief, kind: 'model', model: 'test',
+      markdown: markdown.replace('简讯 · 新增 1 条', '46 个信息源 · 精选 3 条') +
+        '\n\n- **第二条** 这条没有留存来源。\n\n- **第三条** 这条也没有留存来源。',
+      trace: makeTrace({ cited: trace!.cited, candidates: 3, sourceCount: 46 })
+    })
+    await render()
+    const header = host.querySelector('header')!
+    expect(header.textContent).toContain('46 个信息源')
+    expect(header.textContent).toContain('精选 3 条')
+    expect(header.querySelector('button[aria-label="2 条缺少来源证据，来源与引用"]')?.textContent).toBe('2 条缺少来源证据')
+  })
+
+  it('简讯部分抓取失败时保留独立提醒与重试入口，条数只显示一次', async () => {
+    api.briefLatest.mockResolvedValue(shortBrief({
+      sourceCount: 3, failedSources: 2, notice: '覆盖不全，共 3 个源，2 个信息源抓取失败 · 简讯 · 新增 1 条'
+    }))
+    await render()
+    expect(host.querySelector('header')?.textContent).toContain('简讯新增 1 条')
+    expect(host.textContent?.match(/新增 1 条/g)).toHaveLength(1)
+    const warning = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('覆盖不全'))
+    expect(warning?.textContent).toContain('2 个抓取失败')
+    expect(warning?.textContent).toContain('重新检查')
+    expect(host.textContent).not.toContain('与上期对比')
+  })
+
+  it('重新成稿不声称新增，缺失证据不能推断成单一来源，空上期不提供对比', async () => {
+    const notice = '复用 1 个来源的 2 条本地素材，未重新抓取，当前覆盖情况未知'
+    const brief = shortBrief({ candidates: 2, sourceCount: undefined, reusedSources: 1, notice })
+    api.briefLatest.mockResolvedValue({
+      ...brief, markdown: brief.markdown.replace('覆盖最近 48 小时 · 简讯 · 新增 1 条', '回看最近 48 小时 · 简讯') +
+        '\n\n- **另一条消息** 这条消息未留存证据。',
+      previous: { date: '2026-12-16', markdown: '# 昨天没有简报条目' }
+    })
+    await render()
+    expect(host.textContent).toContain(notice)
+    expect(host.querySelector('header')?.textContent).toContain('1 条缺少来源证据')
+    expect(host.textContent).not.toMatch(/新增|仅来自|与上期对比/)
+  })
+})
+
 describe('简报的阅读状态', () => {
   it('历史证据仍能查看和打开原文，失效条目不提供收藏、隐藏、评论或判断入口', async () => {
     const url = 'https://example.org/a1'
@@ -492,6 +598,7 @@ describe('简报的阅读状态', () => {
     await render()
     await draft()
     await click('手机阅读')
+    await click('旧简报无来源证据')
     await click('语义核对（模型）')
     expect(host.textContent).toContain('已核对')
     api.briefLatest.mockResolvedValue(edition('a', 2))
@@ -499,6 +606,8 @@ describe('简报的阅读状态', () => {
     expect(host.textContent).toContain('文章a2')
     expect(editor()).toBeNull()
     expect(host.textContent).not.toContain('https://example.org/share')
+    expect(host.textContent).not.toContain('每句引用明细')
+    await click('旧简报无来源证据')
     expect(host.textContent).not.toContain('已核对')
   })
 })

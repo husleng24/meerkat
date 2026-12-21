@@ -133,6 +133,138 @@ body {
   transform: translateY(-1px);
 }
 
+/* Use the reading column's width after the navigation and topic rails. */
+.brief-heading {
+  --separator-space: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    "heading actions actions"
+    "meta    meta    compare";
+  align-items: center;
+  gap: 5px 8px;
+}
+
+.brief-meta,
+.brief-facts {
+  grid-area: meta;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.brief-facts {
+  flex: none;
+  flex-wrap: wrap;
+}
+
+.brief-facts > span,
+.brief-source {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  min-width: 0;
+}
+
+.brief-facts > span::before,
+.brief-source::before {
+  content: '·';
+  margin-inline: var(--separator-space);
+  color: var(--color-ink-3);
+}
+
+.brief-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.brief-source .brief-disclosure {
+  min-width: 0;
+  margin-left: -4px;
+  padding-inline: 4px;
+}
+
+.brief-source[data-warning='true'] {
+  color: #934400;
+}
+
+.brief-compare {
+  grid-area: compare;
+  justify-self: end;
+  margin-right: -8px;
+  white-space: nowrap;
+}
+
+.brief-disclosure:is(:hover, [aria-expanded='true']) {
+  color: var(--color-accent);
+  background: var(--color-panel);
+}
+
+.brief-disclosure::after {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: -3px 2px 0 0;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(45deg);
+}
+
+.brief-disclosure[aria-expanded='true']::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+
+@container (width <= 536px) {
+  .brief-heading {
+    grid-template-areas:
+      "heading compare actions"
+      "meta    meta    meta";
+    column-gap: 6px;
+  }
+  .brief-compare {
+    margin-right: 0;
+  }
+}
+
+@container (width <= 442px) {
+  .brief-heading { --separator-space: 6px; }
+}
+
+@container (370px <= width <= 442px) or (width <= 288px) {
+  .brief-year { display: none; }
+}
+
+@container (370px <= width < 400px) {
+  .brief-heading { --separator-space: 3px; }
+}
+
+/* Leave room for the full year on past editions. */
+@container (370px <= width < 424px) {
+  .brief-heading:not(:has(.brief-year)) { --separator-space: 3px; }
+}
+
+@container (width < 370px) {
+  .brief-heading {
+    grid-template-areas:
+      "heading heading actions"
+      "meta    meta    meta"
+      "source  source  compare";
+    row-gap: 4px;
+  }
+  .brief-meta { display: contents; }
+  .brief-source { grid-area: source; }
+  .brief-source::before { content: none; }
+  .brief-compare { margin-right: -8px; }
+}
+
 /*
  * macOS 的 hiddenInset 把系统标题栏藏掉了，但没有自动留下可拖动区域：
  * 不给 -webkit-app-region: drag，窗口就只能靠系统残留的极窄标题栏拖动。
