@@ -750,6 +750,20 @@ export const MIGRATIONS: Migration[] = [
     version: 33,
     name: 'chat_brief_revision',
     up: 'ALTER TABLE chat_threads ADD COLUMN brief_revision TEXT;'
+  },
+  {
+    version: 34,
+    name: 'watch_checks_and_pending_updates',
+    up: `
+      ALTER TABLE sources ADD COLUMN last_content_at INTEGER;
+      ALTER TABLE sources ADD COLUMN empty_streak INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE stories ADD COLUMN check_json TEXT;
+      -- Earlier warnings included unrelated topic sources. They cannot prove a watch-specific gap.
+      UPDATE stories SET coverage_warning = NULL WHERE coverage_warning IS NOT NULL;
+      -- Existing history has no reliable read state. Only new updates can be pending.
+      ALTER TABLE story_updates ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK(pending IN (0,1));
+      CREATE INDEX idx_story_updates_pending ON story_updates(story_id, batch_id) WHERE pending = 1;
+    `
   }
 ]
 

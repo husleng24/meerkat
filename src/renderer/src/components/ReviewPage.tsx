@@ -96,7 +96,7 @@ export function ReviewPage({ onGoToday, storyRevision }: { onGoToday: () => void
           ['事件判断', eventNotes.length],
           ['有判断的天数', review.activeDays],
           ['主题简报期数', review.briefCount],
-          ['无变化期数', review.noChangeCount]
+          ['无新条目的简报', review.noChangeCount]
         ].map(([label, value]) => (
           <div key={label} className="card px-4 py-3">
             <p className="text-[10.5px] text-ink-3">{label}</p>

@@ -99,7 +99,7 @@ export async function fetchCreator(raw: string): Promise<{ creator: CreatorInfo;
     createdAt: 0,
     updatedAt: 0
   } as Source
-  const items = parseYoutubePage(res.body, fakeSource, Date.now(), { limit: 12, aiFilter: false })
+  const { items } = parseYoutubePage(res.body, fakeSource, Date.now(), { limit: 12, aiFilter: false })
   return {
     creator: { ...creator, ...(normalized.handle ? { handle: normalized.handle } : {}) },
     videos: items.map((it) => ({
@@ -127,7 +127,7 @@ export async function fetchCreatorVideos(channelId: string): Promise<CreatorVide
     createdAt: 0,
     updatedAt: 0
   } as Source
-  const items = parseYoutubePage(res.body, fakeSource, Date.now(), { limit: 12, aiFilter: false })
+  const { items } = parseYoutubePage(res.body, fakeSource, Date.now(), { limit: 12, aiFilter: false })
   return items.map((it) => ({
     videoId: new URL(it.url).searchParams.get('v') ?? '',
     title: it.title,

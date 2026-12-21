@@ -7,6 +7,33 @@ import { composeOnce } from '../scripts/compose-once'
 import { createStore } from '../src/adapters/store-sqlite/store'
 import { parseBriefTrace } from '../src/app/brief-trace'
 
+it('历史命令区分同名模型和无新条目的简报，保留旧稿原文', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'meerkat-list-'))
+  const db = join(dir, 'meerkat.db')
+  const store = createStore(db)
+  const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+  try {
+    const data = { topicId: 'ai', tokensIn: 0, tokensOut: 0, markdown: '# 原文', createdAt: 1 }
+    store.briefs.save({ ...data, id: 'new', date: '2026-12-18', model: 'no-change',
+      irJson: JSON.stringify({ version: 1, cited: [], kind: 'model' }) })
+    store.briefs.save({ ...data, id: 'old', date: '2026-12-17', model: 'old',
+      irJson: JSON.stringify({ version: 1, cited: [], noChange: true }) })
+    const args = ['--topic', 'ai', '--db', db]
+    runBrief(['list', ...args])
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('2026-12-17  本期简报没有新条目'))
+    runBrief(['list', ...args, '--json'])
+    expect(JSON.parse(stdout.mock.lastCall![0])).toMatchObject([
+      { date: '2026-12-18', noChange: false }, { date: '2026-12-17', noChange: true }
+    ])
+    runBrief(['show', ...args, '--date', '2026-12-17'])
+    expect(stdout).toHaveBeenLastCalledWith('# 原文')
+  } finally {
+    stdout.mockRestore()
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 it('成稿与历史命令按同一主题读写，拒稿不导出、不标记、不覆盖当日正文', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'meerkat-compose-'))
   const db = join(dir, 'meerkat.db')

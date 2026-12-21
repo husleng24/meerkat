@@ -1,12 +1,4 @@
-/**
- * 两个没有 RSS 的源，只能解析 HTML：
- *  - Anthropic News（页面结构：<time> + href="/news/slug" + img alt）
- *  - HuggingFace 热榜（Next.js 内嵌 JSON，用 `{"id":"2xxx.xxxxx"` 切块）
- *
- * 这类解析器天生脆弱（站点改版就失效），所以：
- *  1. 用宽松正则 + 形状匹配，不用精确的 DOM 路径
- *  2. 解析不出内容返回空数组而不是抛错，让上游按"该源本次 0 条"处理
- */
+/** HTML catalogs always contain historical entries, even outside the collection window. */
 import { DEFAULT_HF_PAPERS_URL, type RawItem, type Source } from '../../core/domain/types'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
 import { httpGet } from '../http/client'
@@ -16,22 +8,25 @@ import { parseFeed } from './rss'
 
 const HOUR = 3_600_000
 
-/** Anthropic News：无 RSS，只能解析列表页 */
+/** Both featured cards and list rows repeat the linked headline after the date. */
 export function parseAnthropicNews(html: string): RawItem[] {
   const out: RawItem[] = []
   const seen = new Set<string>()
-  const re =
-    /<time>([^<]{4,30})<\/time>([\s\S]{0,1600}?)href="\/news\/([a-z0-9-]+)"([\s\S]{0,900}?)alt="([^"]{3,200})"/g
-  for (const m of html.matchAll(re)) {
-    const slug = m[3]!
-    if (slug === 'announcements' || slug === 'category' || seen.has(slug)) continue
-    seen.add(slug)
-    const publishedAt = parseDateLoose(m[1])
-    out.push({
-      title: m[5]!,
-      url: `https://www.anthropic.com/news/${slug}`,
-      ...(publishedAt !== undefined ? { publishedAt } : {})
-    })
+  for (const card of html.split(/(?=<time\b)|<\/(?:article|li)>/i)) {
+    const date = /^<time\b[^>]*>([^<]{4,30})<\/time>/i.exec(card)
+    const publishedAt = parseDateLoose(date?.[1])
+    if (publishedAt === undefined) continue
+    const link = /<a\b[^>]*\shref=["'](\/[a-z0-9-]+(?:\/[a-z0-9-]+)*)["'][^>]*>\s*<h[23]\b[^>]*>([\s\S]{1,600}?)<\/h[23]>/i.exec(card)
+      ?? /<a\b[^>]*\shref="(\/news\/[a-z0-9-]+)"[^>]*>\s*<img\b[^>]*\salt="([^"]{3,200})"/i.exec(card)
+    if (!link) continue
+    const path = link[1]!
+    const title = cleanHtml(link[2])
+    if (!title || seen.has(path)) continue
+    seen.add(path)
+    const rest = card.slice(link.index + link[0].length)
+    const body = /^\s*(?:<\/a>\s*<a\b[^>]*\shref=["']([^"']+)["'][^>]*>\s*)?<p\b[^>]*>([\s\S]{1,2000}?)<\/p>/i.exec(rest)
+    const summary = !body?.[1] || body[1] === path ? cleanHtml(body?.[2]) : ''
+    out.push({ title, url: `https://www.anthropic.com${path}`, publishedAt, ...(summary ? { summary } : {}) })
   }
   return out
 }
@@ -106,7 +101,9 @@ export const anthropicFetcher: Fetcher = {
     if (!source.url) return { ok: false, error: '缺少 url', ms: 0 }
     try {
       const res = await httpGet(source.url, { ...(ctx.signal ? { signal: ctx.signal } : {}) })
-      return { ok: true, items: parseAnthropicNews(res.body), ms: Date.now() - started }
+      const items = parseAnthropicNews(res.body)
+      if (!items.length) return { ok: false, error: '已连接，未能解析 Anthropic 新闻列表', ms: Date.now() - started }
+      return { ok: true, items, ms: Date.now() - started }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - started }
     }
@@ -122,6 +119,7 @@ export const hfPapersFetcher: Fetcher = {
         ...(ctx.signal ? { signal: ctx.signal } : {})
       })
       const items = parseHfPapers(res.body, ctx.now, 8)
+      if (!items.length) return { ok: false, error: '已连接，未能解析 Hugging Face 论文列表', ms: Date.now() - started }
       await enrichWithAbstracts(items, ctx.signal)
       return { ok: true, items, ms: Date.now() - started }
     } catch (e) {
@@ -129,6 +127,3 @@ export const hfPapersFetcher: Fetcher = {
     }
   }
 }
-
-/** 供测试：无网络时的解析结果 */
-export const _parseHelpers = { cleanHtml }

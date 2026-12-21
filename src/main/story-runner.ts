@@ -4,20 +4,7 @@ import type { Store } from '../core/ports/store'
 import type { StoryReminder as Reminder } from '../app/story-reminder'
 import { refreshStories, StoryRefreshFailure, type StoryBatch, type StoryRefresh } from '../app/story-tracking'
 import { log } from './log'
-
-function broadcast(...[channel, ...args]: ['stories:updated' | 'stories:review'] | ['chat:updated', string]): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    try {
-      if (!win.isDestroyed()) win.webContents.send(channel, ...args)
-    } catch (e) {
-      log('warn', `刷新跟踪窗口失败：${e instanceof Error ? e.message : String(e)}`)
-    }
-  }
-}
-
-export function broadcastStoriesUpdated(): void {
-  broadcast('stories:updated')
-}
+import { broadcast } from './broadcast'
 
 function notify({ storyId, title, body, review }: Reminder): void {
   try {
@@ -67,7 +54,7 @@ export interface StoryRunSummary {
 }
 
 function publish(results: StoryRefresh[]) {
-  if (results.length) broadcastStoriesUpdated()
+  if (results.length) broadcast('stories:updated')
   const reminders = results.flatMap(({ reminder }) => reminder ? [reminder] : [])
   const threads = new Set(reminders.flatMap((r) => r.threadId ? [r.threadId] : []))
   for (const threadId of threads) broadcast('chat:updated', threadId)

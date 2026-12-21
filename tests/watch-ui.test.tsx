@@ -19,6 +19,7 @@ const story = {
   id: 's1', title: 'Orbit 测试版', topicId: 'ai', itemId: 'a', status: 'active',
   missCount: 3, nodeCount: 0, itemCount: 2, eventKey: 'orbit:key',
   watch: { mode: 'condition', condition: '自托管正式版' }, updates: [update],
+  pendingCount: 0, pending: [],
   judgment: '等待自托管', coverageWarning: '发布日志获取失败'
 }
 
@@ -100,6 +101,104 @@ async function setCondition(value: string) {
     input().dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+
+it('今日待看独立于简报，关闭、稍后、切页都不确认，标记只作用于已展示的变化', async () => {
+  const pending = { ...update, changeKey: 'b' }
+  const current = { ...story, pendingCount: 1, pending: [pending] }
+  api.briefLatest = async () => ({ ...await desktop().briefLatest(), kind: 'no-change', markdown: '' })
+  api.stories.list.mockResolvedValue([current, { ...current, id: 'foreign', topicId: 'other', title: '别的主题' }])
+  const markRead = vi.fn().mockRejectedValueOnce(new Error('写入失败')).mockImplementation(async () => {
+    api.stories.list.mockResolvedValue([story])
+    updated()
+    return true
+  })
+  Object.assign(api.stories, { markRead })
+  await act(async () => root.render(<App />))
+  expect(host.textContent).toContain('本期简报没有新条目')
+  expect(host.textContent).toContain('1 条进展待看')
+  expect(host.textContent).not.toContain('别的主题')
+  expect(host.textContent).toContain('此前 · 仅开放测试')
+  expect(host.textContent).toContain('我的判断 · 等待自托管')
+  expect(host.textContent).toContain('发布日志获取失败')
+  await act(async () => deliver([delivery()]))
+  await click('关闭进展提示')
+  await click('稍后再看')
+  expect(host.textContent).not.toContain('此前 · 仅开放测试')
+  await click('展开待看')
+  await click('查看跟踪')
+  expect(markRead).not.toHaveBeenCalled()
+  const row = () => host.querySelector('#story-s1')!
+  expect(row().textContent?.match(/此前 · 仅开放测试/g)).toHaveLength(1)
+  const read = () => act(async () => [...row().querySelectorAll('button')].find(b => b.textContent === '标为已看')!.click())
+  await read()
+  expect(row().textContent).toContain('未能标为已看')
+  await read()
+  expect(markRead).toHaveBeenLastCalledWith({ storyId: 's1', batchId: update.batchId, changeKey: 'b' })
+  expect(row().textContent).not.toContain('标为已看')
+  expect(row().textContent).toContain('此前 · 仅开放测试')
+})
+
+it('未成稿时仍能看到结束前的待看，历史简报和周汇总不混入当前提醒', async () => {
+  const archived = {
+    ...story, status: 'archived', pendingCount: 1, pending: [{ ...update, changeKey: 'b', basisStatus: 'deleted' }]
+  }
+  api.stories.list.mockResolvedValue([archived, { ...story, id: 'weekly', watch: { mode: 'weekly' } }])
+  Object.assign(api, { briefLatest: async () => null })
+  await act(async () => root.render(<App />))
+  expect(host.textContent).toContain('还没有简报')
+  expect(host.textContent).toContain('1 条进展待看')
+  expect(host.textContent).toContain('原判断已删除')
+  expect(host.textContent).not.toContain('我的判断 · 等待自托管')
+  expect(host.textContent).not.toContain('发布日志获取失败')
+  await click('查看跟踪')
+  expect(document.activeElement?.id).toBe('story-s1')
+  await click('历史简报')
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('2026-12-12'))!.click())
+  expect(host.querySelector('[aria-label="本主题跟踪"]')).toBeNull()
+  expect(host.querySelector('[aria-label="1 条进展待看"]')).not.toBeNull()
+})
+
+it('较早待看按需读取，列表变化后不能展示迟到的旧判断，翻页不确认消息', async () => {
+  const pending = [6, 5, 4, 3, 2].map(batchId => ({ ...update, changeKey: 'b', batchId }))
+  const older = { ...pending[0], batchId: 1, reason: '第一条进展' }
+  const current = { ...story, pendingCount: 6, pending }
+  api.stories.list.mockResolvedValue([current])
+  const pendingPage = vi.fn().mockResolvedValue([older])
+  const markRead = vi.fn()
+  Object.assign(api.stories, { pendingPage, markRead })
+  await act(async () => root.render(<App />))
+  await click('展开其他 5 条')
+  expect(pendingPage).not.toHaveBeenCalled()
+  await click('更早待看')
+  expect(pendingPage).toHaveBeenCalledWith({ id: story.id, offset: 5 })
+  expect(host.textContent).toContain('第一条进展')
+  await click('较新待看')
+  let finish!: (value: unknown[]) => void
+  pendingPage.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await click('更早待看')
+  api.stories.list.mockResolvedValue([{ ...current, pendingCount: 5 }])
+  await act(async () => updated())
+  await act(async () => finish([older]))
+  expect(host.textContent).not.toContain('第一条进展')
+  expect(markRead).not.toHaveBeenCalled()
+})
+
+it('关键来源只从主题内已启用的来源中选择，保存时保留已有规则', async () => {
+  location.hash = 'stories'
+  api.stories.list.mockResolvedValue([story])
+  Object.assign(api.topics, { sourceIds: async () => ['official', 'disabled'] })
+  Object.assign(api.sources, { list: async () => [
+    { id: 'official', name: '官方公告', enabled: true }, { id: 'other', name: '无关', enabled: true },
+    { id: 'disabled', name: '已停用', enabled: false }
+  ] })
+  await act(async () => root.render(<App />))
+  await click('编辑提醒')
+  const picker = host.querySelector('details')!
+  expect(picker.textContent).not.toMatch(/无关|已停用/)
+  await act(async () => picker.querySelector('input')!.click())
+  await click('保存提醒')
+  expect(api.stories.configure).toHaveBeenCalledWith({ id: 's1', watch: { ...story.watch, criticalSourceIds: ['official'] } })
+})
 
 it.each(['today', 'timeline'])('从 %s 的有效卡片直接跟踪，异步更新后保留跟踪状态', async (nav) => {
   location.hash = nav

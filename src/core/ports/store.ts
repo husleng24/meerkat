@@ -8,7 +8,7 @@ import type {
   Item, ItemFlags, Brief, RunRecord, Source, Topic, Domain, ChatThread, ChatStoredMessage, Story, PromptProfile, PromptProfileVersion, PromptEvaluation,
   VideoCreator, VideoReport, DecisionNote, Entity, EventNote, ManualEvent, StoryBasis, StoryEvidence, ItemOrigins, StorySubject, StoryUpdate
 } from '../domain/types'
-import type { StoryUpdateInfo } from '../domain/story'
+import type { PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../domain/story'
 import type { Fact } from '../domain/story-claim'
 
 export interface SourceRemovalImpact {
@@ -28,9 +28,10 @@ export interface SourceStore {
   removalImpact(id: string): SourceRemovalImpact
   /** Archive referenced sources. Otherwise promote shared reports and their entity links atomically. */
   remove(id: string): SourceRemovalImpact
-  /** 抓取结果回写：成功时清零 failStreak 并更新 lastOkAt */
-  recordSuccess(id: string, itemCount: number, ms: number): void
-  recordFailure(id: string, error: string): void
+  /** Count parsed records before local filters. An empty list preserves lastContentAt. */
+  recordSuccess(id: string, parsedCount: number, ms: number, observedAt?: number): void
+  /** A failed request says nothing about the list. A rejected empty list counts toward both streaks. */
+  recordFailure(id: string, error: string, cause?: 'empty'): void
 }
 
 export interface SearchOptions {
@@ -144,24 +145,30 @@ export interface ChatStore {
 /** Omit threadId to preserve the current thread. Explicit undefined detaches it. */
 export type StoryPatch = Partial<Pick<Story,
   'status' | 'missCount' | 'lastMatchAt' | 'lastPromptAt' | 'updatedAt' | 'title' | 'aliases' |
-  'threadId' | 'watch' | 'coverageWarning' | 'members'
+  'threadId' | 'watch' | 'coverageWarning' | 'members' | 'check'
 >>
 
 export interface StorySummary extends Story {
   judgment?: string
   updates: StoryUpdateInfo[]
+  /** All unacknowledged immediate changes, including those beyond the preview. */
+  pendingCount: number
+  /** The five newest pending changes. Neither delivery nor listing acknowledges them. */
+  pending: PendingStoryUpdate[]
   hasEarlier: boolean
   itemCount: number
   nodeCount: number
-  latest?: { title: string; at: number }
+  latest?: { title: string; at: number; url: string; sourceName: string }
   latestEvent?: { title: string; date: string }
 }
 
 export interface StoryStore {
   /** Capture the current trigger revisions without any private text. */
   basis(id: string): StoryBasis
-  /** One latest progress per story. Older changes and full timelines load on demand. */
+  /** Latest progress and a bounded pending preview. History and timelines load on demand. */
   summaries(): StorySummary[]
+  /** Read up to five unacknowledged changes without advancing the read state. */
+  pendingPage(id: string, offset: number): PendingStoryUpdate[]
   /** Four reminders before the latest, with the same interpretation as the summary. */
   earlierUpdates(id: string): StoryUpdateInfo[]
   timeline(id: string): { storyId: string; timeline: unknown } | undefined
@@ -186,6 +193,8 @@ export interface StoryStore {
     history: StoryUpdate[]
   }
   addUpdate(update: StoryUpdate): void
+  /** Acknowledge exactly one change. Return false if it is absent or no longer pending. */
+  markUpdateRead(id: StoryUpdateId): boolean
   updates(storyId: string, limit?: number): StoryUpdate[]
   updatesSince(since: number): Array<StoryUpdateInfo & { storyTitle: string }>
   remove(id: string): void

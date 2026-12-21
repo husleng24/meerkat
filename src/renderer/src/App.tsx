@@ -21,6 +21,7 @@ import { ChatWidget } from './components/ChatWidget'
 import { TrackingReview } from './components/TrackingReview'
 import { StoryNotice } from './components/StoryNotice'
 import { StoriesPage } from './components/StoriesPage'
+import { TodayTracking, topicProgress } from './components/PendingProgress'
 import { SelectionAgent } from './components/SelectionAgent'
 import { TimelineOverlay } from './components/TimelineOverlay'
 import { TopicNames, useTopics } from './lib/useTopics'
@@ -120,6 +121,8 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   })
   const decisions = useDecisions(nav === 'today' ? brief : null, flags.idOf, activeId, briefDate)
   const subRoute = hashParts[1]
+  const progress = nav === 'today' && !viewDate && activeId ? topicProgress(tracking.stories, activeId) : null
+  const showGapActions = !tracking.failed && !!progress?.gaps.length
   const go = useCallback((id: string): void => {
     setFocusStory(undefined)
     setNav(id)
@@ -321,6 +324,10 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
         <div className="lumen-glow" />
         <div className="relative min-h-0 flex-1 overflow-y-auto">
+          {progress && (
+            <TodayTracking key={activeId} progress={progress} onOpen={openStory} onRefresh={refresh}
+              refreshing={refreshing || runStatus.running} onSources={() => go('sources')} />
+          )}
           {loading && nav === 'today' && <div className="px-10 py-16 text-[13px] text-ink-3">加载中…</div>}
           {nav === 'today' && origin === 'sample' && (
             <p className="px-10 pt-4 text-[12px] text-ink-3">当前是预览样例数据</p>
@@ -384,7 +391,8 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
               kind={kind}
               topicName={activeTopic?.name}
               trace={trace}
-              onOpenSources={() => go('sources')}
+              onRefresh={showGapActions ? undefined : reading.onRefresh}
+              onOpenSources={showGapActions ? undefined : () => go('sources')}
             />
           )}
 
@@ -451,6 +459,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
           {nav === 'stories' && (
             <StoriesPage
+              sources={sourceState.sources}
               focusStory={focusStory}
               onOpen={(story) => {
                 const { eventKey, itemId, title, topicId } = story

@@ -229,7 +229,7 @@ export function SourcesPage({
           <span>名称</span>
           <span>类型</span>
           <span>最近成功</span>
-          <span>平均条数</span>
+          <span>平均解析</span>
           <span>状态</span>
           <span className="text-right">操作</span>
         </div>
@@ -272,6 +272,14 @@ export function SourcesPage({
                   ) : (
                     <span className="text-alert/80">{membership ? '未加入任何主题 · 不会被采集' : '正在读取主题归属…'}</span>
                   )}
+                  {s.lastContentAt !== undefined && (
+                    <span className="text-ink-3" title="筛选前最近一次读到内容的时间，含来源自检">
+                      最近有内容 {relTime(s.lastContentAt)}
+                    </span>
+                  )}
+                  {level === 'ok' && !!s.emptyStreak && (
+                    <span className="text-ink-3">最近 {s.emptyStreak} 次列表为空</span>
+                  )}
                 </div>
                 {s.lastError && level !== 'ok' && (
                   <div className="mt-0.5 truncate text-[10.5px] text-alert/90" title={s.lastError}>
@@ -300,7 +308,7 @@ export function SourcesPage({
                   {relTime(s.lastOkAt)}
                 </span>
                 <span className="tabular-nums text-ink/60 min-[900px]:col-start-4">
-                  <span className="min-[900px]:hidden">平均 </span>
+                  <span className="min-[900px]:hidden">平均解析 </span>
                   {s.avgItems !== undefined ? `${Math.round(s.avgItems)} 条` : '—'}
                 </span>
                 <div className="ml-auto flex gap-1 min-[900px]:col-start-6 min-[900px]:ml-0 min-[900px]:justify-end">

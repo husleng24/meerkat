@@ -19,6 +19,8 @@ export interface SaveDecision {
   detail: string
 }
 
+const NO_NEW_CANDIDATES = '本次采集没有可新增的简报条目'
+
 function keep(reason: string): SaveDecision {
   return { write: false, reason: 'kept-existing', detail: reason + '，已保留当天已有的简报' }
 }
@@ -34,7 +36,7 @@ export function decideSave(existing: BriefKind | undefined, draft: Pick<BriefOut
   const { kind } = draft
   if (kind === 'preview') return keep(draft.rejection ?? '成稿校验失败')
   if (kind === 'incomplete') return keep('未能确认新增内容')
-  if (kind === 'no-change' && hasContent(existing)) return keep('本次无变化')
+  if (kind === 'no-change' && hasContent(existing)) return keep(NO_NEW_CANDIDATES)
   if (existing === 'model' && kind !== 'model') return keep('本次只生成了本地稿')
 
   if (kind !== existing && (!hasContent(existing) || kind === 'model' || existing === 'short')) {
@@ -79,7 +81,7 @@ export function preparePublication(store: Store, input: PublicationInput) {
   if ('sourceCount' in input && existing && hasContent(existing)) {
     const { items } = input
     const n = items.length
-    const reason = n ? `新增 ${n} 条，可重新成稿` : input.failedSources ? '未能确认新增内容' : '本次无变化'
+    const reason = n ? `新增 ${n} 条，可重新成稿` : input.failedSources ? '未能确认新增内容' : NO_NEW_CANDIDATES
     const titles = shouldSkipBrief(items) ? items.map((i) => `${i.title}（${i.sourceName}）`) : []
     return { kept: retained(input, keep(reason), titles) }
   }

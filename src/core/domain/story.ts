@@ -1,5 +1,15 @@
-import type { Story, StoryBasis, StorySubject, StoryUpdate } from './types'
+import type { ItemOrigins, Source, Story, StoryBasis, StorySubject, StoryUpdate } from './types'
 import type { Fact } from './story-claim'
+
+/** Only the coverage requirement changes when a user chooses critical sources. */
+export function requiredSources(members: ItemOrigins[], critical?: string[]): Set<string> {
+  return new Set(critical?.length ? critical : members.flatMap(member => member.sourceIds))
+}
+
+export function enabledTopicSources(sources: Source[], sourceIds: string[]): Source[] {
+  const selected = new Set(sourceIds)
+  return sources.filter(s => s.enabled && selected.has(s.id))
+}
 
 /** Reports with a different version or deployment cannot advance the same state. */
 export function comparisonKey({ version, scope }: StorySubject): string {
@@ -29,14 +39,20 @@ export function storyUpdateKey(update: StoryUpdateInfo): string {
 }
 
 export type StoryUpdateInfo = Omit<StoryUpdate, 'basis'> & { basisStatus?: 'changed' | 'deleted' | 'unknown' }
+export type StoryUpdateId = Pick<StoryUpdate, 'storyId' | 'batchId'> & { changeKey: string }
+export type PendingStoryUpdate = StoryUpdateInfo & StoryUpdateId
 
-/** Compare revisions at read time so deleting a judgment also affects old reminders. */
+/** Re-evaluate checks and past reminders even when a judgment was deleted outside tracking. */
+export function basisStatus(basis: StoryBasis | undefined, current: StoryBasis): StoryUpdateInfo['basisStatus'] {
+  if (!basis) return 'unknown'
+  if (basis.ruleRevision !== current.ruleRevision) return 'changed'
+  if (basis.judgmentRevision && !current.judgmentRevision) return 'deleted'
+  if (basis.judgmentRevision !== current.judgmentRevision) return 'changed'
+}
+
 export function describeStoryUpdate({ basis, ...update }: StoryUpdate, current: StoryBasis): StoryUpdateInfo {
-  if (!basis) return { ...update, basisStatus: 'unknown' }
-  if (basis.ruleRevision !== current.ruleRevision) return { ...update, basisStatus: 'changed' }
-  if (basis.judgmentRevision && !current.judgmentRevision) return { ...update, basisStatus: 'deleted' }
-  if (basis.judgmentRevision !== current.judgmentRevision) return { ...update, basisStatus: 'changed' }
-  return update
+  const status = basisStatus(basis, current)
+  return status ? { ...update, basisStatus: status } : update
 }
 
 /** A watch keeps its identity across pauses and archival. */

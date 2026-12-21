@@ -4,7 +4,7 @@
  * 飞书、Slack、Discord 都是「一个 URL + 一个 JSON POST」；把它放在 main ，
  * 密钥只留在本机 SQLite。这里不碰抓取/成稿，只负责把已经落库的简报送出去。
  */
-import type { BriefStatus } from '../app/no-change'
+import { EMPTY_BRIEF_HEADING, type BriefStatus } from '../app/no-change'
 import type { Store } from '../core/ports/store'
 
 export type PushPlatform = 'feishu' | 'slack' | 'discord' | 'generic'
@@ -85,7 +85,7 @@ export function isValidWebhook(url: string): boolean {
 /** 生成推送正文；最多带三条速览，避免把整期简报搬进聊天窗口。 */
 export function buildPushText(topicName: string, date: string, markdown: string, status: BriefStatus): string {
   const header = [`Meerkat · ${topicName} · ${date}`, status.notice].filter(Boolean).join('\n')
-  if (status.noChange) return `${header}\n今天没有值得改变判断的变化。`
+  if (status.noChange) return `${header}\n${EMPTY_BRIEF_HEADING}。`
 
   const lines = markdown.split('<details>', 1)[0]!.replace(/\r?\n +(?=\[)/g, ' ').split('\n')
   const start = lines.findIndex((l) => /^##\s*三句话速览/.test(l.trim()))

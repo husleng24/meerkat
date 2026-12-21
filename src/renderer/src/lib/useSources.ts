@@ -53,7 +53,9 @@ export function useSources(): SourcesState {
 
   useEffect(() => {
     void reload()
+    const unsubscribe = window.meerkat?.sources?.onUpdated?.(() => { void reload() })
     return () => {
+      unsubscribe?.()
       request.current++
     }
   }, [reload])
@@ -82,7 +84,8 @@ export function useSources(): SourcesState {
     try {
       const result = await api.test(id)
       await reload()
-      return result.ok ? '来源测试通过' : result.error ?? '来源测试失败'
+      if (!result.ok) return result.error ?? '来源测试失败'
+      return result.n === 0 ? '来源测试通过，本次无匹配条目' : '来源测试通过'
     } finally {
       setProbing((prev) => {
         const next = new Set(prev)

@@ -9,8 +9,14 @@ const topics = ['甲', '乙'].map((name) => ({
   id: name, name: '主题' + name, domainId: 'ai', enabled: true, hour: 8, minute: 0,
   sourceCount: 1, hasBrief: false, todayCount: 0, unreadCount: 0
 }))
-const source = { id: 'old', name: '旧订阅', kind: 'rss', bucketHint: 'product', enabled: true, failStreak: 3 }
-const candidate = { ...source, id: 'next', name: '新订阅', failStreak: 0, lastOkAt: 1, url: 'https://example.com/feed' }
+const source = {
+  id: 'old', name: '旧订阅', kind: 'rss', bucketHint: 'product', enabled: true, failStreak: 3,
+  lastContentAt: Date.now() - 7_200_000, lastError: '已连接，未能解析订阅内容'
+}
+const candidate = {
+  ...source, id: 'next', name: '新订阅', failStreak: 0, lastOkAt: 1, url: 'https://example.com/feed',
+  lastError: undefined, emptyStreak: 1
+}
 const replaceSource = vi.fn(async () => ({ ok: true }))
 const add = vi.fn()
 const createTopic = vi.fn()
@@ -18,7 +24,8 @@ const toggle = vi.fn(async () => ({ ok: true }))
 const remove = vi.fn(async () => ({ ok: true, action: 'archive' }))
 const confirm = vi.fn(() => true)
 const refresh = vi.fn()
-const probe = vi.fn(async () => ({ ok: false, error: '来源配置已变更，本次结果未采用' }))
+const probe = vi.fn(async (): Promise<{ ok: boolean; n?: number; error?: string }> =>
+  ({ ok: false, error: '来源配置已变更，本次结果未采用' }))
 let root: Root
 let host: HTMLDivElement
 
@@ -97,6 +104,15 @@ it('过期探测单独提示，不把拒收原因写成来源健康度', async (
   expect(probe).toHaveBeenCalledWith('old')
   expect(host.querySelector('[role="status"]')?.textContent).toContain('来源配置已变更')
   expect(host.querySelector('[title*="来源配置已变更"]')).toBeNull()
+})
+
+it('来源页面区分上次有内容、一次空列表和连接成功后的解析异常', async () => {
+  expect(host.textContent).toContain('最近有内容 2 小时前')
+  expect(host.textContent).toContain('最近 1 次列表为空')
+  expect(host.textContent).toContain('已连接，未能解析订阅内容')
+  probe.mockResolvedValueOnce({ ok: true, n: 0 })
+  await click('测试')
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('本次无匹配条目')
 })
 
 it('替换只作用于选中的主题，预览候选内容后确认，绝不调用全局停用', async () => {

@@ -4,7 +4,7 @@
  * 用 fast-xml-parser + removeNSPrefix，让 RSS 的 <dc:creator> 和 Atom 的
  * <atom:link> 都退化成普通标签名，避免为每个命名空间写分支。
  */
-import { XMLParser } from 'fast-xml-parser'
+import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import type { RawItem, Source } from '../../core/domain/types'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
 import { httpGet } from '../http/client'
@@ -90,26 +90,22 @@ function mapAtomEntry(e: XmlNode): RawItem | null {
   }
 }
 
+/** A valid empty channel is different from a substituted page or an unreadable set of entries. */
 export function parseFeed(xml: string, limit = 60): RawItem[] {
   const doc = parser.parse(xml) as XmlNode
-  const out: RawItem[] = []
-
   const rss = doc['rss'] as XmlNode | undefined
   const channel = rss?.['channel'] as XmlNode | undefined
-  if (channel) {
-    for (const it of asArray(channel['item']).slice(0, limit)) {
-      const mapped = mapRssItem(it as XmlNode)
-      if (mapped) out.push(mapped)
-    }
-    return out
-  }
-
   const feed = doc['feed'] as XmlNode | undefined
-  if (feed) {
-    for (const e of asArray(feed['entry']).slice(0, limit)) {
-      const mapped = mapAtomEntry(e as XmlNode)
-      if (mapped) out.push(mapped)
-    }
+  if (channel === undefined && feed === undefined) throw new Error('已连接，未找到 RSS 或 Atom 订阅列表')
+  const entries = asArray(channel !== undefined ? channel['item'] : feed?.['entry']).slice(0, limit)
+  const map = channel !== undefined ? mapRssItem : mapAtomEntry
+  const out: RawItem[] = []
+  for (const entry of entries) {
+    const item = map(entry as XmlNode)
+    if (item) out.push(item)
+  }
+  if (!out.length && (entries.length || XMLValidator.validate(xml) !== true)) {
+    throw new Error('已连接，未能解析订阅内容，请检查来源格式')
   }
   return out
 }

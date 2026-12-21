@@ -5,7 +5,7 @@
  * 密码在 email-secret.ts 里用 safeStorage 加密，settings 只存主机/账号/收件人。
  */
 import nodemailer from 'nodemailer'
-import type { BriefStatus } from '../app/no-change'
+import { EMPTY_BRIEF_HEADING, type BriefStatus } from '../app/no-change'
 import type { Store } from '../core/ports/store'
 import { buildPushText } from './push'
 import { getSmtpPassword, hasSmtpPassword } from './email-secret'
@@ -94,7 +94,7 @@ export function buildEmailMessage(
   markdown: string,
   outcome: BriefStatus
 ): { subject: string; text: string } {
-  const status = outcome.noChange ? '无变化' : '简报'
+  const status = outcome.noChange ? EMPTY_BRIEF_HEADING : '简报'
   return {
     subject: `Meerkat · ${topicName} · ${date} · ${status}`,
     text: buildPushText(topicName, date, markdown, outcome)

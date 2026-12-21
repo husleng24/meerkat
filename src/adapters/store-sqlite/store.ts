@@ -3,7 +3,7 @@ import { openDatabase, schemaVersion } from './db'
 import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
 import { entityMatcher } from '../../core/domain/entity'
 import type { ReviewedDecision, StorySummary } from '../../core/ports/store'
-import { comparisonKey, describeStoryUpdate, factIndex, storyChangeKey } from '../../core/domain/story'
+import { basisStatus, comparisonKey, describeStoryUpdate, factIndex, storyChangeKey, type StoryUpdateId } from '../../core/domain/story'
 import { inspect } from '../../core/domain/story-claim'
 import type {
   Store, SourceStore, ItemStore, CollectedItem, BriefStore, RunStore, FlagStore, SettingsStore, SearchOptions, TopicStore,
@@ -24,6 +24,7 @@ interface SourceRow {
   id: string; name: string; kind: string; url: string | null; channel_id: string | null
   tier: number; bucket_hint: string; window_hours: number | null; always_keep: number
   insecure: number; parser: string | null; enabled: number; last_ok_at: number | null
+  last_content_at: number | null; empty_streak: number
   fail_streak: number; last_error: string | null; avg_items: number | null; avg_ms: number | null
   created_at: number; updated_at: number
 }
@@ -51,19 +52,21 @@ interface ChatThreadRow {
   scope: string; item_id: string | null; event_key: string | null
   model: string; created_at: number; updated_at: number; archived: number
 }
-interface StoryRow {
+interface StoryRow extends BasisRow {
   id: string; title: string; query: string; aliases_json: string
   event_key: string | null; members_json: string | null
-  watch_json: string | null; coverage_warning: string | null
+  watch_json: string | null; coverage_warning: string | null; check_json: string | null
   topic_id: string; item_id: string | null; thread_id: string | null
   status: string; miss_count: number; last_match_at: number | null
   last_prompt_at: number | null; created_at: number; updated_at: number
 }
 interface StoryUpdateRow { story_id: string; batch_id: number; at: number; detail_json: string }
 interface BasisRow { watch_revision: number; judgment_revision: string | null }
-type StorySummaryRow = StoryRow & BasisRow & (StoryUpdateRow | { detail_json: null }) & {
+type StorySummaryRow = StoryRow & (StoryUpdateRow | { detail_json: null }) & {
   judgment: string | null; item_count: number; has_earlier: number
+  pending_count: number; pending_json: string
   latest_title: string | null; latest_at: number | null; node_count: number
+  latest_url: string | null; latest_source: string | null
   event_title: string | null; event_date: string | null
 }
 
@@ -130,6 +133,8 @@ const toSource = (r: SourceRow): Source => ({
   ...(r.parser !== null ? { parser: r.parser } : {}),
   enabled: bool(r.enabled),
   ...(r.last_ok_at !== null ? { lastOkAt: r.last_ok_at } : {}),
+  ...(r.last_content_at !== null ? { lastContentAt: r.last_content_at } : {}),
+  emptyStreak: r.empty_streak,
   failStreak: r.fail_streak,
   ...(r.last_error !== null ? { lastError: r.last_error } : {}),
   ...(r.avg_items !== null ? { avgItems: r.avg_items } : {}),
@@ -188,6 +193,12 @@ const toChatThread = (r: ChatThreadRow): ChatThread => ({
   archived: bool(r.archived)
 })
 
+function currentCheck(row: StoryRow) {
+  if (!row.check_json) return
+  const check = JSON.parse(row.check_json) as Story['check']
+  if (check && !basisStatus(check.basis, toBasis(row))) return check
+}
+
 const toStory = (r: StoryRow): Story => ({
   id: r.id,
   title: r.title,
@@ -199,6 +210,7 @@ const toStory = (r: StoryRow): Story => ({
   ...(r.event_key !== null ? { eventKey: r.event_key } : {}),
   ...(r.members_json ? { members: JSON.parse(r.members_json) as Story['members'] } : {}),
   ...(r.watch_json ? { watch: JSON.parse(r.watch_json) as Story['watch'] } : {}),
+  check: currentCheck(r),
   ...(r.coverage_warning ? { coverageWarning: r.coverage_warning } : {}),
   status: r.status === 'paused' || r.status === 'archived' ? r.status : 'active',
   missCount: r.miss_count,
@@ -361,10 +373,10 @@ class SqliteSourceStore implements SourceStore {
     const stmt = this.db.prepare(`
       INSERT INTO sources (id,name,kind,url,channel_id,tier,bucket_hint,window_hours,always_keep,
                            insecure,parser,enabled,last_ok_at,fail_streak,last_error,avg_items,avg_ms,
-                           created_at,updated_at)
+                           last_content_at,empty_streak,created_at,updated_at)
       VALUES (@id,@name,@kind,@url,@channel_id,@tier,@bucket_hint,@window_hours,@always_keep,
               @insecure,@parser,@enabled,@last_ok_at,@fail_streak,@last_error,@avg_items,@avg_ms,
-              @created_at,@updated_at)
+              @last_content_at,@empty_streak,@created_at,@updated_at)
       ON CONFLICT(id) DO UPDATE SET
         name=excluded.name, kind=excluded.kind, url=excluded.url, channel_id=excluded.channel_id,
         tier=excluded.tier, bucket_hint=excluded.bucket_hint, window_hours=excluded.window_hours,
@@ -382,6 +394,7 @@ class SqliteSourceStore implements SourceStore {
           always_keep: s.alwaysKeep ? 1 : 0, insecure: s.insecure ? 1 : 0,
           parser: s.parser ?? null, enabled: s.enabled ? 1 : 0,
           last_ok_at: s.lastOkAt ?? null, fail_streak: s.failStreak,
+          last_content_at: s.lastContentAt ?? null, empty_streak: s.emptyStreak ?? 0,
           last_error: s.lastError ?? null,
           avg_items: s.avgItems ?? null, avg_ms: s.avgMs ?? null,
           created_at: s.createdAt ?? ts, updated_at: ts
@@ -423,20 +436,23 @@ class SqliteSourceStore implements SourceStore {
       return impact
     })()
   }
-  recordSuccess(id: string, itemCount: number, ms: number): void {
+  recordSuccess(id: string, parsedCount: number, ms: number, observedAt = now()): void {
     this.db
       .prepare(
-        `UPDATE sources SET last_ok_at=?, fail_streak=0, last_error=NULL,
-         avg_items = CASE WHEN avg_items IS NULL THEN ? ELSE (avg_items*0.7 + ?*0.3) END,
-         avg_ms    = CASE WHEN avg_ms    IS NULL THEN ? ELSE (avg_ms   *0.7 + ?*0.3) END,
-         updated_at=? WHERE id=?`
+        `UPDATE sources SET last_ok_at=@observedAt, fail_streak=0, last_error=NULL,
+         last_content_at = CASE WHEN @parsedCount > 0 THEN @observedAt ELSE last_content_at END,
+         empty_streak = CASE WHEN @parsedCount > 0 THEN 0 ELSE empty_streak + 1 END,
+         avg_items = CASE WHEN avg_items IS NULL THEN @parsedCount ELSE (avg_items*0.7 + @parsedCount*0.3) END,
+         avg_ms    = CASE WHEN avg_ms    IS NULL THEN @ms ELSE (avg_ms*0.7 + @ms*0.3) END,
+         updated_at=@updatedAt WHERE id=@id`
       )
-      .run(now(), itemCount, itemCount, ms, ms, now(), id)
+      .run({ id, parsedCount, ms, observedAt, updatedAt: now() })
   }
-  recordFailure(id: string, error: string): void {
+  recordFailure(id: string, error: string, cause?: 'empty'): void {
     this.db
-      .prepare('UPDATE sources SET fail_streak = fail_streak + 1, last_error=?, updated_at=? WHERE id=?')
-      .run(error.slice(0, 500), now(), id)
+      .prepare(`UPDATE sources SET fail_streak = fail_streak + 1, empty_streak = empty_streak + ?,
+        last_error=?, updated_at=? WHERE id=?`)
+      .run(cause === 'empty' ? 1 : 0, error.slice(0, 500), now(), id)
   }
 }
 
@@ -1176,6 +1192,10 @@ function toBasis(row: BasisRow): StoryBasis {
   return { ruleRevision: row.watch_revision, ...(row.judgment_revision ? { judgmentRevision: row.judgment_revision } : {}) }
 }
 
+const storiesWithBasis = `
+  SELECT s.*, c.judgment_revision FROM stories s JOIN story_context c ON c.story_id = s.id
+`
+
 const updatesWithBasis = `
   SELECT u.story_id, u.batch_id, u.at, u.detail_json, c.story_title, c.watch_revision, c.judgment_revision
   FROM story_updates u JOIN story_context c ON c.story_id = u.story_id
@@ -1183,6 +1203,21 @@ const updatesWithBasis = `
 
 function toUpdateInfo(row: StoryUpdateRow & BasisRow) {
   return describeStoryUpdate(toStoryUpdate(row), toBasis(row))
+}
+
+const pendingPageSql = `(
+  SELECT json_group_array(json_patch(detail_json, json_object(
+    'storyId', story_id, 'batchId', batch_id, 'at', at, 'changeKey', change_key
+  ))) FROM (
+    SELECT story_id, batch_id, at, change_key, detail_json FROM story_updates
+    WHERE story_id = c.story_id AND pending = 1 ORDER BY batch_id DESC, rowid DESC LIMIT 5 OFFSET @offset
+  )
+) AS pending_json`
+
+function pendingPreview(row: BasisRow & { pending_json: string }) {
+  const updates = JSON.parse(row.pending_json) as (StoryUpdate & StoryUpdateId)[]
+  const current = toBasis(row)
+  return updates.map(({ changeKey, ...update }) => ({ ...describeStoryUpdate(update, current), changeKey }))
 }
 
 // The partial index skips messages without a timeline, including malformed legacy JSON.
@@ -1203,9 +1238,11 @@ class SqliteStoryStore implements StoryStore {
     const rows = this.db.prepare(`
       SELECT s.*, c.judgment, c.judgment_revision,
         (SELECT COUNT(*) FROM story_items WHERE story_id = s.id) AS item_count,
-        i.title AS latest_title, i.added_at AS latest_at,
+        i.title AS latest_title, i.added_at AS latest_at, i.url AS latest_url, i.source_name AS latest_source,
         u.story_id, u.batch_id, u.at, u.detail_json,
         EXISTS(SELECT 1 FROM story_updates WHERE story_id = s.id LIMIT 1 OFFSET 1) AS has_earlier,
+        (SELECT COUNT(*) FROM story_updates WHERE story_id = s.id AND pending = 1) AS pending_count,
+        ${pendingPageSql},
         COALESCE(json_array_length(m.context_json, '$.timeline.phases'), 0) AS node_count,
         json_extract(m.context_json, '$.timeline.phases[#-1].headline') AS event_title,
         json_extract(m.context_json, '$.timeline.phases[#-1].date') AS event_date
@@ -1219,15 +1256,19 @@ class SqliteStoryStore implements StoryStore {
       )
       LEFT ${latestTimeline}
       ORDER BY s.updated_at DESC
-    `).all() as StorySummaryRow[]
+    `).all({ offset: 0 }) as StorySummaryRow[]
     return rows.map((r) => ({
       ...toStory(r),
       ...(r.judgment ? { judgment: r.judgment } : {}),
       updates: r.detail_json !== null ? [toUpdateInfo(r)] : [],
+      pendingCount: r.pending_count,
+      pending: pendingPreview(r),
       hasEarlier: bool(r.has_earlier),
       itemCount: r.item_count,
       nodeCount: r.node_count,
-      ...(r.latest_title !== null && r.latest_at !== null ? { latest: { title: r.latest_title, at: r.latest_at } } : {}),
+      ...(r.latest_title !== null && r.latest_at !== null ? {
+        latest: { title: r.latest_title, at: r.latest_at, url: r.latest_url ?? '', sourceName: r.latest_source ?? '' }
+      } : {}),
       ...(typeof r.event_title === 'string' ? {
         latestEvent: { title: r.event_title, date: typeof r.event_date === 'string' ? r.event_date : '' }
       } : {})
@@ -1251,9 +1292,9 @@ class SqliteStoryStore implements StoryStore {
     this.db
       .prepare(
         `INSERT INTO stories
-         (id,title,query,aliases_json,topic_id,item_id,thread_id,event_key,members_json,watch_json,coverage_warning,
+         (id,title,query,aliases_json,topic_id,item_id,thread_id,event_key,members_json,watch_json,coverage_warning,check_json,
           status,miss_count,last_match_at,last_prompt_at,created_at,updated_at)
-         VALUES (@id,@title,@query,@aliases_json,@topic_id,@item_id,@thread_id,@event_key,@members,@watch_json,@coverage_warning,
+         VALUES (@id,@title,@query,@aliases_json,@topic_id,@item_id,@thread_id,@event_key,@members,@watch_json,@coverage_warning,@check_json,
           @status,@miss_count,@last_match_at,@last_prompt_at,@created_at,@updated_at)`
       )
       .run({
@@ -1268,6 +1309,7 @@ class SqliteStoryStore implements StoryStore {
         members: story.members ? JSON.stringify(story.members) : null,
         watch_json: story.watch ? JSON.stringify(story.watch) : null,
         coverage_warning: story.coverageWarning || null,
+        check_json: story.check ? JSON.stringify(story.check) : null,
         status: story.status,
         miss_count: story.missCount,
         last_match_at: story.lastMatchAt ?? null,
@@ -1277,32 +1319,37 @@ class SqliteStoryStore implements StoryStore {
       })
   }
   get(id: string): Story | undefined {
-    const r = this.db.prepare('SELECT * FROM stories WHERE id = ?').get(id) as StoryRow | undefined
+    const r = this.db.prepare(storiesWithBasis + ' WHERE s.id = ?').get(id) as StoryRow | undefined
     return r ? toStory(r) : undefined
   }
   list(status?: Story['status']): Story[] {
     const rows = (
       status
-        ? this.db.prepare('SELECT * FROM stories WHERE status = ? ORDER BY updated_at DESC').all(status)
-        : this.db.prepare('SELECT * FROM stories ORDER BY updated_at DESC').all()
+        ? this.db.prepare(storiesWithBasis + ' WHERE s.status = ? ORDER BY s.updated_at DESC').all(status)
+        : this.db.prepare(storiesWithBasis + ' ORDER BY s.updated_at DESC').all()
     ) as StoryRow[]
     return rows.map(toStory)
   }
   byThread(threadId: string): Story | undefined {
     const r = this.db
-      .prepare("SELECT * FROM stories WHERE thread_id = ? AND status != 'archived' ORDER BY updated_at DESC LIMIT 1")
+      .prepare(storiesWithBasis + " WHERE s.thread_id = ? AND s.status != 'archived' ORDER BY s.updated_at DESC LIMIT 1")
       .get(threadId) as StoryRow | undefined
     return r ? toStory(r) : undefined
   }
   update(id: string, patch: StoryPatch): void {
+    const scopeChanged = `(@members IS NOT NULL AND @members IS NOT members_json)
+      OR (@watch IS NOT NULL AND json_extract(@watch, '$.criticalSourceIds') IS NOT json_extract(watch_json, '$.criticalSourceIds'))`
     this.db.prepare(`
       UPDATE stories SET status=COALESCE(@status,status), miss_count=COALESCE(@missCount,miss_count),
         last_match_at=COALESCE(@lastMatchAt,last_match_at), last_prompt_at=COALESCE(@lastPromptAt,last_prompt_at),
         title=COALESCE(@title,title), aliases_json=COALESCE(@aliases,aliases_json),
         thread_id=CASE WHEN @setThread THEN @threadId ELSE thread_id END,
         watch_revision=watch_revision + (@watch IS NOT NULL AND
-          json_extract(@watch, '$.mode', '$.condition') IS NOT json_extract(watch_json, '$.mode', '$.condition')),
-        watch_json=COALESCE(@watch,watch_json), coverage_warning=NULLIF(COALESCE(@warning,coverage_warning),''),
+          json_extract(@watch, '$.mode', '$.condition', '$.criticalSourceIds') IS NOT
+          json_extract(watch_json, '$.mode', '$.condition', '$.criticalSourceIds')),
+        watch_json=COALESCE(@watch,watch_json),
+        coverage_warning=NULLIF(COALESCE(@warning,CASE WHEN ${scopeChanged} THEN NULL ELSE coverage_warning END),''),
+        check_json=COALESCE(@check,CASE WHEN ${scopeChanged} THEN NULL ELSE check_json END),
         members_json=COALESCE(@members,members_json),
         updated_at=@updatedAt
       WHERE id=@id
@@ -1313,6 +1360,7 @@ class SqliteStoryStore implements StoryStore {
       setThread: Number('threadId' in patch), threadId: patch.threadId ?? null,
       watch: patch.watch ? JSON.stringify(patch.watch) : null,
       members: patch.members ? JSON.stringify(patch.members) : null,
+      check: patch.check ? JSON.stringify(patch.check) : null,
       warning: patch.coverageWarning ?? null, updatedAt: patch.updatedAt ?? Date.now()
     })
   }
@@ -1424,11 +1472,24 @@ class SqliteStoryStore implements StoryStore {
   }
   addUpdate({ storyId, batchId, at, ...detail }: StoryUpdate): void {
     this.db.prepare(`
-      INSERT INTO story_updates(story_id, batch_id, at, item_id, change_key, detail_json, comparison_key)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO story_updates(story_id, batch_id, at, item_id, change_key, detail_json, comparison_key, pending)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(story_id, batch_id, change_key) DO NOTHING
     `).run(storyId, batchId, at, detail.evidence.itemId, storyChangeKey(detail), JSON.stringify(detail),
-      comparisonKey(detail.subject ?? inspect(detail.evidence) ?? {}))
+      comparisonKey(detail.subject ?? inspect(detail.evidence) ?? {}), detail.weekly ? 0 : 1)
+  }
+  pendingPage(id: string, offset: number) {
+    const row = this.db.prepare(`
+      SELECT c.watch_revision, c.judgment_revision, ${pendingPageSql}
+      FROM story_context c WHERE c.story_id = @id
+    `).get({ id, offset }) as (BasisRow & { pending_json: string }) | undefined
+    return row ? pendingPreview(row) : []
+  }
+  markUpdateRead({ storyId, batchId, changeKey }: StoryUpdateId): boolean {
+    return this.db.prepare(`
+      UPDATE story_updates SET pending = 0
+      WHERE story_id = ? AND batch_id = ? AND change_key = ? AND pending = 1
+    `).run(storyId, batchId, changeKey).changes === 1
   }
   updates(storyId: string, limit = -1): StoryUpdate[] {
     const rows = this.db.prepare(`

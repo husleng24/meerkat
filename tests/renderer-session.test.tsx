@@ -255,12 +255,12 @@ describe('简报的期次与类型', () => {
     expect(row?.textContent).toContain(model)
   })
 
-  it('上一期无变化不代表今天无变化，仍可重新检查', async () => {
+  it('上一期没有新条目，仅说明该期简报结果，仍可重新检查', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T16:00Z'))
     const previous = { ...edition(), kind: 'no-change' as const, model: 'no-change' }
     api.briefLatest.mockResolvedValue(previous)
     await render()
-    expect(host.querySelector('h1')?.textContent).toContain('当天没有值得改变判断的变化')
+    expect(host.querySelector('h1')?.textContent).toContain('本期简报没有新条目')
     expect(host.textContent).not.toContain('明天再看')
     expect(host.textContent).not.toContain('检查了 1 个信息源')
     expect(Array.from(host.querySelectorAll('dd'), el => el.textContent)).toEqual(['—', '—', '—'])
@@ -301,6 +301,7 @@ describe('简报的阅读状态', () => {
     })
     history.replaceState(null, '', '#timeline')
     await render()
+    if (noChange) expect(host.textContent).toContain('无新条目')
     await click(date)
     expect(host.textContent).toContain('正在回看 ' + date)
     expect(host.querySelector('h1')?.textContent).toBe('历史简报')
@@ -308,7 +309,7 @@ describe('简报的阅读状态', () => {
       expect(host.textContent).toContain(date + ' 没有简报')
     } else if (noChange || model === 'incomplete') {
       expect(host.textContent).not.toMatch(/今天没有|明天再看|请检查来源后重试/)
-      expect(host.textContent).toContain(noChange ? '没有值得改变判断的变化' : '覆盖不全')
+      expect(host.textContent).toContain(noChange ? '本期简报没有新条目' : '覆盖不全')
     } else {
       expect(host.querySelector('header')?.textContent).toContain('2026年12月16日')
       expect(host.textContent).toContain('抓取不完整')
@@ -437,13 +438,14 @@ describe('简报的阅读状态', () => {
     expect(host.textContent).not.toContain('保留主题甲的简报')
   })
 
-  it('部分失败时显示覆盖说明和重新检查入口，没有新候选也不报无变化', async () => {
+  it.each(['incomplete', 'no-change'] as const)('空稿 %s 有失败记录时优先显示覆盖说明和重新检查入口', async (kind) => {
     const trace = makeTrace({ sourceCount: 10, failedSources: 9 })
-    api.briefLatest.mockResolvedValue({ ...edition(), model: 'incomplete', kind: 'incomplete', trace })
+    api.briefLatest.mockResolvedValue({ ...edition(), model: kind, kind, trace })
     await render()
     expect(host.textContent).toContain('9 个抓取失败')
     expect(host.textContent).toContain('重新检查')
     expect(host.textContent).not.toContain('没有值得改变判断')
+    expect(host.textContent).not.toContain('本期简报没有新条目')
   })
 
   it('换题后未返回的旧请求不会把旧简报或分享地址带到新主题', async () => {
@@ -528,6 +530,21 @@ describe('桌面数据读取', () => {
     api.briefLatest.mockResolvedValue(edition())
     await click('重试')
     expect(host.textContent).toContain('文章a1')
+  })
+
+  it('采集状态单独提交后刷新已打开的事实源，简报无需重新发布', async () => {
+    let refresh!: () => void
+    Object.assign(api.sources, { onUpdated: (cb: () => void) => { refresh = cb } })
+    await render()
+    await click('事实源')
+    api.sources.list = vi.fn().mockResolvedValue([{
+      id: 's', name: '官方公告', bucketHint: 'product', kind: 'rss', enabled: true,
+      failStreak: 1, lastError: '已连接，未能解析订阅内容'
+    }])
+    api.briefLatest.mockClear()
+    await act(async () => refresh())
+    expect(host.textContent).toContain('已连接，未能解析订阅内容')
+    expect(api.briefLatest).not.toHaveBeenCalled()
   })
 
   it('源列表错误可重试，真实空列表也不会替换成样例', async () => {

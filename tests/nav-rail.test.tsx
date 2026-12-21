@@ -48,15 +48,16 @@ describe('左侧常驻导航栏', () => {
     expect(el.querySelector('[aria-label="3 个事实源需关注"]')).not.toBeNull()
   })
 
-  it('跟踪入口在图标栏里，带进行中数量和很久没进展红点', async () => {
+  it('跟踪入口显示待看条数，悬停可查进行中数量，保留很久没进展红点', async () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       update: { latest: async () => null, onAvailable: () => () => {}, open: vi.fn() }
     }
     const onNavigate = vi.fn()
     const el = await render(
-      <NavRail active="today" attentionSources={0} tracking={{ active: 2, quiet: 1 }} onNavigate={onNavigate} />
+      <NavRail active="today" attentionSources={0} tracking={{ active: 2, quiet: 1, pendingCount: 4 }} onNavigate={onNavigate} />
     )
-    expect(el.textContent).toContain('2')
+    expect(el.querySelector('[aria-label="4 条进展待看"]')?.textContent).toBe('4')
+    expect(el.querySelector('button[aria-label="跟踪"]')?.getAttribute('title')).toContain('2 个进行中')
     expect(el.querySelector('[aria-label="1 个跟踪很久没有新进展"]')).not.toBeNull()
     await act(async () => (el.querySelector('button[aria-label="跟踪"]') as HTMLButtonElement).click())
     expect(onNavigate).toHaveBeenCalledWith('stories')

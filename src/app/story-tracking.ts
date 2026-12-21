@@ -5,11 +5,11 @@ import { watchConditionError } from './story-claim'
 import { requestedMembers, storyJudgment, targetItemIds } from './story-target'
 import { bindEvent, captureMissingBaselines, storedEvent } from './event-identity'
 import type { EntityEventCluster } from './entity-events'
-import { isCurrentStory } from '../core/domain/story'
+import { enabledTopicSources, isCurrentStory } from '../core/domain/story'
 import { prepareStoryBatch, type StoryBatch } from './story-batch'
 import { extractKeywords } from './event-timeline'
 import { cleanAliases } from './aliases'
-import { watchCoverageWarning, watchTopicError } from './story-coverage'
+import { watchCheck, watchTopicError } from './story-coverage'
 import { recordReminder, STALE_AFTER_MISSES, type StoryChanges, type StoryReminder } from './story-reminder'
 
 export { STALE_AFTER_MISSES, type StoryBatch }
@@ -56,10 +56,20 @@ export function currentStory(store: Store, target: Target): Story | undefined {
   return store.stories.list().find((s) => isCurrentStory(s, target))
 }
 
+function normalizeWatch({ criticalSourceIds, ...rule }: StoryWatch): StoryWatch {
+  return criticalSourceIds?.length ? { ...rule, criticalSourceIds: [...new Set(criticalSourceIds)].sort() } : rule
+}
+
 function watchError(store: Store, target: Target, watch: StoryWatch): string | undefined {
   const error = watchConditionError(watch)
   if (error) return error
   if (watch.mode === 'counter' && !storyJudgment(store, target)) return '请先保存对这件事的判断'
+  if (watch.criticalSourceIds) {
+    const enabled = enabledTopicSources(store.sources.list(), store.topics.sourceIds(target.topicId))
+    if (watch.criticalSourceIds.some(id => !enabled.some(s => s.id === id))) {
+      return '请移除主题中未启用的关键来源，或先在事实源中启用它们。'
+    }
+  }
 }
 
 export function configureWatch(store: Store, id: string, watch: StoryWatch) {
@@ -74,7 +84,7 @@ export function configureWatch(store: Store, id: string, watch: StoryWatch) {
       captureMissingBaselines(store, id, ids, Date.now())
       members = store.items.origins(ids)
     }
-    store.stories.update(id, { watch, members, missCount: 0 })
+    store.stories.update(id, { watch: normalizeWatch(watch), members, missCount: 0 })
   })
   return { ok: true, storyId: id, title: story.title }
 }
@@ -105,7 +115,7 @@ export function startWatch(store: Store, input: WatchInput) {
   if (error) return { ok: false, error }
   const thread = commentThread(store, target)
   const story = createStoryFromItem(store, {
-    itemId, topicId, title: event?.title, threadId: input.threadId ?? thread?.id, watch
+    itemId, topicId, title: event?.title, threadId: input.threadId ?? thread?.id, watch: normalizeWatch(watch)
   })
   if (!story) return { ok: false, error: '条目已不存在' }
   store.transaction(() => {
@@ -140,17 +150,14 @@ export function refreshStories(store: Store, batch: StoryBatch): StoryRefresh[] 
   const recordMatches = prepareStoryBatch(store, batch)
 
   function save(story: Story): StoryRefresh {
-    const { added, updates } = recordMatches(story)
-    if (updates.length) {
-      const basis = store.stories.basis(story.id)
-      for (const update of updates) {
-        update.basis = basis
-        store.stories.addUpdate(update)
-      }
+    const { added, updates, outcome } = recordMatches(story)
+    const result = story.watch ? watchCheck(store, story, batch, outcome) : undefined
+    for (const update of updates) {
+      update.basis = result?.check.basis
+      store.stories.addUpdate(update)
     }
-    const coverageWarning = story.watch ? watchCoverageWarning(store, story, sourceStats) : ''
     const missCount = story.watch || added.length ? 0 : story.missCount + 1
-    const patch = { missCount, lastMatchAt: now, updatedAt: observedAt, coverageWarning }
+    const patch = { missCount, lastMatchAt: now, updatedAt: observedAt, ...result }
     store.stories.update(story.id, patch)
     const refreshed = { story: { ...story, ...patch }, added, updates, missCount }
     return { ...refreshed, reminder: recordReminder(store, refreshed, now) }

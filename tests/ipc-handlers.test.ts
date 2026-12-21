@@ -946,6 +946,18 @@ describe('事件与个人记录共用稳定身份', () => {
       expect(call('stories:history', { id: 'summary-0' }).map((u: { batchId: number }) => u.batchId)).toEqual([7, 6, 5, 4])
       expect(statements).toHaveBeenCalledOnce()
       expect(call('stories:history', { id: 42 })).toEqual([])
+      expect(result.pendingCount).toBe(8)
+      expect(call('stories:pendingPage', { id: result.id, offset: -1 })).toEqual([])
+      expect(call('stories:pendingPage', { id: result.id, offset: 5 }).map((u: { batchId: number }) => u.batchId)).toEqual([3, 2, 1])
+      const { storyId, batchId, changeKey } = result.pending[0]
+      const update = { storyId, batchId, changeKey }
+      expect(call('stories:markRead', { ...update, batchId: String(batchId) })).toBe(false)
+      expect(call('stories:markRead', { ...update, changeKey: 'missing' })).toBe(false)
+      expect(call('stories:markRead', update)).toBe(true)
+      expect(call('stories:markRead', update)).toBe(false)
+      expect(call('stories:list').find((s: { id: string }) => s.id === storyId)).toMatchObject({
+        pendingCount: 7, updates: [{ batchId }]
+      })
       expect(call('stories:timeline', { id: 'summary-0' })).toEqual({ storyId: 'summary-0', timeline })
       expect(fullMessages).not.toHaveBeenCalled()
     } finally {
@@ -991,6 +1003,13 @@ describe('事件与个人记录共用稳定身份', () => {
       const { storyId } = call('stories:start', input)
       expect(store.stories.get(storyId)).toMatchObject({ topicId, itemId, watch: input.watch, status: 'active' })
       expect(store.stories.itemIds(storyId)).toEqual([itemId])
+      const critical = (criticalSourceIds: string[]) =>
+        call('stories:configure', { id: storyId, watch: { mode: 'progress', criticalSourceIds } })
+      expect(critical(['outside-topic']).ok).toBe(false)
+      expect(critical([sourceId, sourceId]).ok).toBe(true)
+      expect(store.stories.get(storyId)?.watch?.criticalSourceIds).toEqual([sourceId])
+      expect(critical([]).ok).toBe(true)
+      expect(store.stories.get(storyId)?.watch).toStrictEqual(input.watch)
       expect(call('stories:configure', { id: storyId, watch: { mode: 'counter' } }).ok).toBe(false)
       expect(call('decisions:save', { itemId, note: 'Orbit 仍不支持 SAML' }).ok).toBe(true)
       const watch = { mode: 'counter', condition: ' SAML ' }

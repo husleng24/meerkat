@@ -1,5 +1,5 @@
 import type { Store } from '../core/ports/store'
-import type { Item, Story, StoryEvidence, StoryUpdate } from '../core/domain/types'
+import type { Item, Story, StoryCheck, StoryEvidence, StoryUpdate } from '../core/domain/types'
 import { storyChangeKey } from '../core/domain/story'
 import { evidenceSubject, inspect } from '../core/domain/story-claim'
 import { progressTracker } from './story-signal'
@@ -22,6 +22,15 @@ interface Candidate {
   subject: ReturnType<typeof evidenceSubject>
 }
 
+interface Matches {
+  added: Item[]
+  updates: StoryUpdate[]
+  outcome: StoryCheck['outcome']
+}
+
+// Use the strongest observation regardless of the order in which sources returned.
+const priority = ['progress', 'belowThreshold', 'insufficient', 'unchanged'] as const
+
 function keywordMatcher(story: Story) {
   const aliases = story.aliases.map((a) => a.trim().toLowerCase()).filter((a) => a.length >= 2)
   return ({ text }: Candidate) => aliases.some((alias) => text.includes(alias))
@@ -29,6 +38,7 @@ function keywordMatcher(story: Story) {
 
 /** Order independent of fetch completion. A correction wins an unresolved time tie. */
 function candidatesFor(store: Store, batch: StoryBatch, readFact: typeof inspect): Candidate[] {
+  if (batch.sourceStats && !batch.sourceStats.some((s) => s.ok)) return []
   const sources = new Map(store.sources.list().map((s) => [s.id, s.name]))
   const ids = batch.sourceStats?.flatMap((s) => s.sourceId && s.ok ? [s.sourceId] : [])
   const sourceIds = batch.sourceStats?.some((s) => s.sourceId) ? ids : undefined
@@ -57,18 +67,20 @@ export function prepareStoryBatch(store: Store, batch: StoryBatch) {
   const candidates = candidatesFor(store, batch, readFact)
   const { now: batchId, observedAt = batchId } = batch
 
-  return function recordMatches(story: Story) {
+  return function recordMatches(story: Story): Matches {
     const { watch } = story
     const judgment = watch?.mode === 'counter' ? storyJudgment(store, story) : undefined
-    if (!candidates.length || (watch?.mode === 'counter' && !judgment)) return { added: [], updates: [] }
+    if (watch?.mode === 'counter' && !judgment) return { added: [], updates: [], outcome: 'noJudgment' }
 
     const targets = storyTargets(store, story)
+    if (!targets.length) return { added: [], updates: [], outcome: 'unverified' }
     const tracker = watch && progressTracker({ targets, watch, judgment })
+    const unsupported = tracker && !tracker.canEvaluate
     const matches = tracker
       ? (candidate: Candidate) => candidate.fact?.retractsThisReport || tracker.related(candidate.subject)
       : keywordMatcher(story)
     const related = candidates.filter((c) => c.item.changedAt > story.createdAt && matches(c))
-    if (!related.length) return { added: [], updates: [] }
+    if (!related.length) return { added: [], updates: [], outcome: unsupported ? 'unsupported' : 'noReport' }
 
     const rows = store.stories.evidence(story.id, related.map((c) => c.item.id))
     const prior = new Map(rows.map((e) => [e.itemId, e]))
@@ -94,10 +106,14 @@ export function prepareStoryBatch(store: Store, batch: StoryBatch) {
     const observations: { evidence: StoryEvidence; fact: Candidate['fact'] }[] = []
     const added = new Map<string, Item>()
     const updates = new Map<string, StoryUpdate>()
+    const outcomes = new Set<StoryCheck['outcome']>()
+    if (related.length > changes.length) outcomes.add('unchanged')
     for (const candidate of changes) {
       const { item, evidence, fact } = candidate
       const assessment = fact && assess?.(evidence, fact)
       if (assessment?.kind === 'unrelated') continue
+      if (!assessment) outcomes.add('insufficient')
+      else outcomes.add(assessment.kind === 'repeat' ? 'unchanged' : assessment.kind)
       const changed = assessment && assessment.kind !== 'unchanged'
       if ((prior.has(item.id) || added.has(item.id)) && !changed) continue
       added.set(item.id, item)
@@ -111,6 +127,8 @@ export function prepareStoryBatch(store: Store, batch: StoryBatch) {
       updates.set(key, update)
     }
     if (observations.length) store.stories.recordEvidence(story.id, observations, observedAt)
-    return { added: [...added.values()], updates: [...updates.values()] }
+    // A correction can still be recorded when the new rule cannot be evaluated.
+    const outcome = unsupported ? 'unsupported' : priority.find((kind) => outcomes.has(kind)) ?? 'noReport'
+    return { added: [...added.values()], updates: [...updates.values()], outcome }
   }
 }

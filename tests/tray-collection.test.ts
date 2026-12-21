@@ -59,6 +59,16 @@ function batch() {
   return { scheduler, store, runOnce, send }
 }
 
+it('通知只说明本期简报没有新条目，覆盖不全时使用实际告警', async () => {
+  const { scheduler, runOnce } = batch()
+  const notice = '覆盖不全，1 个信息源抓取失败'
+  runOnce.mockResolvedValueOnce({ ...outcome, noChange: true }).mockResolvedValueOnce({ ...outcome, notice })
+  await scheduler.runNow('甲')
+  await scheduler.runNow('乙')
+  expect(notifications).toHaveBeenNthCalledWith(1, expect.objectContaining({ body: '本期简报没有新条目' }))
+  expect(notifications).toHaveBeenNthCalledWith(2, expect.objectContaining({ body: notice }))
+})
+
 it('托盘跳过未启用主题，单个失败仍完成其余主题，并一次刷新部分成功结果', async () => {
   const { scheduler, store, runOnce, send } = batch()
   runOnce.mockResolvedValueOnce(outcome).mockRejectedValueOnce(new Error('无法采集'))

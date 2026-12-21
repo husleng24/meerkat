@@ -34,10 +34,11 @@ describe('邮件摘要', () => {
     expect(validateEmailConfig(base, false).error).toContain('密码')
   })
 
-  it('邮件主题区分有无变化', () => {
+  it('邮件主题和正文仅说明当期简报是否有新条目', () => {
     expect(buildEmailMessage('AI 综合', '2026-11-19', '## 三句话速览\n1. 一条', { noChange: false }).subject).toContain('简报')
-    expect(buildEmailMessage('AI 综合', '2026-11-19', '', { noChange: true }).subject).toContain('无变化')
-    expect(buildEmailMessage('AI 综合', '2026-11-19', '', { noChange: true }).text).toContain('今天没有值得改变判断的变化')
+    const empty = buildEmailMessage('AI 综合', '2026-11-19', '', { noChange: true })
+    expect(empty.subject).toContain('本期简报没有新条目')
+    expect(empty.text).toContain('本期简报没有新条目')
   })
 
   it('配置存本机 settings，未启用时定时发送直接跳过', async () => {

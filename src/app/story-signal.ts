@@ -21,7 +21,7 @@ type Signal = Pick<StoryUpdate, 'kind' | 'reason' | 'previous' | 'targetId' | 's
 type Rules = ReturnType<typeof compileWatch>
 type State = { fact: Fact; evidence: StoryEvidence; target: WatchTarget }
 type Assessment =
-  | { kind: 'unrelated' | 'unchanged' | 'evidence'; signal?: never }
+  | { kind: 'unrelated' | 'unchanged' | 'repeat' | 'belowThreshold'; signal?: never }
   | { kind: 'progress'; signal: Signal }
 type AssessProgress = (evidence: StoryEvidence, fact?: Fact) => Assessment
 
@@ -97,6 +97,7 @@ function resolveSubject(fact: Fact, evidence: StoryEvidence, notified: State[], 
 export function progressTracker({ targets, watch, judgment }: ProgressContext) {
   const rules = compileWatch(targets, watch, judgment)
   return {
+    canEvaluate: rules.canEvaluate,
     related: rules.related,
     compare: (history: ProgressHistory) => compare(watch, rules, history)
   }
@@ -166,7 +167,8 @@ function compare(
     if (!transition) return { kind: 'unchanged' }
     const priorFact = transition.before?.fact
     const repeated = priorFact?.phase === fact.phase && qualifies(priorFact, target)
-    if (!corrected && (repeated || !qualifies(fact, target))) return { kind: 'evidence' }
+    if (!corrected && repeated) return { kind: 'repeat' }
+    if (!corrected && !qualifies(fact, target)) return { kind: 'belowThreshold' }
     const before = corrected ? last.evidence : transition.before?.evidence ??
       (fact.phase === 'correction' ? undefined : byId.get(evidence.itemId) ?? latest.get(target))
     const previous = describe(before, evidence, target.query)

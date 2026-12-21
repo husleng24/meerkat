@@ -53,10 +53,14 @@ export const hnFetcher: Fetcher = {
         retries: 3,
         ...(ctx.signal ? { signal: ctx.signal } : {})
       })
+      if (!Array.isArray(data?.hits)) return { ok: false, error: '已连接，未找到 Hacker News 列表', ms: Date.now() - started }
       const items: RawItem[] = []
-      for (const h of data.hits ?? []) {
-        const title = h.title ?? ''
-        if (!title || !AI_TERMS.test(title)) continue
+      let parsedCount = 0
+      for (const h of data.hits) {
+        const title = h?.title
+        if (typeof title !== 'string' || !title.trim() || (!h.url && !h.objectID)) continue
+        parsedCount++
+        if (!AI_TERMS.test(title)) continue
         const link = h.url ?? `https://news.ycombinator.com/item?id=${h.objectID ?? ''}`
         const publishedAt = h.created_at ? Date.parse(h.created_at) : undefined
         items.push({
@@ -69,7 +73,8 @@ export const hnFetcher: Fetcher = {
           comments: h.num_comments ?? 0
         })
       }
-      return { ok: true, items, ms: Date.now() - started }
+      if (data.hits.length && !parsedCount) return { ok: false, error: '已连接，未能解析 Hacker News 条目', ms: Date.now() - started }
+      return { ok: true, items, parsedCount, ms: Date.now() - started }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - started }
     }
@@ -95,9 +100,11 @@ export const githubTrendingFetcher: Fetcher = {
       })
       const blocks = res.body.split('<article class="Box-row">').slice(1)
       const items: RawItem[] = []
+      let parsedCount = 0
       for (const block of blocks) {
         const m = /<h2[^>]*>\s*<a[^>]*href="\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)"/.exec(block)
         if (!m) continue
+        parsedCount++
         const repo = m[1]!
         const d = /<p class="[^"]*color-fg-muted[^"]*">([\s\S]*?)<\/p>/.exec(block)
         const desc = d ? cleanHtml(d[1]!).slice(0, 300) : ''
@@ -113,8 +120,9 @@ export const githubTrendingFetcher: Fetcher = {
           points: stars
         })
       }
+      if (!parsedCount) return { ok: false, error: '已连接，未能解析 GitHub 趋势榜', ms: Date.now() - started }
       items.sort((a, b) => (b.points ?? 0) - (a.points ?? 0))
-      return { ok: true, items: items.slice(0, 12), ms: Date.now() - started }
+      return { ok: true, items: items.slice(0, 12), parsedCount, ms: Date.now() - started }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - started }
     }

@@ -98,6 +98,8 @@ it('从 v23 升级保留已有提醒，仅为内容仍相符的快照恢复发�
     expect(snapshots).toMatchObject([{ observedAt: 8, title: '旧标题' }, { observedAt: 7, publishedAt: 5 }])
     expect(snapshots[0]?.publishedAt).toBeUndefined()
     expect(store.stories.updatesSince(8)).toMatchObject([{ at: 8, batchId: 8, evidence: { title: '旧标题' } }])
+    expect(store.stories.summaries()[0]).toMatchObject({ pendingCount: 0, pending: [], updates: [{ batchId: 8 }] })
+    expect(store.stories.summaries()[0]?.latest).toMatchObject({ title: '旧标题', url: 'b', sourceName: '官方公告' })
   } finally {
     store.close()
   }
@@ -151,6 +153,7 @@ it('升级 v29 根据原文还原摘要版本，已关联的撤回保留原先�
         VALUES ('track','跟踪','Orbit','[]','ai','active',0,1,1);
       INSERT INTO story_items(story_id,item_id,added_at,title,summary,url,source_name,version_key)
         VALUES ('track','a',2,'Orbit 公告','3.8 自托管正式版已支持 SAML 登录','a','公告','*');
+      UPDATE stories SET coverage_warning = '同主题其他来源失败' WHERE id = 'track';
     `)
     const detail = {
       kind: 'correction', reason: '更正', previous: '发布', targetId: 'a', subject: { version: '3.8', scope: '自托管' },
@@ -166,6 +169,10 @@ it('升级 v29 根据原文还原摘要版本，已关联的撤回保留原先�
     const read = (version: string) => store.stories.comparison('track', {
       subjects: [{ version, scope: '自托管' }], targetIds: [], reportUrls: []
     })
+    const [upgraded] = store.stories.summaries()
+    expect(upgraded?.coverageWarning).toBeUndefined()
+    expect(upgraded?.check).toBeUndefined()
+    expect(upgraded?.pendingCount).toBe(0)
     expect(read('3.8')).toMatchObject({
       known: [{ summary: '3.8 自托管正式版已支持 SAML 登录' }],
       history: [{ evidence: { summary: '官方撤回本公告' } }]
@@ -210,6 +217,74 @@ it('已保存的进展按批次去重，两个批次可以同时完成并保留�
       { batchId: 3, at: 5, kind: 'correction' }, { batchId: 2, at: 5, kind: 'progress' }
     ])
     expect(store.stories.updatesSince(6)).toEqual([])
+  } finally {
+    store.close()
+  }
+})
+
+it('逐条确认按跟踪、批次和事实隔离，迟到的确认、重放和重启都不影响后来的更正', () => {
+  const file = tempFile()
+  const store = seed(file)
+  try {
+    const { stories } = store
+    stories.create({ ...story, id: 'other', itemId: 'b' })
+    const first: StoryUpdate = {
+      storyId: 'track', batchId: 2, at: 9, kind: 'progress', reason: '上线', previous: '测试',
+      evidence: stories.evidence('track')[0]!, subject: { version: '1' }, basis: stories.basis('track')
+    }
+    stories.addUpdate(first)
+    stories.addUpdate({ ...first, kind: 'counter', subject: { version: '2' } })
+    stories.addUpdate({ ...first, storyId: 'other' })
+    const summary = () => stories.summaries().find((s) => s.id === 'track')!
+    const { pending } = summary()
+    expect(pending).toMatchObject([{ kind: 'counter' }, { kind: 'progress' }])
+    expect(pending[1]).not.toHaveProperty('basis')
+    stories.addUpdate({ ...first, batchId: 3, kind: 'correction', reason: '撤回' })
+    expect(stories.markUpdateRead(pending[1]!)).toBe(true)
+    expect(stories.markUpdateRead(pending[1]!)).toBe(false)
+    stories.addUpdate(first)
+    expect(summary()).toMatchObject({ pendingCount: 2, pending: [{ kind: 'correction' }, { kind: 'counter' }] })
+    expect(stories.updates('track')).toHaveLength(3)
+  } finally {
+    store.close()
+  }
+  const reopened = createStore(file)
+  try {
+    const rows = reopened.stories.summaries()
+    expect(rows.find((s) => s.id === 'track')).toMatchObject({
+      pendingCount: 2, pending: [{ kind: 'correction' }, { kind: 'counter' }]
+    })
+    expect(rows.find((s) => s.id === 'other')?.pendingCount).toBe(1)
+  } finally {
+    reopened.close()
+  }
+})
+
+it('只预览最新五条待看，确认后补位，切换偏好保留既有待看且周汇总不挤占名额', () => {
+  const store = seed()
+  try {
+    const { stories } = store
+    const first: StoryUpdate = {
+      storyId: 'track', batchId: 1, at: 9, kind: 'condition', reason: '发布', previous: '测试',
+      evidence: stories.evidence('track')[0]!, basis: stories.basis('track')
+    }
+    for (const batchId of [2, 6, 4, 5, 3, 1]) stories.addUpdate({ ...first, batchId })
+    stories.update('track', { watch: { mode: 'weekly' } })
+    stories.addUpdate({ ...first, batchId: 7, weekly: true })
+    const summary = () => stories.summaries()[0]!
+    const { pending, pendingCount, updates } = summary()
+    expect(updates).toMatchObject([{ weekly: true }])
+    expect(pendingCount).toBe(6)
+    expect(pending.map((u) => u.batchId)).toEqual([6, 5, 4, 3, 2])
+    expect(stories.pendingPage('track', 0)).toEqual(pending)
+    expect(stories.pendingPage('track', 5)).toMatchObject([{ batchId: 1, basisStatus: 'changed' }])
+    expect(stories.pendingPage('other', 5)).toEqual([])
+    expect(pending[0]?.basisStatus).toBe('changed')
+    expect(stories.markUpdateRead({ ...pending[0]!, batchId: 7 })).toBe(false)
+    expect(stories.markUpdateRead(pending[2]!)).toBe(true)
+    expect(summary().pendingCount).toBe(5)
+    expect(stories.pendingPage('track', 5)).toEqual([])
+    expect(summary().pending.map((u) => u.batchId)).toEqual([6, 5, 3, 2, 1])
   } finally {
     store.close()
   }

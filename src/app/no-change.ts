@@ -1,4 +1,4 @@
-/** 模型调用阈值、采集覆盖范围和新增条数分别判断。 */
+/** Model use, source coverage and the number of new entries are independent. */
 import { briefTitle } from './brief-identity'
 import { coverageOf, renderAggregationBrief, type BriefItem, type BriefOutcome, type ComposeBriefContext } from './compose-brief'
 
@@ -8,6 +8,8 @@ export interface BriefStatus {
 }
 
 export const NO_CHANGE_MIN_ITEMS = 3
+export const EMPTY_BRIEF_HEADING = '本期简报没有新条目'
+export const INCOMPLETE_BRIEF_HEADING = '覆盖不全，暂时无法确认是否有新条目'
 
 export function coverageWarning(failedSources: number, sourceCount: number): string {
   return failedSources ? `覆盖不全，共 ${sourceCount} 个源，${failedSources} 个信息源抓取失败` : ''
@@ -19,17 +21,17 @@ export interface NoChangeContext {
   weekday: string
   windowHours: number
   sourceCount: number
-  /** 这轮抓取失败的源数量；0 表示全部成功 */
+  /** Sources reporting a fetch failure during this collection. */
   failedSources: number
   droppedAsBriefed: number
 }
 
-/** 全部源都失败时不能下「今天没有变化」的结论；调用方应走失败提示 */
+/** A complete outage must surface as a failure, not an empty edition. */
 export function allSourcesFailed(sourceStats: Array<{ ok: boolean }>): boolean {
   return sourceStats.length > 0 && sourceStats.every((s) => !s.ok)
 }
 
-/** 只决定是否调用模型。 */
+/** This threshold only controls model invocation. */
 export function shouldSkipBrief(items: { length: number }): boolean {
   return items.length < NO_CHANGE_MIN_ITEMS
 }
@@ -38,7 +40,7 @@ export function shortLabel(count: number): string {
   return `简讯 · 新增 ${count} 条`
 }
 
-/** 只有确实需要模型时才返回空，避免调用方把“不调模型”理解成“没有变化”。 */
+/** Undefined means that the caller should compose a full edition. */
 export function localBrief(
   items: BriefItem[],
   ctx: ComposeBriefContext & { droppedAsBriefed: number }
@@ -65,27 +67,17 @@ export function localBrief(
   return { ...local, kind, model: kind, markdown: renderNoChangeBrief({ ...ctx, ...coverage }) }
 }
 
-/** 给用户看的版本：不装成一篇正常日报，也不留空文件 */
+/** Candidate counts describe this edition only. Tracked changes are recorded separately. */
 export function renderNoChangeBrief(ctx: NoChangeContext): string {
   const failure = coverageWarning(ctx.failedSources, ctx.sourceCount)
-  const heading = failure ? '覆盖不全，暂时无法判断是否有变化' : '今天没有值得改变判断的变化'
-  const dropped =
-    ctx.droppedAsBriefed > 0
-      ? `另有 ${ctx.droppedAsBriefed} 条此前已经推送过，没有重复计入。`
-      : ''
-  const lines = [
+  return [
     `# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`,
-    '',
     `> 覆盖最近 ${ctx.windowHours} 小时 · ${ctx.sourceCount} 个信息源`,
-    '',
-    `## ${heading}`,
-    '',
-    `本期检查了 ${ctx.sourceCount} 个信息源，去重后有 0 条新候选。`,
-    '',
-    failure || dropped || '这不是抓取失败，只是今天没有出现足以改变判断的新事实。',
-    ...(failure && dropped ? ['', dropped] : []),
-    '',
-    '你可以明天再看，或直接打开「来源」检查本期采集。'
-  ]
-  return lines.join('\n')
+    `## ${failure ? INCOMPLETE_BRIEF_HEADING : EMPTY_BRIEF_HEADING}`,
+    failure
+      ? `${failure}。已采集的内容去重后有 0 条新候选。`
+      : `本期检查了 ${ctx.sourceCount} 个信息源，去重后有 0 条新候选。本次采集未报告抓取失败。`,
+    ctx.droppedAsBriefed > 0 ? `另有 ${ctx.droppedAsBriefed} 条已被往期简报收录，没有重复计入。` : '',
+    '可在「事实源」查看采集情况，在「跟踪」查看进展。'
+  ].filter(Boolean).join('\n\n')
 }

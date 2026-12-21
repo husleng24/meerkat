@@ -53,20 +53,21 @@ export interface YoutubePageOptions {
   aiFilter?: boolean
 }
 
-export function parseYoutubePage(html: string, source: Source, now: number, opts: YoutubePageOptions = {}): RawItem[] {
+export function parseYoutubePage(html: string, source: Source, now: number, opts: YoutubePageOptions = {}) {
   const m = /var ytInitialData = (\{[\s\S]*?\});<\/script>/.exec(html)
-  if (!m) return []
+  if (!m) throw new Error('已连接，未找到 YouTube 频道数据')
   let data: unknown
   try {
     data = JSON.parse(m[1]!)
   } catch {
-    return []
+    throw new Error('已连接，未能解析 YouTube 频道数据')
   }
 
   const lockups: Lockup[] = []
   collectLockups(data, lockups)
 
   const out: RawItem[] = []
+  let parsedCount = 0
   for (const lu of lockups) {
     const title = lu.metadata?.lockupMetadataViewModel?.title?.content ?? ''
     const videoId = lu.contentId ?? ''
@@ -80,7 +81,7 @@ export function parseYoutubePage(html: string, source: Source, now: number, opts
     const publishedAt = agePart ? parseRelAge(agePart, now) : undefined
     if (publishedAt === undefined) continue // 时间解析不出来就不收，避免把老视频当新内容
 
-    // 非官方频道做 AI 关键词过滤，避免访谈类频道把无关内容带进来
+    parsedCount++
     if (opts.aiFilter !== false && !source.alwaysKeep && !/ai|llm|gpt|claude|gemini|model|agent|neural|robot/i.test(title)) continue
 
     const views = parts.map(parseViews).reduce((a, b) => Math.max(a, b), 0)
@@ -94,8 +95,9 @@ export function parseYoutubePage(html: string, source: Source, now: number, opts
     })
   }
 
+  if (lockups.length && !parsedCount) throw new Error('已连接，未能解析 YouTube 视频或发布时间')
   out.sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
-  return out.slice(0, opts.limit ?? 3)
+  return { items: out.slice(0, opts.limit ?? 3), parsedCount }
 }
 
 export const youtubeFetcher: Fetcher = {
@@ -107,8 +109,8 @@ export const youtubeFetcher: Fetcher = {
       const res = await httpGet(`https://www.youtube.com/channel/${source.channelId}/videos`, {
         ...(ctx.signal ? { signal: ctx.signal } : {})
       })
-      const items = parseYoutubePage(res.body, source, ctx.now)
-      return { ok: true, items, ms: Date.now() - started }
+      const page = parseYoutubePage(res.body, source, ctx.now)
+      return { ok: true, ...page, ms: Date.now() - started }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e), ms: Date.now() - started }
     }

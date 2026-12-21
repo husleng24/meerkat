@@ -68,8 +68,12 @@ export interface Source {
   /** kind=html 时指定命名解析器 */
   parser?: string
   enabled: boolean
-  /** 健康度 */
+  /** Most recent successful check, including a valid empty list. */
   lastOkAt?: number
+  /** Observation time of a nonempty list before filtering, not a publication date. */
+  lastContentAt?: number
+  /** Consecutive empty lists among parsed responses. */
+  emptyStreak?: number
   failStreak: number
   lastError?: string
   avgItems?: number
@@ -175,11 +179,11 @@ export interface BriefTrace {
   failedSources?: number
   /** 本期覆盖范围、简讯或校验降级说明。 */
   notice?: string
-  /** 因为「以前推过」被过滤掉的条数 */
+  /** Candidates filtered out because an earlier edition already included them. */
   droppedAsBriefed: number
   /** 候选太少时是否放弃了跨天去重 */
   filterOverridden: boolean
-  /** 这是一期「今天没有变化」，不是采访/降级 */
+  /** No new entries in this edition. This says nothing about tracked progress. */
   noChange?: boolean
 }
 
@@ -355,6 +359,8 @@ export interface PromptEvaluation {
 export interface StoryWatch {
   mode: 'progress' | 'condition' | 'counter' | 'weekly'
   condition?: string
+  /** Override required coverage only. All topic sources remain eligible for progress. */
+  criticalSourceIds?: string[]
 }
 
 /** Immutable report as seen by a watch. Publication time may be unknown. */
@@ -374,6 +380,18 @@ export interface StoryEvidence {
 export interface StoryBasis {
   ruleRevision: number
   judgmentRevision?: string
+}
+
+/** One observation, scoped to the current rule and judgment. A failed check
+ * never advances the last time every required source was verified. */
+export interface StoryCheck {
+  basis: StoryBasis
+  at: number
+  verifiedAt?: number
+  covered: number
+  total: number
+  outcome: 'progress' | 'noReport' | 'unchanged' | 'belowThreshold' | 'insufficient' |
+    'noJudgment' | 'unsupported' | 'unverified'
 }
 
 /** Resolved comparison dimensions, independent of the preserved source text. */
@@ -425,6 +443,7 @@ export interface Story {
   /** 在哪个评论串里发起的 */
   threadId?: string
   watch?: StoryWatch
+  check?: StoryCheck
   coverageWarning?: string
   status: 'active' | 'paused' | 'archived'
   /** 连续多少次采集没有新命中 */

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { StoryPayload } from '../lib/ipc-types'
 import { useStories } from '../lib/useStories'
-import { StoryUpdateView } from './StoryUpdateView'
-import { storyUpdateKey } from '../../../core/domain/story'
+import { PendingUpdates } from './PendingProgress'
+import { EvidenceSource, StoryUpdateView, storyTime } from './StoryUpdateView'
+import { requiredSources, storyUpdateKey } from '../../../core/domain/story'
+import type { Source } from '../../../core/domain/types'
 import { WatchControl } from './WatchControl'
 import { TopicName } from '../lib/useTopics'
 
 interface Props {
+  sources?: Source[]
   /** 打开发起跟踪的那条评论串 */
   onOpen: (story: StoryPayload) => void
   focusStory?: { id: string }
@@ -22,7 +25,38 @@ function ago(ts: number | undefined): string {
   return `${Math.floor(diff / DAY)} 天前`
 }
 
-function EarlierUpdates({ id }: { id: string }): React.JSX.Element {
+const outcomes = {
+  progress: '已记录新进展',
+  noReport: '未发现新的相关报道',
+  unchanged: '重复或较早的报道，未改变已知进展',
+  belowThreshold: '有相关变化，尚未达到提醒条件',
+  insufficient: '有相关材料，证据不足以确认进展',
+  noJudgment: '缺少判断，无法核对反证',
+  unsupported: '无法核对当前判断或条件，请修改判断或编辑提醒',
+  unverified: '暂时无法确认是否有进展'
+}
+
+function WatchCheck({ story }: { story: StoryPayload }) {
+  const { check, status, lastMatchAt, watch } = story
+  if (!check) {
+    if (status !== 'active') return null
+    return <p className="text-ink-3">{lastMatchAt === undefined ? '等待首次检查' : '无法回溯上次有效检查，等待按当前设置检查'}</p>
+  }
+  const scope = watch?.criticalSourceIds?.length ? '关键来源' : '原始来源'
+  return (
+    <p className="flex flex-wrap gap-x-2">
+      <span>最近检查 {storyTime.format(check.at)}</span>
+      <span>{scope} {check.total ? `${check.covered}/${check.total}` : '未知'}</span>
+      <span>{outcomes[check.outcome]}</span>
+      {check.verifiedAt !== check.at && (
+        <span className="text-amber-800">{check.verifiedAt === undefined
+          ? '暂无有效检查' : '上次有效检查 ' + storyTime.format(check.verifiedAt)}</span>
+      )}
+    </p>
+  )
+}
+
+function EarlierUpdates({ id, pendingKeys }: { id: string; pendingKeys: Set<string> }): React.JSX.Element {
   const { revision } = useStories()
   const [expanded, setExpanded] = useState(false)
   const [updates, setUpdates] = useState<StoryPayload['updates'] | 'loading' | 'failed'>('loading')
@@ -44,14 +78,15 @@ function EarlierUpdates({ id }: { id: string }): React.JSX.Element {
       </button>
       {expanded && updates === 'loading' && <p>正在读取…</p>}
       {expanded && updates === 'failed' && <p role="alert">读取失败，请收起后重试。</p>}
-      {expanded && Array.isArray(updates) && updates.map((update) => (
-        <StoryUpdateView key={storyUpdateKey(update)} update={update} />
-      ))}
+      {expanded && Array.isArray(updates) && updates.map((update) => {
+        const key = storyUpdateKey(update)
+        return pendingKeys.has(key) ? <p key={key}>待看 · {update.evidence.title}</p> : <StoryUpdateView key={key} update={update} />
+      })}
     </div>
   )
 }
 
-export function StoriesPage({ onOpen, focusStory }: Props): React.JSX.Element {
+export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.JSX.Element {
   const { stories, tab, setTab, tabs, loading, failed, retry } = useStories()
   const [statusError, setStatusError] = useState('')
   const api = window.meerkat?.stories
@@ -89,7 +124,8 @@ export function StoriesPage({ onOpen, focusStory }: Props): React.JSX.Element {
     window.dispatchEvent(new CustomEvent('meerkat:open-timeline', { detail: data }))
   }
 
-  const shown = stories.filter((s) => s.status === tab)
+  const names = new Map(sources.map(s => [s.id, s.name]))
+  const shown = stories.filter((s) => s.status === tab).sort((a, b) => b.pendingCount - a.pendingCount)
 
   return (
     <div className="mx-auto max-w-[820px] px-10 pb-24 pt-4">
@@ -123,6 +159,8 @@ export function StoriesPage({ onOpen, focusStory }: Props): React.JSX.Element {
         {shown.map((s) => {
           const latest = s.latest
           const recent = s.updates?.[0]
+          const pendingKeys = new Set(s.pending.map(storyUpdateKey))
+          const required = requiredSources(s.members ?? [], s.watch?.criticalSourceIds)
           return (
           <li key={s.id} id={'story-' + s.id} tabIndex={-1} className="rounded-xl border border-rule bg-white px-4 py-3 focus:border-accent">
             <div className="flex items-start gap-2">
@@ -160,7 +198,6 @@ export function StoriesPage({ onOpen, focusStory }: Props): React.JSX.Element {
                   <span>{s.nodeCount} 个节点</span>
                   <span>·</span>
                   <span>{s.itemCount} 篇报道</span>
-                  {s.watch && s.status === 'active' && <span>· {s.lastMatchAt ? '上次检查 ' + ago(s.lastMatchAt) : '等待首次检查'}</span>}
                   {!s.watch && s.missCount > 0 && s.status === 'active' && (
                     <span className={s.missCount >= 3 ? 'text-alert/80' : 'text-amber-700/80'}>
                       · 连续 {s.missCount} 次无新进展
@@ -210,14 +247,22 @@ export function StoriesPage({ onOpen, focusStory }: Props): React.JSX.Element {
               </div>
             </div>
             <div className="mt-2 space-y-1.5 pl-3.5 text-[11.5px] leading-5 text-ink-2">
-              {s.status !== 'archived' && <WatchControl target={{ story: s }} judgment={s.judgment} />}
+              {s.status !== 'archived' && <WatchControl target={{ story: s, sources }} judgment={s.judgment} />}
+              {s.watch && required.size > 0 && (
+                <p className="break-words">{s.watch.criticalSourceIds?.length ? '关键来源' : '原始来源'} · {[...required].map(id => names.get(id) ?? id).join('、')}</p>
+              )}
               {s.judgment && <p className="break-words">我的判断 · {s.judgment}</p>}
+              {s.watch && <WatchCheck story={s} />}
+              {s.watch && latest && latest.at > s.createdAt && (latest.title !== recent?.evidence.title || latest.at !== recent.at) && (
+                <p className="break-words">最近材料 · {storyTime.format(latest.at)} · {latest.title} <EvidenceSource {...latest} /></p>
+              )}
               {s.watch?.mode === 'counter' && !s.judgment && (
                 <p className="text-amber-800">原判断已移除，请重新保存判断或调整提醒方式</p>
               )}
               {s.coverageWarning && <p className="text-amber-800">覆盖不全 · {s.coverageWarning}</p>}
-              {recent && <StoryUpdateView update={recent} />}
-              {s.hasEarlier && <EarlierUpdates id={s.id} />}
+              <PendingUpdates story={s} />
+              {recent && !pendingKeys.has(storyUpdateKey(recent)) && <StoryUpdateView update={recent} />}
+              {s.hasEarlier && <EarlierUpdates id={s.id} pendingKeys={pendingKeys} />}
             </div>
           </li>
           )

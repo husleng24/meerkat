@@ -3,8 +3,7 @@ import { UpdateNotice } from './UpdateNotice'
 interface Props {
   active: string
   attentionSources: number
-  /** 跟踪中/待确认数量；不传时入口仍然显示，只是没有数字 */
-  tracking?: { active: number; quiet: number }
+  tracking?: { active: number; quiet: number; pendingCount: number }
   onNavigate: (id: string) => void
 }
 
@@ -131,11 +130,9 @@ export function NavRail({ active, attentionSources, tracking, onNavigate }: Prop
               aria-label={item.label}
               aria-current={selected ? 'page' : undefined}
               title={
-                item.id === 'stories' && tracking?.active
-                  ? `跟踪 · ${tracking.active} 个进行中`
-                  : item.id === 'stories' && tracking?.quiet
-                    ? `跟踪 · ${tracking.quiet} 个很久没进展`
-                    : item.label
+                item.id === 'stories' && tracking
+                  ? `跟踪 · ${tracking.active} 个进行中 · ${tracking.pendingCount} 条进展待看`
+                  : item.label
               }
               className={[
                 'relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
@@ -149,9 +146,9 @@ export function NavRail({ active, attentionSources, tracking, onNavigate }: Prop
                   className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-alert ring-2 ring-white"
                 />
               )}
-              {item.id === 'stories' && tracking && tracking.active > 0 && (
-                <span className="absolute -bottom-0.5 -right-0.5 min-w-[13px] rounded-full bg-ink px-1 text-center text-[8px] leading-[13px] text-paper">
-                  {tracking.active > 9 ? '9+' : tracking.active}
+              {item.id === 'stories' && tracking && tracking.pendingCount > 0 && (
+                <span aria-label={`${tracking.pendingCount} 条进展待看`} className="absolute -bottom-0.5 -right-0.5 min-w-[13px] rounded-full bg-ink px-1 text-center text-[8px] leading-[13px] text-paper">
+                  {tracking.pendingCount > 9 ? '9+' : tracking.pendingCount}
                 </span>
               )}
               {item.id === 'sources' && attentionSources > 0 && (

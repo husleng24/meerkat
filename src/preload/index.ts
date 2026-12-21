@@ -82,6 +82,11 @@ const api = {
     importPack: (): Promise<SourcePackImportResult> => ipcRenderer.invoke('sources:importPack'),
     applyPack: (pack: SourcePack): Promise<SourcePackApplyResult> =>
       ipcRenderer.invoke('sources:applyPack', pack),
+    onUpdated: (cb: () => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('sources:updated', listener)
+      return () => ipcRenderer.removeListener('sources:updated', listener)
+    },
     /** 订阅全量自检进度；返回取消订阅函数 */
     onProgress: (
       cb: (p: { id: string; ok: boolean; n: number; ms: number; error?: string; done: number; total: number }) => void
@@ -116,6 +121,8 @@ const api = {
     needsReview: () => ipcRenderer.invoke('stories:needsReview'),
     setStatus: (input) => ipcRenderer.invoke('stories:setStatus', input),
     list: () => ipcRenderer.invoke('stories:list'),
+    pendingPage: (input) => ipcRenderer.invoke('stories:pendingPage', input),
+    markRead: (input) => ipcRenderer.invoke('stories:markRead', input),
     history: (input) => ipcRenderer.invoke('stories:history', input),
     timeline: (input) => ipcRenderer.invoke('stories:timeline', input),
     onReview: (cb) => {

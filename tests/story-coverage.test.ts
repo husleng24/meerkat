@@ -91,6 +91,14 @@ it('重启后仍检查同一条目的全部原始来源，移除任一同名来�
   store.sources.upsert({ ...store.sources.get('a')!, name: '更名公告' })
   expect(check('b')).toContain('更名公告')
   expect(check('a', 'b')).toBeUndefined()
+  const verifiedAt = now
+  expect(check('b')).toContain('更名公告')
+  store.close()
+  store = createStore(file)
+  expect(store.stories.summaries()[0]).toMatchObject({
+    coverageWarning: expect.stringContaining('更名公告'),
+    check: { at: now, verifiedAt, covered: 1, total: 2, outcome: 'unverified' }
+  })
 })
 
 it('开启后自动发现其他来源不扩大已确认的覆盖范围，其他主题仍按当前预览', () => {

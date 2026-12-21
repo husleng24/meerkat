@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ONBOARDING_DIRECTIONS } from '../../../app/onboarding'
+import { EMPTY_BRIEF_HEADING } from '../../../app/no-change'
 import type { OnboardingStatusPayload, RunNowPayload } from '../lib/ipc-types'
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent)
@@ -131,6 +132,7 @@ export function Onboarding({
       ? Math.max(0, result.nSources - result.nOk)
       : 0
   const hasLinkCheck = typeof result?.linkTotal === 'number' && result.linkTotal > 0
+  const empty = result?.noChange === true && !result.notice && failedSources === 0
   const progressPct =
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.done / progress.total) * 100))
@@ -319,10 +321,11 @@ export function Onboarding({
           {phase === 'done' && (
             <>
               <h1 className="mt-9 text-[24px] font-bold leading-[1.35] tracking-[-0.02em] text-ink">
-                第一份简报好了
+                {empty ? EMPTY_BRIEF_HEADING : '第一份简报好了'}
               </h1>
               <p className="mt-3 text-[13.5px] leading-[1.75] text-ink-2">
-                「{picked.name}」{result?.date && ` · ${result.date}`} · {result?.nKept ?? 0} 条。可在报头点「更新」，或在设置里调整定时采集。
+                「{picked.name}」{result?.date && ` · ${result.date}`}
+                {empty ? '。可在「今日简报」重新检查。' : ` · ${result?.nKept ?? 0} 条。可在报头点「更新」，或在设置里调整定时采集。`}
               </p>
 
               <div className="mt-7 rounded-[14px] border border-rule bg-white p-5">
@@ -371,12 +374,6 @@ export function Onboarding({
                     {failedSources} 个源这次没成功，可在「事实源」页看原因。
                   </p>
                 )}
-
-                {!result?.notice && result?.noChange === true && (
-                  <p className="mt-3 text-[11.5px] leading-[1.65] text-ink-3">
-                    今天没有值得改变判断的变化；明天到点再跑。
-                  </p>
-                )}
               </div>
 
               <div className="mt-7 flex items-center">
@@ -385,7 +382,7 @@ export function Onboarding({
                   onClick={() => onDone()}
                   className="ml-auto h-11 rounded-[11px] bg-ink px-6 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90"
                 >
-                  去读简报
+                  {empty ? '查看采集结果' : '去读简报'}
                 </button>
               </div>
             </>

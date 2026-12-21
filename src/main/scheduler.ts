@@ -9,6 +9,7 @@ import { log } from './log'
 import { existsSync } from 'node:fs'
 import { decideDue, describeNext, describeSchedule, type ScheduleConfig } from '../app/schedule'
 import { shouldDeferSchedule } from '../app/onboarding'
+import { EMPTY_BRIEF_HEADING } from '../app/no-change'
 import { RunCancelledError } from '../app/run-cancel'
 import { brandPath } from './paths'
 import { exportBrief } from './export'
@@ -204,7 +205,7 @@ export class Scheduler {
   }
 
   private announce(topicName: string, out: DailyOutcome): void {
-    const message = out.notice ?? (out.noChange ? '今天没有值得改变判断的变化' : `已更新 · 入库 ${out.collect.nKept} 条`)
+    const message = out.notice ?? (out.noChange ? EMPTY_BRIEF_HEADING : `已更新 · 入库 ${out.collect.nKept} 条`)
     this.lastSummary = `${topicName} · ${message}`
     this.notify(out.title, out.degraded && !!out.delivery, message)
   }

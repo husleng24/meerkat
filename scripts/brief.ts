@@ -15,6 +15,8 @@ import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { createStore } from '../src/adapters/store-sqlite/store'
 import { LATEST_VERSION } from '../src/adapters/store-sqlite/schema'
+import { briefKind } from '../src/app/brief-trace'
+import { EMPTY_BRIEF_HEADING } from '../src/app/no-change'
 import type { Brief } from '../src/core/domain/types'
 import { resolveTopic } from './brief-topic'
 
@@ -102,7 +104,7 @@ function briefMeta(b: Brief): Record<string, unknown> {
     date: b.date,
     topicId: b.topicId,
     model: b.model,
-    noChange: b.model === 'no-change',
+    noChange: briefKind(b) === 'no-change',
     chars: b.markdown.length,
     linkCheck: b.linkCheck ?? '',
     createdAt: b.createdAt
@@ -116,7 +118,7 @@ function printList(briefs: Brief[]): void {
   }
   for (const b of briefs) {
     const check = b.linkCheck ? ` · 链接 ${b.linkCheck}` : ''
-    const label = b.model === 'no-change' ? '无变化' : b.model
+    const label = briefKind(b) === 'no-change' ? EMPTY_BRIEF_HEADING : b.model
     console.log(`${b.date}  ${label.padEnd(12, ' ')}  ${String(b.markdown.length).padStart(5, ' ')} 字符${check}`)
   }
 }

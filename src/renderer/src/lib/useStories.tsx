@@ -32,16 +32,23 @@ function useStoryList() {
   }, [api, revision])
 
   const counts = { active: 0, paused: 0, archived: 0 }
-  for (const story of stories) counts[story.status]++
-  const tabs = (Object.keys(labels) as StoryPayload['status'][]).map((id) => ({ id, label: labels[id], count: counts[id] }))
-  // 仅旧版跟踪会询问用户是否继续。主动设置的提醒允许长期安静。
+  const pending = { active: 0, paused: 0, archived: 0 }
+  for (const story of stories) {
+    counts[story.status]++
+    pending[story.status] += story.pendingCount
+  }
+  const pendingCount = pending.active + pending.paused + pending.archived
+  const tabs = (Object.keys(labels) as StoryPayload['status'][]).map((id) => ({
+    id, label: pending[id] ? labels[id] + ' · ' + pending[id] + ' 条待看' : labels[id], count: counts[id]
+  }))
+  // Only legacy watches ask the user whether tracking should continue.
   const quiet = stories.filter((s) => s.status === 'active' && !s.watch && s.missCount >= 3).length
-  return { stories, tab, setTab, tabs, loading, failed, retry, revision, active: counts.active, quiet }
+  return { stories, tab, setTab, tabs, loading, failed, retry, revision, active: counts.active, quiet, pendingCount }
 }
 
 const StoryContext = createContext<ReturnType<typeof useStoryList> | null>(null)
 
-/** 同一窗口共用一次列表读取，卡片、导航和跟踪页按同一份快照显示。 */
+/** All surfaces in a window share one snapshot. */
 export function StoryProvider({ children }: { children: ReactNode }): React.JSX.Element {
   return <StoryContext.Provider value={useStoryList()}>{children}</StoryContext.Provider>
 }

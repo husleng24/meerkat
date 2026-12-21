@@ -23,10 +23,12 @@ const story = (over: Partial<StoryPayload>): StoryPayload => ({
   updatedAt: Date.now(),
   itemCount: 3,
   nodeCount: 4,
-  latest: { title: '联署要求复职，签名超 11.5 万', at: Date.now() - 7_200_000 },
+  latest: { title: '联署要求复职，签名超 11.5 万', at: Date.now() - 7_200_000, url: 'https://example.org/report', sourceName: '官方日志' },
   latestEvent: { title: '联署要求复职，签名超 11.5 万', date: '2026-11-15' },
   lastMatchAt: Date.now() - 3_600_000,
   updates: [],
+  pendingCount: 0,
+  pending: [],
   hasEarlier: false,
   ...over
 })
@@ -52,6 +54,38 @@ afterEach(async () => {
 })
 
 describe('跟踪总览', () => {
+  it('区分最近采集与上次有效检查，保留覆盖范围与静默原因', async () => {
+    const at = Date.UTC(2026, 11, 18, 3)
+    const check = { at, verifiedAt: at - 3_600_000, covered: 1, total: 2, basis: { ruleRevision: 1 } }
+    const watch = { mode: 'progress' } as const
+    const rows = [
+      story({ watch, check: { ...check, outcome: 'unverified' }, coverageWarning: '开发日志未参与本轮采集' }),
+      story({ id: 'b', watch, check: { ...check, covered: 2, outcome: 'belowThreshold', verifiedAt: at } }),
+      story({ id: 'c', watch }),
+      story({ id: 'd', watch, lastMatchAt: undefined })
+    ]
+    vi.stubGlobal('meerkat', { stories: { list: async () => rows } })
+    try {
+      const el = await render(<StoriesPage onOpen={vi.fn()} />)
+      const [gap, full, old, fresh] = [...el.querySelectorAll('li')].map((li) => li.textContent!)
+      expect(gap).toContain('11:00')
+      expect(gap).toContain('原始来源 1/2')
+      expect(gap).toContain('上次有效检查')
+      expect(gap).toContain('10:00')
+      expect(gap).toContain('暂时无法确认是否有进展')
+      expect(gap).toContain('开发日志未参与')
+      expect(full).toContain('尚未达到提醒条件')
+      expect(full).toContain('最近材料')
+      expect(el.querySelector('#story-b a')?.getAttribute('href')).toBe('https://example.org/report')
+      expect(full).not.toContain('上次有效检查')
+      expect(old).toContain('等待按当前设置检查')
+      expect(old).toContain('无法回溯')
+      expect(fresh).toContain('等待首次检查')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('列出跟踪中的事件和素材数', async () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       stories: {

@@ -218,5 +218,6 @@ export function compileWatch(targets: readonly WatchTarget[], watch: StoryWatch,
     if (claim.denied) return fact.phase === 'release' || fact.phase === 'completed'
     return fact.denied || fact.withdrawn
   }
-  return { related, targetFor, qualifies }
+  const canEvaluate = (!constrained || !!goal) && (watch.mode !== 'counter' || !!claim)
+  return { canEvaluate, related, targetFor, qualifies }
 }

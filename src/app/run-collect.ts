@@ -7,6 +7,7 @@ import type { DedupedItem } from '../core/pipeline/dedupe'
 import type { BriefSourceStats } from './compose-brief'
 import { RunCancelledError } from './run-cancel'
 import { reconcileReleaseHistory } from './release-history'
+import { assessFetch } from './source-health'
 
 export interface CollectDeps {
   store: Store
@@ -64,21 +65,35 @@ async function fetchReport(deps: CollectDeps, source: Source, ctx: FetchContext)
   }
 }
 
+interface SourceResponse {
+  source: Source
+  result: FetchResult
+  observedAt: number
+  /** Only a buffered response can be overtaken by a newer health check before commit. */
+  atReceipt?: Source
+}
+
 // Called inside the transaction publishing a probe or an entire collection.
-function recordFetch(store: Store, requested: Source, result: FetchResult): { source: Source; result: FetchResult } {
-  const source = currentSource(store, requested)
+function recordFetch(store: Store, report: SourceResponse): { source: Source; result: FetchResult } {
+  const { result: response, observedAt, atReceipt } = report
+  const source = currentSource(store, report.source)
   if (!source) {
-    return { source: requested, result: { ok: false, error: '来源配置已变更，本次结果未采用', ms: result.ms } }
+    return { source: report.source, result: { ok: false, error: '来源配置已变更，本次结果未采用', ms: response.ms } }
   }
-  if (result.ok) store.sources.recordSuccess(source.id, result.items.length, result.ms)
-  else store.sources.recordFailure(source.id, result.error)
+  const result = assessFetch(atReceipt ?? source, response)
+  if (atReceipt && (source.lastOkAt !== atReceipt.lastOkAt || source.failStreak !== atReceipt.failStreak)) {
+    return { source, result }
+  }
+  if (result.ok) store.sources.recordSuccess(source.id, result.parsedCount ?? result.items.length, result.ms, observedAt)
+  else store.sources.recordFailure(source.id, result.error, response.ok ? 'empty' : undefined)
   return { source, result }
 }
 
 /** Return only a probe result whose source still matches when health is committed. */
 export async function probeSource(deps: CollectDeps, source: Source, now: number): Promise<FetchResult> {
   const result = await fetchReport(deps, source, { now, windowHours: COLLECT_DEFAULTS.windowHours })
-  return deps.store.transaction(() => recordFetch(deps.store, source, result).result)
+  const observedAt = deps.clock?.() ?? Date.now()
+  return deps.store.transaction(() => recordFetch(deps.store, { source, result, observedAt }).result)
 }
 
 export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promise<CollectResult & { observedAt: number; itemIds: string[] }> {
@@ -90,7 +105,7 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
 
   store.runs.start({ id: runId, startedAt: started, nSources: sources.length, nRaw: 0, nKept: 0 })
 
-  const responses: Array<{ source: Source; result: FetchResult; observedAt: number }> = []
+  const responses: SourceResponse[] = []
   let cursor = 0
 
   const worker = async (): Promise<void> => {
@@ -103,12 +118,12 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
         now: opts.now, windowHours: opts.windowHours, ...(opts.signal ? { signal: opts.signal } : {})
       })
       if (opts.signal?.aborted) return
-      responses.push({ source, result, observedAt: clock() })
+      const current = currentSource(store, source)
+      responses.push({ source, result, observedAt: clock(), ...(current ? { atReceipt: current } : {}) })
       if (opts.onProgress) {
-        const current = currentSource(store, source)
         opts.onProgress({
           done: responses.length, total: sources.length, name: current?.name ?? source.name,
-          ok: !!current && result.ok, n: current && result.ok ? result.items.length : 0
+          ok: !!current && assessFetch(current, result).ok, n: current && result.ok ? result.items.length : 0
         })
       }
     }
@@ -132,7 +147,7 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
     const batches: SourceBatch[] = []
     const stats: BriefSourceStats[] = []
     for (const response of responses) {
-      const { source, result } = recordFetch(store, response.source, response.result)
+      const { source, result } = recordFetch(store, response)
       if (result.ok) batches.push({ source, items: result.items, observedAt: response.observedAt })
       stats.push({
         sourceId: source.id, name: source.name, ok: result.ok,

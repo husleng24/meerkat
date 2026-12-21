@@ -32,6 +32,8 @@ import type { Store } from '../core/ports/store'
 import type { SelectionPolicy, Topic } from '../core/domain/types'
 
 export interface DailyDeps {
+  /** Observations are committed independently of subsequent publication. */
+  onSourcesUpdated?: () => void
   /** 成稿用哪家供应商；null = 没配任何 key，简报会降级成"仅聚合" */
   compose: ComposeTarget | null
   promptText: string
@@ -87,6 +89,7 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
       windowHours: policy.windowHours
     }
   )
+  deps.onSourcesUpdated?.()
   if (opts.signal?.aborted) throw new RunCancelledError('collect')
   log(
     'info',

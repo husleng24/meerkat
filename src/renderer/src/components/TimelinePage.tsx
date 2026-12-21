@@ -9,7 +9,7 @@ interface Props {
 }
 
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short', timeZone: 'UTC' })
-const labels = { aggregate: '降级', incomplete: '覆盖不全', short: '简讯', 'no-change': '无变化', preview: '预览' }
+const labels = { aggregate: '降级', incomplete: '覆盖不全', short: '简讯', 'no-change': '无新条目', preview: '预览' }
 
 /**
  * 历史简报：按日期回看每一期。
@@ -59,6 +59,7 @@ export function TimelinePage({ current, onOpen, topicId }: Props): React.JSX.Ele
       <div className="overflow-hidden card">
         {rows.map((r) => {
           const isCurrent = r.date === current
+          const warning = r.kind === 'aggregate' || r.kind === 'incomplete'
           const day = Date.parse(r.date)
           const [good, total] = (r.linkCheck || '').split('/').map((x) => Number(x))
           const broken = Number.isFinite(good) && Number.isFinite(total) ? total - good : 0
@@ -79,7 +80,7 @@ export function TimelinePage({ current, onOpen, topicId }: Props): React.JSX.Ele
                   {broken > 0 && (
                     <span className="rounded bg-alert/10 px-1.5 py-0.5 text-[10px] text-alert">{broken} 个链接失效</span>
                   )}
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${r.kind === 'aggregate' ? 'bg-alert/10 text-alert' : 'bg-cream text-ink-3'}`}>
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] ${warning ? 'bg-alert/10 text-alert' : 'bg-cream text-ink-3'}`}>
                     {r.kind === 'model' ? r.model : labels[r.kind]}
                   </span>
                 </span>

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { watchConditionError, watchConditionHint, watchJudgmentHint } from '../../../app/story-claim'
-import { isCurrentStory } from '../../../core/domain/story'
+import { enabledTopicSources, isCurrentStory } from '../../../core/domain/story'
+import type { Source } from '../../../core/domain/types'
 import type { StoryPayload, StoryWatch } from '../lib/ipc-types'
 import type { useWatchCoverage } from '../lib/useWatchCoverage'
 import { useStories } from '../lib/useStories'
@@ -12,7 +13,7 @@ type Target =
 
 type Props = { judgment?: string } & (
   | { target: Target; coverage: ReturnType<typeof useWatchCoverage> }
-  | { target: { story: StoryPayload }; coverage?: never }
+  | { target: { story: StoryPayload; sources: Source[] }; coverage?: never }
 )
 
 const modes = {
@@ -21,6 +22,48 @@ const modes = {
   counter: ['出现反证', '发现可能与你的判断相反的报道时提醒，请对照原文核实。'],
   weekly: ['每周汇总', '将进展收进周回顾，不发送即时提醒。']
 } as const
+
+function CriticalSources({ topicId, sources, selected, onChange }: {
+  topicId: string
+  sources: Source[]
+  selected: string[]
+  onChange: (ids: string[]) => void
+}) {
+  const [ids, setIds] = useState<string[] | null>()
+  useEffect(() => {
+    let active = true
+    void window.meerkat?.topics?.sourceIds(topicId)
+      .then(ids => { if (active) setIds(ids) })
+      .catch(() => { if (active) setIds(null) })
+    return () => { active = false }
+  }, [topicId])
+
+  const options = enabledTopicSources(sources, ids ?? [])
+  const unavailable = selected.filter(id => !options.some(s => s.id === id))
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-accent">关键来源 · {selected.length ? '已选 ' + selected.length + ' 个' : '默认使用原始来源'}</summary>
+      <p>全部选中来源都检查成功，才算覆盖完整。其他来源仍可提供进展。清空选择可恢复默认。</p>
+      {!ids ? <p>{ids === null ? '读取失败，请重新打开编辑提醒。' : '正在读取来源…'}</p> : (
+        <div className="mt-1 max-h-40 overflow-y-auto">
+          {unavailable.map(id => (
+            <button key={id} type="button" className="block text-alert" onClick={() => onChange(selected.filter(s => s !== id))}>
+              移除不可用来源 · {sources.find(s => s.id === id)?.name ?? id}
+            </button>
+          ))}
+          {!options.length && <p>该主题暂无可选来源。</p>}
+          {options.map(({ id, name }) => (
+            <label key={id} className="flex items-center gap-2">
+              <input type="checkbox" checked={selected.includes(id)}
+                onChange={e => onChange(e.target.checked ? [...selected, id] : selected.filter(s => s !== id))} />
+              {name}
+            </label>
+          ))}
+        </div>
+      )}
+    </details>
+  )
+}
 
 /** Only an explicit edit can replace the reminder for an existing story. */
 export function WatchControl({ target, judgment, coverage }: Props): React.JSX.Element {
@@ -181,7 +224,10 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
       className="w-full rounded-xl border border-rule bg-cream/30 p-3 text-[11.5px] leading-5 text-ink-2"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!busy && !invalid) void submit(condition ? { mode, condition } : { mode })
+        if (!busy && !invalid) void submit({
+          mode, ...(condition && { condition }),
+          ...(watch.criticalSourceIds?.length && { criticalSourceIds: watch.criticalSourceIds })
+        })
       }}
     >
       <fieldset disabled={busy}>
@@ -205,6 +251,10 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
             </div>
             <p className="mt-2">{modes[mode][1]}</p>
             {!judgment && saved?.mode !== 'counter' && <p>先保存判断，才能启用反证提醒。</p>}
+            {editing && (
+              <CriticalSources topicId={target.story.topicId} sources={target.sources}
+                selected={watch.criticalSourceIds ?? []} onChange={ids => setDraft({ ...watch, criticalSourceIds: ids })} />
+            )}
             <label className="mt-2 block">
               等待的变化{required ? '（必填）' : '（选填）'}
               <input

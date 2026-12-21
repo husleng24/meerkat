@@ -13,8 +13,9 @@ export interface FetchContext {
   signal?: AbortSignal
 }
 
+/** Adapters that filter locally report the parsed count before selection. */
 export type FetchResult =
-  | { ok: true; items: RawItem[]; ms: number }
+  | { ok: true; items: RawItem[]; ms: number; parsedCount?: number }
   | { ok: false; error: string; ms: number }
 
 export interface Fetcher {

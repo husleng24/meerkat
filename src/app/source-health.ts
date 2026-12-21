@@ -7,10 +7,20 @@
  *  - failing  连续失败 ≥3 次（触发告警，界面上标红并给替代建议）
  */
 import type { Source } from '../core/domain/types'
+import type { FetchResult } from '../core/ports/fetcher'
 
 export type HealthLevel = 'ok' | 'degraded' | 'failing' | 'unknown'
 
 export const FAIL_THRESHOLD = 3
+
+/** A snapshot normally retains old entries. A time-bounded search can legitimately lose them. */
+export function assessFetch(source: Source, result: FetchResult): FetchResult {
+  if (!result.ok || (result.parsedCount ?? result.items.length) > 0) return result
+  if (source.kind === 'hn' || source.lastContentAt === undefined) return result
+  const empty = (source.emptyStreak ?? 0) + 1
+  if (empty < FAIL_THRESHOLD) return result
+  return { ok: false, ms: result.ms, error: `已连接，连续 ${empty} 次返回空列表，请检查来源内容或解析规则` }
+}
 
 export function healthOf(source: Source): HealthLevel {
   if (source.failStreak >= FAIL_THRESHOLD) return 'failing'

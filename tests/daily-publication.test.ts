@@ -5,6 +5,7 @@ import { parseBriefTrace } from '../src/app/brief-trace'
 import { markOnboardingComplete } from '../src/app/onboarding'
 import { resolveSelectionPolicy } from '../src/app/selection-policy'
 import { startWatch } from '../src/app/story-tracking'
+import { applyImport, parsePack } from '../src/app/source-pack'
 import { collectReusableItems, recomposeDaily, runDaily, type DailyDeps } from '../src/main/daily'
 import { createProviderInstance } from '../src/main/providers'
 import { buildPushText } from '../src/main/push'
@@ -121,10 +122,16 @@ describe('从采集到交付', () => {
     const { storyId } = startWatch(store, { topicId: 'ai', itemId, watch: { mode: 'progress' } })
     clock.mockRestore()
     expect(await collect(2, title, '自托管正式版已支持 SAML')).toBe(itemId)
+    const published = store.stories.summaries()[0]!.pending[0]!
+    expect(published.kind).toBe('progress')
+    expect(store.stories.markUpdateRead(published)).toBe(true)
     const correction = 'Orbit 官方撤回自托管 SAML 登录公告'
     const updatedId = await collect(3, correction, '')
     expect(updatedId).not.toBe(itemId)
     await collect(4, correction, '')
+    expect(store.stories.summaries()[0]).toMatchObject({
+      pendingCount: 1, pending: [{ kind: 'correction', evidence: { itemId: updatedId } }]
+    })
     expect(store.stories.updates(storyId!)).toMatchObject([
       { kind: 'correction', evidence: { itemId: updatedId, url } },
       { kind: 'progress', previous: expect.stringContaining('仅开放测试'), evidence: { itemId, url } }
@@ -222,6 +229,39 @@ describe('从采集到交付', () => {
     }
   })
 
+  it('导入来源配置不替代检查，下一次采集与全部失败都保留真实覆盖状态', async () => {
+    const { store, run } = setup(1)
+    const { collect } = await run(0, local)
+    const itemId = collect.items[0]!.id
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 1)
+    try {
+      const id = startWatch(store, { topicId: 'ai', itemId, watch: { mode: 'progress' } }).storyId!
+      const status = () => store.stories.get(id)!
+      await run(2, local)
+      expect(status().check).toMatchObject({ at: now + 2, verifiedAt: now + 2, covered: 1 })
+      const pack = parsePack({
+        format: 'meerkat/source-pack', version: 1,
+        sources: [{ id: 'new', name: '新来源', kind: 'rss', url: 'https://example.org/feed', tier: 1, bucketHint: 'product' }],
+        topics: [{ ...store.topics.get('ai')!, sources: ['new'] }]
+      })
+      applyImport(store, pack, now + 3)
+      expect(status().check?.at).toBe(now + 2)
+      await run(4, local)
+      expect(status().coverageWarning).toContain('来源p')
+      expect(status().check).toMatchObject({ at: now + 4, verifiedAt: now + 2, covered: 0, outcome: 'unverified' })
+      store.topics.setSources('ai', ['p'])
+      vi.mocked(fetchSource).mockResolvedValueOnce({ ok: false, ms: 1, error: '超时' })
+      await expect(run(5, local)).rejects.toThrow('所有信息源采集失败')
+      expect(status().check).toMatchObject({ at: now + 5, verifiedAt: now + 2, outcome: 'unverified' })
+      await run(6, local)
+      expect(status().coverageWarning).toBeUndefined()
+      expect(status().check?.verifiedAt).toBe(now + 6)
+    } finally {
+      clock.mockRestore()
+      store.close()
+    }
+  })
+
   it('采集失败不会声称没有进展，恢复后即使保留今日稿也会记录跟踪进展', async () => {
     const { store, run } = setup(5)
     await run(0, local)
@@ -231,7 +271,9 @@ describe('从采集到交付', () => {
       topicId: 'ai', status: 'active', createdAt: now + 1, updatedAt: now + 1, missCount: 0
     })
     vi.mocked(fetchSource).mockResolvedValueOnce({ ok: false, error: '超时', ms: 1 })
-    await expect(run(2, local)).rejects.toThrow('所有信息源采集失败')
+    const onSourcesUpdated = vi.fn(() => store.sources.get('p')?.failStreak)
+    await expect(run(2, { ...local, onSourcesUpdated })).rejects.toThrow('所有信息源采集失败')
+    expect(onSourcesUpdated).toHaveReturnedWith(1)
     expect(store.stories.get('progress')?.coverageWarning).toContain('来源p')
     vi.mocked(fetchSource).mockResolvedValueOnce({
       ok: true, ms: 1, items: [{ title: 'Orbit 3.8 自托管正式版已支持 SAML 登录', url: 'https://example.org/orbit', publishedAt: now + 3 }]
@@ -239,6 +281,11 @@ describe('从采集到交付', () => {
     expect((await run(3, local)).save.write).toBe(false)
     expect(store.stories.get('progress')?.coverageWarning).toBeUndefined()
     expect(store.stories.updates('progress')).toMatchObject([{ kind: 'condition' }])
+    const summary = () => store.stories.summaries().find(s => s.id === 'progress')!
+    expect(summary()).toMatchObject({ pendingCount: 1, pending: [{ kind: 'condition' }] })
+    const pending = summary().pending
+    expect((await recomposeDaily(store, local, { now: now + 4, topicId: 'ai' })).save.write).toBe(true)
+    expect(summary().pending).toEqual(pending)
   })
 
   it.each([[5, 1], [2, 1], [1, 4], [4, 3]])(
@@ -470,7 +517,7 @@ describe('从采集到交付', () => {
     const email = buildEmailMessage('主题', brief.date, brief.markdown, out)
     for (const text of [push, email.subject + email.text]) {
       expect(text).toContain(out.notice)
-      expect(text).not.toMatch(/无变化|没有值得改变判断/)
+      expect(text).not.toMatch(/无变化|没有值得改变判断|本期简报没有新条目/)
       if (n === 2) expect(text).toContain('https://example.org/p1')
     }
   })
@@ -483,7 +530,9 @@ describe('从采集到交付', () => {
     const saved = store.briefs.latest('ai')!
     expect(saved.markdown).toContain(products[0])
     expect(saved.markdown).toContain('[来源p](https://example.org/p0)')
-    expect((await run(1)).save.write).toBe(false)
+    const retained = await run(1)
+    expect(retained.save.write).toBe(false)
+    expect(retained.notice).toContain('本次采集没有可新增的简报条目')
     expect(store.briefs.latest('ai')).toEqual(saved)
   })
 

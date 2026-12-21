@@ -102,7 +102,7 @@ a quick answer, a one-off timeline, or ongoing tracking.
 - **Ask**: answers from the item and its related coverage, no story created
 - **Timeline**: turns the reports it already has into one timeline
 - **[有实质进展再告诉我](docs/WATCH.md)**：从条目、事件或评论开始跟踪。可以等待明确变化、指定条件、核对反证，或将进展留到周回顾。
-- **跟踪页**：对照此前状态和原文，查看提醒原因与来源覆盖情况，调整条件、暂停或结束跟踪。旧版关键词提醒可手动切换。
+- **跟踪页** 可以指定关键来源，对照上次有效检查、最近材料和未提醒的原因。即时进展在「今日」按主题保留到逐条标为已看。仅周汇总的进展不会打扰你。
 
 The timeline itself: a current-state line, node/report counts and phase chips, newest first by default, then events with sources, time gaps and open questions. A full-screen view shows the whole timeline with a source summary. Without a model — or when the
 model output fails citation checks — it falls back to a plain date-grouped version.

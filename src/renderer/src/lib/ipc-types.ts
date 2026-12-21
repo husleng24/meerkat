@@ -11,7 +11,7 @@ import type { SourceReplacement } from '../../../app/topics'
 import type { AddSourceResult, NewSourceInput } from '../../../app/source-edit'
 import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
 import type { StorySummary } from '../../../core/ports/store'
-import type { StoryUpdateInfo } from '../../../core/domain/story'
+import type { PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../../../core/domain/story'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
 export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
 import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
@@ -61,6 +61,7 @@ export type SourceRemovalResult = { ok: true; action: SourceRemovalImpact['actio
 
 export interface SourcesBridge {
   list: () => Promise<Source[]>
+  onUpdated: (cb: () => void) => () => void
   recommend: (input: { topicId: string; limit?: number }) => Promise<SourceRecommendationPayload[]>
   toggle: (id: string, enabled: boolean) => Promise<{ ok: boolean; error?: string }>
   test: (id: string) => Promise<{ ok: boolean; n?: number; ms?: number; error?: string }>
@@ -183,6 +184,8 @@ export interface StoriesBridge {
   needsReview: () => Promise<StoryReviewPayload[]>
   setStatus: (input: { id: string; status: 'active' | 'paused' | 'archived' }) => Promise<StoryReviewPayload | null>
   list: () => Promise<StoryPayload[]>
+  pendingPage: (input: { id: string; offset: number }) => Promise<PendingStoryUpdate[]>
+  markRead: (input: StoryUpdateId) => Promise<boolean>
   history: (input: { id: string }) => Promise<StoryUpdateInfo[]>
   timeline: (input: { id: string }) => Promise<{
     timeline: EventTimeline

@@ -268,7 +268,7 @@ export function SettingsPage({
       <section className="mb-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">每日推送</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          简报完成后把三句话速览发到飞书、Slack 或 Discord；没有变化也会发一条，让你知道「今天不用看」。
+          简报完成后把三句话速览发到飞书、Slack 或 Discord。本期简报没有新条目时也会发送说明。
         </p>
         <PushPanel />
         <div className="mt-3">

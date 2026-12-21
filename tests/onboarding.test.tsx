@@ -118,6 +118,17 @@ describe('首启引导：选方向', () => {
     expect(el.textContent).toContain('2026-11-02')
   })
 
+  it('没有新条目时只说明本期简报的结果', async () => {
+    const result = { ...okPayload, nOk: 35, nKept: 0, noChange: true }
+    const props = baseProps({ startRun: vi.fn().mockResolvedValue(result) })
+    const el = await render(<Onboarding {...props} />)
+    await click(el, '生成第一份简报')
+    expect(el.querySelector('h1')?.textContent).toBe('本期简报没有新条目')
+    expect(el.textContent).not.toContain('报头')
+    await click(el, '查看采集结果')
+    expect(props.onDone).toHaveBeenCalled()
+  })
+
   it('成功页以主进程的实际说明为准', async () => {
     const notice = '覆盖不全，请稍后重试'
     const props = baseProps({
@@ -128,6 +139,7 @@ describe('首启引导：选方向', () => {
     expect(el.textContent).toContain(notice)
     expect(el.textContent).not.toContain('没接模型')
     expect(el.textContent).not.toContain('没有值得')
+    expect(el.textContent).not.toContain('本期简报没有新条目')
   })
 })
 

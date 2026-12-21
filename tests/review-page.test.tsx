@@ -35,7 +35,7 @@ it('显示北京时间七日范围、按主题统计的期数及事件判断，�
   expect(host.textContent).toContain('北京时间')
   expect(host.textContent).toContain('有判断的天数1')
   expect(host.textContent).toContain('主题简报期数2')
-  expect(host.textContent).toContain('无变化期数1')
+  expect(host.textContent).toContain('无新条目的简报1')
   expect(host.textContent).toContain('有待观察')
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '删除')!.click())
   expect(noteRemove).toHaveBeenCalledWith('k')

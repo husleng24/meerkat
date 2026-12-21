@@ -88,7 +88,7 @@ import { renderVideoSummary, summarizeVideo } from '../app/video-summary'
 import { weeklyReview } from '../app/weekly-review'
 import { configureWatch, markStoryPrompted, setStoryStatus, startWatch, storiesToReview } from '../app/story-tracking'
 import { watchTopics } from '../app/story-coverage'
-import { broadcastStoriesUpdated } from './story-runner'
+import { broadcast } from './broadcast'
 import { PROVIDERS, providerMeta } from '../core/chat/providers'
 import { chatLatch } from './run-control'
 import { beginRun, cancelRun, currentRun, endRun } from './run-control'
@@ -101,13 +101,6 @@ import { allKeyStatuses, clearApiKey, importFromDsh, keyStatus, setApiKey } from
 import type { Store } from '../core/ports/store'
 
 let store: Store | null = null
-
-/** 跑完之后让所有窗口刷新：不依赖窗口是否可见 */
-function broadcastBriefUpdated(): void {
-  for (const w of BrowserWindow.getAllWindows()) {
-    if (!w.isDestroyed()) w.webContents.send('brief:updated')
-  }
-}
 
 /** 逐源进度：设置页和首启引导都用它显示 12/35，而不是只转圈 */
 function broadcastRunProgress(payload: {
@@ -179,9 +172,15 @@ const chatEnsureSchema = z.object({
 })
 const storyStatusSchema = z.enum(['active', 'paused', 'archived'])
 const storyIdSchema = z.object({ id: z.string().min(1).max(80) })
+const storyUpdateIdSchema = z.object({
+  storyId: storyIdSchema.shape.id,
+  batchId: z.number().int().nonnegative(),
+  changeKey: z.string().min(1)
+})
 const watchSchema = z.object({
   mode: z.enum(['progress', 'condition', 'counter', 'weekly']),
-  condition: z.string().trim().min(1).max(160).optional()
+  condition: z.string().trim().min(1).max(160).optional(),
+  criticalSourceIds: z.array(sourceIdSchema).max(MAX_TOPIC_SOURCES).optional()
 })
 const itemWatchTarget = z.object({
   itemId: z.string().min(1).max(200),
@@ -196,7 +195,7 @@ const startWatchSchema = itemWatchTarget.extend({ watch: watchSchema, allowUncov
 const coverageSchema = z.union([itemWatchTarget, eventWatchTarget.partial({ entityId: true })])
 
 function storyResult<T extends { ok: boolean }>(result: T): T {
-  if (result.ok) broadcastStoriesUpdated()
+  if (result.ok) broadcast('stories:updated')
   return result
 }
 const chatEnsureItemSchema = z.object({
@@ -372,7 +371,10 @@ export async function checkUpdatesInBackground(): Promise<void> {
 
 /** 手动采集与定时任务共用同一份依赖构造 */
 export function dailyDeps(): DailyDeps {
-  return { compose: configuredComposeTarget(store), promptText: loadBuiltinPrompt() }
+  return {
+    compose: configuredComposeTarget(store), promptText: loadBuiltinPrompt(),
+    onSourcesUpdated: () => broadcast('sources:updated')
+  }
 }
 
 /** 对话的依赖：可用供应商的 key 集合 */
@@ -417,7 +419,7 @@ async function runNowForTopic(topicId: string, opts: { onStarted?: () => void } 
     // 两个 key 都写：主题自己的用于排程，全局的用于诊断包/反馈材料
     s.settings.set(lastRunKey(topicId), Date.now())
     s.settings.set(lastRunKey(), Date.now())
-    broadcastBriefUpdated()
+    broadcast('brief:updated')
     return runResult(out)
   } catch (e) {
     if (e instanceof RunCancelledError) {
@@ -972,7 +974,7 @@ export function registerIpc(): void {
       return { ok: false, error: '请在采集或成稿完成后再删除主题' }
     }
     s.topics.remove(parsed.data)
-    broadcastStoriesUpdated()
+    broadcast('stories:updated')
     return { ok: true }
   })
 
@@ -1053,7 +1055,7 @@ export function registerIpc(): void {
         topicId,
         signal: handle.controller.signal
       })
-      broadcastBriefUpdated()
+      broadcast('brief:updated')
       return runResult(out)
     } catch (e) {
       if (e instanceof RunCancelledError) return { ok: false, error: '已取消' }
@@ -1154,11 +1156,23 @@ export function registerIpc(): void {
     const parsed = z.object({ id: z.string().min(1).max(80), status: storyStatusSchema }).safeParse(raw)
     if (!parsed.success) return null
     const story = setStoryStatus(requireStore(), parsed.data.id, parsed.data.status)
-    if (story) broadcastStoriesUpdated()
+    if (story) broadcast('stories:updated')
     return story ?? null
   })
 
   ipcMain.handle('stories:list', () => requireStore().stories.summaries())
+
+  ipcMain.handle('stories:pendingPage', (_e, raw: unknown) => {
+    const parsed = storyIdSchema.extend({ offset: z.number().int().nonnegative() }).safeParse(raw)
+    return parsed.success ? requireStore().stories.pendingPage(parsed.data.id, parsed.data.offset) : []
+  })
+
+  ipcMain.handle('stories:markRead', (_e, raw: unknown) => {
+    const parsed = storyUpdateIdSchema.safeParse(raw)
+    if (!parsed.success || !requireStore().stories.markUpdateRead(parsed.data)) return false
+    broadcast('stories:updated')
+    return true
+  })
 
   ipcMain.handle('stories:history', (_e, raw: unknown) => {
     const parsed = storyIdSchema.safeParse(raw)
@@ -1175,9 +1189,9 @@ export function registerIpc(): void {
     const parsed = chatSendSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const res = await sendChatMessage(requireStore(), chatDeps(), parsed.data)
-    if (hasAgentMention(parsed.data.text)) broadcastStoriesUpdated()
+    if (hasAgentMention(parsed.data.text)) broadcast('stories:updated')
     // 让所有窗口刷新（面板可能开在另一个窗口上，P0 只有主窗口，但不能假设）
-    broadcastBriefUpdated()
+    broadcast('brief:updated')
     return res
   })
 
@@ -1240,7 +1254,7 @@ export function registerIpc(): void {
     if (currentRun()) return { ok: false, error: '请在采集或成稿完成后再移除源' }
     const { action } = s.sources.remove(parsed.data)
     // 已打开的历史稿保留正文，但需重新解析仍可操作的条目。
-    if (action === 'delete') broadcastBriefUpdated()
+    if (action === 'delete') broadcast('brief:updated')
     return { ok: true, action }
   })
 
@@ -1534,7 +1548,7 @@ export function registerIpc(): void {
       updatedAt: now
     }
     store.decisions.upsert(decision)
-    broadcastStoriesUpdated()
+    broadcast('stories:updated')
     return { ok: true, decision }
   })
 
@@ -1542,7 +1556,7 @@ export function registerIpc(): void {
     const parsed = z.string().min(1).max(200).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     requireStore().decisions.remove(parsed.data)
-    broadcastStoriesUpdated()
+    broadcast('stories:updated')
     return { ok: true }
   })
 
@@ -1819,7 +1833,7 @@ export function registerIpc(): void {
     const parsed = z.string().min(1).max(200).safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
     requireStore().eventNotes.remove(parsed.data)
-    broadcastStoriesUpdated()
+    broadcast('stories:updated')
     return { ok: true }
   })
 
