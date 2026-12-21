@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { StoryPayload } from '../lib/ipc-types'
+import type { StoryPayload, TopicPayload } from '../lib/ipc-types'
 import { useStories } from '../lib/useStories'
 import { PendingUpdates } from './PendingProgress'
 import { EvidenceSource, StoryUpdateView, storyTime } from './StoryUpdateView'
@@ -7,9 +7,14 @@ import { requiredSources, storyUpdateKey } from '../../../core/domain/story'
 import type { Source } from '../../../core/domain/types'
 import { WatchControl } from './WatchControl'
 import { TopicName } from '../lib/useTopics'
+import { PRODUCTS } from '../../../core/domain/product'
+import { NewProductTracking, ProductHistory } from './ProductTracking'
 
 interface Props {
   sources?: Source[]
+  topics?: TopicPayload[]
+  activeTopic?: string
+  onOpenProduct?: (id: string) => void
   /** 打开发起跟踪的那条评论串 */
   onOpen: (story: StoryPayload) => void
   focusStory?: { id: string }
@@ -42,13 +47,17 @@ function WatchCheck({ story }: { story: StoryPayload }) {
     if (status !== 'active') return null
     return <p className="text-ink-3">{lastMatchAt === undefined ? '等待首次检查' : '无法回溯上次有效检查，等待按当前设置检查'}</p>
   }
-  const scope = watch?.criticalSourceIds?.length ? '关键来源' : '原始来源'
+  const scope = story.productId ? '官方来源' : watch?.criticalSourceIds?.length ? '关键来源' : '原始来源'
+  // Product checks verify through the start of the scan, which precedes completion.
+  const incomplete = story.productId ? !!story.coverageWarning || check.verifiedAt === undefined : check.verifiedAt !== check.at
+  const result = story.productId && (check.outcome === 'unchanged' || check.outcome === 'noReport')
+    ? '未发现新的正式发布或更正' : outcomes[check.outcome]
   return (
     <p className="flex flex-wrap gap-x-2">
       <span>最近检查 {storyTime.format(check.at)}</span>
       <span>{scope} {check.total ? `${check.covered}/${check.total}` : '未知'}</span>
-      <span>{outcomes[check.outcome]}</span>
-      {check.verifiedAt !== check.at && (
+      {(check.outcome !== 'unsupported' || !story.coverageWarning) && <span>{result}</span>}
+      {incomplete && (
         <span className="text-amber-800">{check.verifiedAt === undefined
           ? '暂无有效检查' : '上次有效检查 ' + storyTime.format(check.verifiedAt)}</span>
       )}
@@ -86,9 +95,10 @@ function EarlierUpdates({ id, pendingKeys }: { id: string; pendingKeys: Set<stri
   )
 }
 
-export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.JSX.Element {
+export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], activeTopic, onOpenProduct }: Props): React.JSX.Element {
   const { stories, tab, setTab, tabs, loading, failed, retry } = useStories()
   const [statusError, setStatusError] = useState('')
+  const [expandedProduct, setExpandedProduct] = useState<string>()
   const api = window.meerkat?.stories
 
   // 同一条通知只定位一次。后续刷新和手动切换分组不应抢走焦点。
@@ -136,6 +146,7 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
           </button>
         ))}
       </div>
+      {onOpenProduct && <NewProductTracking topics={topics} activeTopic={activeTopic} onOpen={onOpenProduct} />}
       {loading && <div className="mt-8 text-[12px] text-ink-3">加载中…</div>}
       {failed && (
         <p role="alert" className="mt-3 text-[12px] text-alert">
@@ -147,7 +158,7 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
       {!loading && !failed && shown.length === 0 && (
         <div className="mt-8 rounded-xl border border-dashed border-rule px-5 py-10 text-center">
           <p className="text-[12.5px] text-ink-2">
-            {tab === 'active' ? '还没有在跟踪的事件。' : tab === 'paused' ? '没有暂停的跟踪。' : '没有已结束的跟踪。'}
+            {tab === 'active' ? '暂无进行中的跟踪。' : tab === 'paused' ? '没有暂停的跟踪。' : '没有已结束的跟踪。'}
           </p>
           <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">
             在简报或事件详情中选择「有实质进展再告诉我」，也可以在评论中请 @agent 跟踪。
@@ -157,6 +168,9 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
 
       <ul className="space-y-2">
         {shown.map((s) => {
+          const product = s.productId && PRODUCTS[s.productId]
+          const expanded = expandedProduct === s.id
+          const toggleHistory = () => setExpandedProduct(expanded ? undefined : s.id)
           const latest = s.latest
           const recent = s.updates?.[0]
           const pendingKeys = new Set(s.pending.map(storyUpdateKey))
@@ -171,9 +185,10 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
                 ].join(' ')}
               />
               <button
-                onClick={() => (s.nodeCount > 0 ? void openTimeline(s) : onOpen(s))}
+                onClick={product ? toggleHistory : () => (s.nodeCount > 0 ? void openTimeline(s) : onOpen(s))}
+                aria-expanded={product ? expanded : undefined}
                 className="min-w-0 flex-1 text-left"
-                title={s.nodeCount > 0 ? '打开完整时间线' : '打开这条跟踪的评论串'}
+                title={product ? '查看发布历史' : s.nodeCount > 0 ? '打开完整时间线' : '打开这条跟踪的评论串'}
               >
                 <div className="truncate text-[12.5px] font-medium text-ink hover:text-accent">{s.title}</div>
                 {!s.watch && <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-2">
@@ -195,9 +210,9 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
                   <span className="break-all rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent">
                     <TopicName id={s.topicId} />
                   </span>
-                  <span>{s.nodeCount} 个节点</span>
-                  <span>·</span>
-                  <span>{s.itemCount} 篇报道</span>
+                  {product ? <span>正式发布与更正</span> : (
+                    <><span>{s.nodeCount} 个节点</span><span>·</span><span>{s.itemCount} 篇报道</span></>
+                  )}
                   {!s.watch && s.missCount > 0 && s.status === 'active' && (
                     <span className={s.missCount >= 3 ? 'text-alert/80' : 'text-amber-700/80'}>
                       · 连续 {s.missCount} 次无新进展
@@ -206,7 +221,12 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
                 </div>
               </button>
               <div className="flex shrink-0 items-center gap-1">
-                {s.nodeCount > 0 && (
+                {product ? (
+                  <button className="rounded-md px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent-soft"
+                    aria-expanded={expanded} onClick={toggleHistory}>
+                    {expanded ? '收起历史' : '发布历史'}
+                  </button>
+                ) : s.nodeCount > 0 && (
                   <button
                     onClick={() => void openTimeline(s)}
                     className="rounded-md px-2 py-1 text-[10.5px] font-medium text-accent hover:bg-accent-soft"
@@ -214,13 +234,13 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
                     时间线
                   </button>
                 )}
-                <button
+                {!product && <button
                   onClick={() => onOpen(s)}
                   disabled={!s.itemId && !s.eventKey}
                   className="rounded-md px-2 py-1 text-[10.5px] text-ink-3 hover:bg-cream hover:text-ink disabled:opacity-40"
                 >
                   评论
-                </button>
+                </button>}
                 {s.status === 'active' ? (
                   <button
                     onClick={() => void setStatus(s.id, 'paused')}
@@ -247,8 +267,9 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
               </div>
             </div>
             <div className="mt-2 space-y-1.5 pl-3.5 text-[11.5px] leading-5 text-ink-2">
-              {s.status !== 'archived' && <WatchControl target={{ story: s, sources }} judgment={s.judgment} />}
-              {s.watch && required.size > 0 && (
+              {product && <EvidenceSource sourceName={product.repo} url={'https://github.com/' + product.repo + '/releases'} />}
+              {!product && s.status !== 'archived' && <WatchControl target={{ story: s, sources }} judgment={s.judgment} />}
+              {!product && s.watch && required.size > 0 && (
                 <p className="break-words">{s.watch.criticalSourceIds?.length ? '关键来源' : '原始来源'} · {[...required].map(id => names.get(id) ?? id).join('、')}</p>
               )}
               {s.judgment && <p className="break-words">我的判断 · {s.judgment}</p>}
@@ -263,6 +284,7 @@ export function StoriesPage({ onOpen, focusStory, sources = [] }: Props): React.
               <PendingUpdates story={s} />
               {recent && !pendingKeys.has(storyUpdateKey(recent)) && <StoryUpdateView update={recent} />}
               {s.hasEarlier && <EarlierUpdates id={s.id} pendingKeys={pendingKeys} />}
+              {product && expanded && <ProductHistory id={s.id} />}
             </div>
           </li>
           )

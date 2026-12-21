@@ -1,25 +1,24 @@
-/**
- * 抓取端口：接口由 core 拥有，适配器实现（ADR-1）。
- *
- * 关键约定：**失败不抛异常，返回 ok:false**（ADR-3）。
- * 35 个源每次都有 0–2 个失败，这是常态不是异常，用 Result 表达才不会被 try/catch 淹没。
- */
 import type { RawItem, Source } from '../domain/types'
+import type { ProductId, ReleaseScan } from '../domain/product'
 
 export interface FetchContext {
-  /** 当前时间（毫秒），用于相对时间换算 */
+  /** Collection start in milliseconds. */
   now: number
   windowHours: number
   signal?: AbortSignal
+  /** Check official publications from this time, independently of the brief window.
+   * Cursors belong to the adapter. Revisit IDs identify earlier mutable publications. */
+  releaseScan?: { productId: ProductId; since: number; cursor?: string; revisit: string[] }
 }
 
-/** Adapters that filter locally report the parsed count before selection. */
+/** A partial release scan can return usable records and a coverage warning.
+ * Adapters that filter locally report the parsed count before selection. */
 export type FetchResult =
-  | { ok: true; items: RawItem[]; ms: number; parsedCount?: number }
+  | { ok: true; items: RawItem[]; ms: number; parsedCount?: number; releaseScan?: ReleaseScan }
   | { ok: false; error: string; ms: number }
 
 export interface Fetcher {
-  /** 该抓取器处理的 kind */
   readonly kinds: readonly string[]
+  /** Return a failed result on source errors so other sources can continue. */
   fetch(source: Source, ctx: FetchContext): Promise<FetchResult>
 }

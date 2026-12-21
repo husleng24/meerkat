@@ -14,6 +14,8 @@ import { createStore } from '../adapters/store-sqlite/store'
 import { fetchSource } from '../adapters/sources'
 import { summarizeProbe, type ProbeResult } from '../app/source-health'
 import { probeSource } from '../app/run-collect'
+import { productIds } from '../core/domain/product'
+import { previewProduct, productHistory, startProduct } from '../app/product-watch'
 import { isValidSchedule } from '../app/schedule'
 import { addSource, validateSource } from '../app/source-edit'
 import { applyImport, buildPack, parsePack, planImport } from '../app/source-pack'
@@ -192,6 +194,9 @@ const eventWatchTarget = z.object({
   topicId: topicIdSchema
 })
 const startWatchSchema = itemWatchTarget.extend({ watch: watchSchema, allowUncovered: z.boolean().optional() })
+const productTarget = z.object({ productId: z.enum(productIds), topicId: topicIdSchema })
+const startProductSchema = productTarget.extend({ token: z.string().min(1).max(4096) })
+const productPageSchema = z.object({ id: z.string().min(1).max(80), offset: z.number().int().nonnegative() })
 const coverageSchema = z.union([itemWatchTarget, eventWatchTarget.partial({ entityId: true })])
 
 function storyResult<T extends { ok: boolean }>(result: T): T {
@@ -1116,6 +1121,23 @@ export function registerIpc(): void {
     return { ...thread, contextTokens: 0, briefStale: false }
   })
 
+  ipcMain.handle('stories:productPreview', (_e, raw: unknown) => {
+    const input = productTarget.safeParse(raw)
+    if (!input.success) return { error: '请检查产品和主题', sourceName: '', sourceUrl: '', token: '' }
+    return previewProduct(requireStore(), input.data)
+  })
+  ipcMain.handle('stories:startProduct', (_e, raw: unknown) => {
+    const input = startProductSchema.safeParse(raw)
+    if (!input.success) return { ok: false, error: '请重新选择产品和主题' }
+    const result = startProduct(requireStore(), input.data)
+    if (result.ok) broadcast('sources:updated')
+    return storyResult(result)
+  })
+  ipcMain.handle('stories:productHistory', (_e, raw: unknown) => {
+    const input = productPageSchema.safeParse(raw)
+    if (!input.success) return { entries: [], hasMore: false }
+    return productHistory(requireStore(), input.data.id, input.data.offset)
+  })
   ipcMain.handle('stories:coverage', (_e, raw: unknown) => {
     const parsed = coverageSchema.safeParse(raw)
     if (!parsed.success) return null

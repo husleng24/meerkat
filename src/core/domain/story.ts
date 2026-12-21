@@ -56,12 +56,13 @@ export function describeStoryUpdate({ basis, ...update }: StoryUpdate, current: 
 }
 
 /** A watch keeps its identity across pauses and archival. */
-export function sameStoryTarget(story: Story, target: Pick<Story, 'topicId' | 'eventKey' | 'itemId'>): boolean {
+export function sameStoryTarget(story: Story, target: Pick<Story, 'topicId' | 'eventKey' | 'itemId' | 'productId'>): boolean {
   if (story.topicId !== target.topicId) return false
+  if (target.productId || story.productId) return story.productId === target.productId
   if (target.eventKey) return story.eventKey === target.eventKey
   return !!target.itemId && !story.eventKey && story.itemId === target.itemId
 }
 
-export function isCurrentStory(story: Story, target: Pick<Story, 'topicId' | 'eventKey' | 'itemId'>): boolean {
+export function isCurrentStory(story: Story, target: Pick<Story, 'topicId' | 'eventKey' | 'itemId' | 'productId'>): boolean {
   return story.status !== 'archived' && sameStoryTarget(story, target)
 }

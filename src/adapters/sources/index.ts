@@ -1,9 +1,11 @@
 ﻿/**
- * 抓取器注册表：kind → Fetcher。
- * 加一个站点原则上只改 sources.yaml（声明式）；只有结构特殊的才在这里加命令式解析器。
+ * Route by source format. Only an active watch on a matching official feed
+ * requests structured releases. Ordinary feeds and probes keep their own URL.
  */
 import { sourceFormat, type Source } from '../../core/domain/types'
+import { productForSource } from '../../core/domain/product'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
+import { fetchReleases } from './github-releases'
 import { rssFetcher } from './rss'
 import { youtubeFetcher } from './youtube'
 import { arxivFetcher, githubTrendingFetcher, hnFetcher } from './feeds'
@@ -25,6 +27,9 @@ export function fetcherFor(source: Source): Fetcher | undefined {
 }
 
 export async function fetchSource(source: Source, ctx: FetchContext): Promise<FetchResult> {
+  if (ctx.releaseScan && productForSource(source) === ctx.releaseScan.productId) {
+    return fetchReleases(ctx, ctx.releaseScan)
+  }
   const fetcher = fetcherFor(source)
   if (!fetcher) {
     return { ok: false, error: `没有处理 kind=${source.kind} 的抓取器`, ms: 0 }

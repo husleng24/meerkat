@@ -115,6 +115,9 @@ const api = {
   },
 
   stories: {
+    productPreview: (input) => ipcRenderer.invoke('stories:productPreview', input),
+    startProduct: (input) => ipcRenderer.invoke('stories:startProduct', input),
+    productHistory: (input) => ipcRenderer.invoke('stories:productHistory', input),
     coverage: (input) => ipcRenderer.invoke('stories:coverage', input),
     start: (input) => ipcRenderer.invoke('stories:start', input),
     configure: (input) => ipcRenderer.invoke('stories:configure', input),

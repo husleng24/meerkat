@@ -764,6 +764,33 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE story_updates ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK(pending IN (0,1));
       CREATE INDEX idx_story_updates_pending ON story_updates(story_id, batch_id) WHERE pending = 1;
     `
+  },
+  {
+    version: 35,
+    name: 'product_release_watches',
+    up: `
+      ALTER TABLE stories ADD COLUMN product_id TEXT
+        CHECK (product_id IS NULL OR (item_id IS NULL AND event_key IS NULL));
+      CREATE UNIQUE INDEX idx_stories_current_product ON stories(topic_id, product_id)
+        WHERE product_id IS NOT NULL AND status <> 'archived';
+
+      -- Coverage belongs to the official repository. Read state remains per watch in story_updates.
+      CREATE TABLE release_scans (
+        product_id TEXT PRIMARY KEY,
+        batch_id INTEGER NOT NULL,
+        observed_at INTEGER NOT NULL,
+        status_json TEXT NOT NULL
+      );
+      CREATE TABLE release_observations (
+        id INTEGER PRIMARY KEY,
+        product_id TEXT NOT NULL REFERENCES release_scans(product_id),
+        record_json TEXT NOT NULL,
+        release_id TEXT GENERATED ALWAYS AS (record_json->>'releaseId') VIRTUAL NOT NULL,
+        observed_at INTEGER NOT NULL,
+        last_observed_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_release_observations_record ON release_observations(product_id, release_id);
+    `
   }
 ]
 

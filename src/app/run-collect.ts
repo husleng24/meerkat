@@ -8,6 +8,8 @@ import type { BriefSourceStats } from './compose-brief'
 import { RunCancelledError } from './run-cancel'
 import { reconcileReleaseHistory } from './release-history'
 import { assessFetch } from './source-health'
+import { releaseRequest } from './product-check'
+import { productForSource, type ProductId } from '../core/domain/product'
 
 export interface CollectDeps {
   store: Store
@@ -106,7 +108,25 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
   store.runs.start({ id: runId, startedAt: started, nSources: sources.length, nRaw: 0, nKept: 0 })
 
   const responses: SourceResponse[] = []
+  const scans = new Map<ProductId, Promise<FetchResult>>()
   let cursor = 0
+
+  // Legacy imports can point several local subscriptions at the same repository.
+  // Fetch the widest brief window once. Each source retains its own filter and health.
+  function collectSource(source: Source) {
+    const context = { now: opts.now, windowHours: opts.windowHours, signal: opts.signal }
+    const productId = productForSource(source)
+    if (!productId) return fetchReport(deps, source, context)
+    const pending = scans.get(productId)
+    if (pending) return pending
+    const aliases = sources.filter(s => productForSource(s) === productId)
+    const releaseScan = releaseRequest(store, productId, aliases)
+    if (!releaseScan) return fetchReport(deps, source, context)
+    const windowHours = Math.max(...aliases.map(s => s.windowHours ?? opts.windowHours))
+    const request = fetchReport(deps, { ...source, windowHours }, { ...context, releaseScan })
+    scans.set(productId, request)
+    return request
+  }
 
   const worker = async (): Promise<void> => {
     for (;;) {
@@ -114,9 +134,7 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
       const i = cursor++
       if (i >= sources.length) return
       const source = sources[i]!
-      const result = await fetchReport(deps, source, {
-        now: opts.now, windowHours: opts.windowHours, ...(opts.signal ? { signal: opts.signal } : {})
-      })
+      const result = await collectSource(source)
       if (opts.signal?.aborted) return
       const current = currentSource(store, source)
       responses.push({ source, result, observedAt: clock(), ...(current ? { atReceipt: current } : {}) })
@@ -148,7 +166,13 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
     const stats: BriefSourceStats[] = []
     for (const response of responses) {
       const { source, result } = recordFetch(store, response)
-      if (result.ok) batches.push({ source, items: result.items, observedAt: response.observedAt })
+      if (result.ok) {
+        const product = result.releaseScan && productForSource(source)
+        if (product && result.releaseScan) {
+          store.stories.recordReleases(product, result.releaseScan, started, response.observedAt)
+        }
+        batches.push({ source, items: result.items, observedAt: response.observedAt })
+      }
       stats.push({
         sourceId: source.id, name: source.name, ok: result.ok,
         n: result.ok ? result.items.length : 0, note: result.ok ? '' : result.error.slice(0, 80)

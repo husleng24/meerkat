@@ -67,7 +67,10 @@ export function runStoriesAfterCollect(store: Store, batch: StoryBatch): StoryRu
   try {
     results = refreshStories(store, batch)
   } catch (error) {
-    if (error instanceof StoryRefreshFailure) publish(error.committed)
+    if (error instanceof StoryRefreshFailure) {
+      if (error.committed.length) publish(error.committed)
+      else broadcast('stories:updated')
+    }
     throw error
   }
   publish(results)

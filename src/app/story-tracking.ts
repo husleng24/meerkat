@@ -9,7 +9,7 @@ import { enabledTopicSources, isCurrentStory } from '../core/domain/story'
 import { prepareStoryBatch, type StoryBatch } from './story-batch'
 import { extractKeywords } from './event-timeline'
 import { cleanAliases } from './aliases'
-import { watchCheck, watchTopicError } from './story-coverage'
+import { watchTopicError } from './story-coverage'
 import { recordReminder, STALE_AFTER_MISSES, type StoryChanges, type StoryReminder } from './story-reminder'
 
 export { STALE_AFTER_MISSES, type StoryBatch }
@@ -45,7 +45,7 @@ export function createStoryFromItem(
   return story
 }
 
-type Target = Pick<Story, 'topicId' | 'itemId' | 'eventKey'>
+type Target = Pick<Story, 'topicId' | 'itemId' | 'eventKey' | 'productId'>
 
 function commentThread(store: Store, { topicId, itemId, eventKey }: Target) {
   if (eventKey) return store.chat.findByEvent(topicId, eventKey)
@@ -75,6 +75,7 @@ function watchError(store: Store, target: Target, watch: StoryWatch): string | u
 export function configureWatch(store: Store, id: string, watch: StoryWatch) {
   const story = store.stories.get(id)
   if (!story || story.status === 'archived') return { ok: false, error: '跟踪不存在或已结束' }
+  if (story.productId) return { ok: false, error: '产品跟踪仅核对正式发布与更正' }
   const error = watchError(store, story, watch)
   if (error) return { ok: false, error }
   store.transaction(() => {
@@ -150,10 +151,9 @@ export function refreshStories(store: Store, batch: StoryBatch): StoryRefresh[] 
   const recordMatches = prepareStoryBatch(store, batch)
 
   function save(story: Story): StoryRefresh {
-    const { added, updates, outcome } = recordMatches(story)
-    const result = story.watch ? watchCheck(store, story, batch, outcome) : undefined
+    const { added, updates, ...result } = recordMatches(story)
     for (const update of updates) {
-      update.basis = result?.check.basis
+      update.basis = result.check?.basis
       store.stories.addUpdate(update)
     }
     const missCount = story.watch || added.length ? 0 : story.missCount + 1
@@ -170,6 +170,21 @@ export function refreshStories(store: Store, batch: StoryBatch): StoryRefresh[] 
       committed.push(store.transaction(() => save(story)))
     } catch (error) {
       failures.push(error)
+      // Report the rollback without consuming this batch. A retry can still commit it.
+      if (!story.watch) continue
+      try {
+        store.stories.update(story.id, {
+          coverageWarning: '本轮跟踪结果未能保存，检查尚未完成',
+          check: {
+            basis: story.check?.basis ?? store.stories.basis(story.id),
+            at: observedAt, verifiedAt: story.check?.verifiedAt, outcome: 'unverified',
+            covered: 0, total: story.productId ? 1 : story.check?.total ?? 0
+          },
+          updatedAt: observedAt
+        })
+      } catch (writeError) {
+        failures.push(writeError)
+      }
     }
   }
   if (failures.length) throw new StoryRefreshFailure(committed, failures)
@@ -197,7 +212,7 @@ export function setStoryStatus(store: Store, id: string, status: Story['status']
   if (resume && currentStory(store, story)) return undefined
   const now = Date.now()
   return store.transaction(() => {
-    if (resume && story.watch) captureMissingBaselines(store, id, targetItemIds(story), now)
+    if (resume && story.watch && !story.productId) captureMissingBaselines(store, id, targetItemIds(story), now)
     store.stories.update(id, {
       status,
       ...(resume && (story.itemId || story.eventKey) ? { threadId: commentThread(store, story)?.id } : {}),

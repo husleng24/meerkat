@@ -12,6 +12,8 @@ import type { AddSourceResult, NewSourceInput } from '../../../app/source-edit'
 import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
 import type { StorySummary } from '../../../core/ports/store'
 import type { PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../../../core/domain/story'
+import type { ProductHistoryEntry, ProductPreview } from '../../../core/domain/product'
+import type { ProductTarget } from '../../../app/product-watch'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
 export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
 import type { PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
@@ -178,6 +180,11 @@ export interface WatchCoverage {
 export type WatchTarget = { topicId: string; itemId: string } | { topicId: string; key: string; entityId?: string }
 
 export interface StoriesBridge {
+  productPreview: (input: ProductTarget) => Promise<ProductPreview>
+  startProduct: (input: ProductTarget & { token: string }) => Promise<
+    { ok: true; storyId: string; title: string } | { ok: false; error: string }
+  >
+  productHistory: (input: { id: string; offset: number }) => Promise<{ entries: ProductHistoryEntry[]; hasMore: boolean }>
   coverage: (input: WatchTarget) => Promise<WatchCoverage | null>
   start: (input: { itemId: string; topicId: string; watch: StoryWatch; allowUncovered?: boolean }) => Promise<WatchResult>
   configure: (input: { id: string; watch: StoryWatch }) => Promise<WatchResult>

@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserWindow, dialog } from 'electron'
 import Database from 'better-sqlite3'
 import { LATEST_VERSION } from '../src/adapters/store-sqlite/schema'
+import { MAX_TOPIC_SOURCES } from '../src/app/topics'
+import type { ProductHistoryEntry, ProductPreview, ReleaseRecord } from '../src/core/domain/product'
+import type { Source } from '../src/core/domain/types'
 
 /**
  * IPC 边界测试。
@@ -902,6 +905,173 @@ describe('IPC：运行状态', () => {
     } finally {
       resetRunControl()
     }
+  })
+})
+
+describe('IPC：产品跟踪', () => {
+  const target = { productId: 'codex-cli', topicId: 'product-dev' } as const
+  const official = 'https://github.com/openai/codex/releases.atom'
+  const imported: Source = {
+    id: 'user-feed', name: '自订发布源', url: official, kind: 'rss', tier: 2, bucketHint: 'agent',
+    enabled: false, windowHours: 96, failStreak: 0
+  }
+  const preview = (): ProductPreview => call('stories:productPreview', target)
+  const start = (token: string) => call('stories:startProduct', { ...target, token })
+
+  // Release evidence is shared across topics. Isolate the whole repository history per test.
+  beforeEach(() => {
+    closeStore()
+    const store = initStore(':memory:')
+    store.topics.upsert({ ...store.topics.get('ai')!, id: target.topicId, name: '开发工具', enabled: false })
+  })
+  afterAll(() => {
+    closeStore()
+    initStore(join(dir, 'test.db'))
+  })
+
+  it('拒绝非法产品、主题和确认参数，不能跨产品或主题复用确认', () => {
+    const { sources, topics, stories } = getStore()!
+    const before = sources.list()
+    const { token } = preview()
+    for (const input of [null, { ...target, productId: 'openai' }, { ...target, topicId: '' }]) {
+      expect(call('stories:productPreview', input)).toMatchObject({ error: expect.any(String), token: '' })
+      expect(call('stories:startProduct', { ...input, token })).toMatchObject({ ok: false })
+    }
+    for (const value of [undefined, '', 1, 'x'.repeat(4097)]) {
+      expect(call('stories:startProduct', { ...target, token: value })).toMatchObject({ ok: false })
+    }
+    for (const change of [{ productId: 'claude-code' }, { topicId: 'ai' }, { topicId: 'missing' }]) {
+      expect(call('stories:startProduct', { ...target, ...change, token })).toMatchObject({ ok: false })
+    }
+    expect(sources.list()).toEqual(before)
+    expect(topics.sourceIds(target.topicId)).toEqual([])
+    expect(stories.list()).toEqual([])
+  })
+
+  it('预览不写入，确认后只增补官方源，保留原有同 ID 来源与手动采集偏好', () => {
+    const { sources, topics, stories } = getStore()!
+    const id = 'github-com-openai'
+    sources.upsert({ ...imported, id, url: 'https://example.org/feed', enabled: true })
+    topics.addSource(target.topicId, id)
+    const original = sources.list()
+    const ai = topics.sourceIds('ai')
+    const plan = preview()
+    expect(plan).toMatchObject({ sourceUrl: official, change: expect.stringContaining('添加官方发布源') })
+    expect(sources.list()).toEqual(original)
+    expect(topics.sourceIds(target.topicId)).toEqual([id])
+    expect(stories.list()).toEqual([])
+    const result = start(plan.token)
+    expect(result).toMatchObject({ ok: true, title: 'Codex CLI' })
+    const added = sources.list().find(s => s.url === official)!
+    expect(added).toMatchObject({ kind: 'atom', enabled: true })
+    expect(sources.list().filter(s => s.id !== added.id)).toEqual(original)
+    expect(topics.sourceIds(target.topicId).sort()).toEqual([id, added.id].sort())
+    expect(topics.sourceIds('ai')).toEqual(ai)
+    expect(topics.get(target.topicId)?.enabled).toBe(false)
+    expect(call('stories:list')).toMatchObject([{ ...target, id: result.storyId, pendingCount: 0 }])
+  })
+
+  it('来源变更后拒绝旧确认，重新确认才启用共享来源，健康检查不改变用户选择', () => {
+    const { sources, topics, stories } = getStore()!
+    sources.upsert(imported)
+    topics.addSource('ai', imported.id)
+    const plan = preview()
+    expect(plan.change).toContain('影响所有订阅它的主题')
+    const renamed = { ...imported, name: '已改名的发布源' }
+    sources.upsert(renamed)
+    expect(start(plan.token)).toMatchObject({ ok: false, error: expect.stringContaining('重新预览') })
+    expect(sources.get(imported.id)).toMatchObject(renamed)
+    expect(topics.sourceIds(target.topicId)).toEqual([])
+    expect(stories.list()).toEqual([])
+    const current = preview()
+    sources.recordSuccess(imported.id, 3, 20, 1234)
+    expect(start(current.token)).toMatchObject({ ok: true })
+    expect(sources.get(imported.id)).toMatchObject({ ...renamed, enabled: true, lastOkAt: 1234 })
+    expect(topics.sourceIds('ai')).toContain(imported.id)
+    expect(topics.sourceIds(target.topicId)).toEqual([imported.id])
+    expect(sources.list().filter(s => s.url === official)).toHaveLength(1)
+  })
+
+  it('重复发起保留暂停，其他主题独立开启，普通跟踪入口不能更改产品提醒规则', () => {
+    const { sources, stories } = getStore()!
+    const { token } = preview()
+    const { storyId: id } = start(token)
+    expect(call('stories:setStatus', { id, status: 'paused' })).toMatchObject({ ...target, status: 'paused' })
+    expect(preview().storyId).toBe(id)
+    expect(start(token)).toMatchObject({ ok: true, storyId: id })
+    expect(call('stories:configure', { id, watch: { mode: 'weekly' } })).toMatchObject({ ok: false })
+    expect(call('stories:configure', { id, watch: { mode: 'condition', condition: '正式发布' } })).toMatchObject({ ok: false })
+    const other = { ...target, topicId: 'ai' }
+    const plan = call('stories:productPreview', other)
+    const second = call('stories:startProduct', { ...other, token: plan.token })
+    expect(second.ok).toBe(true)
+    expect(second.storyId).not.toBe(id)
+    expect(stories.get(second.storyId)).toMatchObject({ ...other, status: 'active' })
+    expect(stories.get(id)).toMatchObject({ ...target, status: 'paused', watch: { mode: 'progress' } })
+    expect(stories.list()).toHaveLength(2)
+    expect(sources.list().filter(s => s.url === official)).toHaveLength(1)
+  })
+
+  it('确认时重新检查主题容量，不提前启用来源，已订阅的来源不额外占名额', () => {
+    const { sources, topics, stories } = getStore()!
+    sources.upsert(imported)
+    const { token } = preview()
+    const entries = Array.from({ length: MAX_TOPIC_SOURCES }, (_, index) => ({
+      ...imported, id: 'feed-' + index, url: 'https://example.org/feed/' + index, enabled: true
+    }))
+    sources.upsertMany(entries)
+    topics.setSources(target.topicId, entries.map(s => s.id))
+    expect(preview().error).toContain('上限')
+    expect(start(token)).toMatchObject({ ok: false, error: expect.stringContaining('上限') })
+    expect(sources.get(imported.id)?.enabled).toBe(false)
+    expect(stories.list()).toEqual([])
+    topics.removeSource(target.topicId, entries[0]!.id)
+    topics.addSource(target.topicId, imported.id)
+    const current = preview()
+    expect(current.error).toBeUndefined()
+    expect(start(current.token)).toMatchObject({ ok: true })
+    expect(topics.sourceIds(target.topicId)).toHaveLength(MAX_TOPIC_SOURCES)
+    expect(sources.get(imported.id)?.enabled).toBe(true)
+  })
+
+  it('跟踪保存失败时回滚新增来源和主题归属，允许用原确认重试', () => {
+    const { sources, topics, stories } = getStore()!
+    const before = sources.list()
+    const { token } = preview()
+    const write = vi.spyOn(stories, 'create').mockImplementationOnce(() => { throw new Error('写入失败') })
+    try {
+      expect(start(token)).toMatchObject({ ok: false, error: expect.any(String) })
+      expect(sources.list()).toEqual(before)
+      expect(topics.sourceIds(target.topicId)).toEqual([])
+      expect(stories.list()).toEqual([])
+      expect(start(token)).toMatchObject({ ok: true })
+    } finally {
+      write.mockRestore()
+    }
+  })
+
+  it('按发布时间分页查阅产品历史，旧版可预览但不会补发，非法分页不返回记录', () => {
+    const { stories } = getStore()!
+    const records = Array.from({ length: 11 }, (_, index): ReleaseRecord => {
+      const tag = 'rust-v1.2.' + index
+      return {
+        releaseId: String(index + 1), tag, title: tag, phase: 'stable', summary: 'Changes',
+        url: 'https://github.com/openai/codex/releases/tag/' + tag, publishedAt: index + 1
+      }
+    })
+    stories.recordReleases(target.productId, { records }, 1, 20)
+    const plan = preview()
+    expect(plan.sample).toMatchObject({ tag: 'rust-v1.2.10', label: '仅历史' })
+    const { storyId: id } = start(plan.token)
+    const page = (offset: unknown) => call('stories:productHistory', { id, offset })
+    const first = page(0)
+    expect(first.hasMore).toBe(true)
+    expect(first.entries.map((e: ProductHistoryEntry) => e.tag)).toEqual(records.slice(1).reverse().map(r => r.tag))
+    expect(page(10)).toMatchObject({ entries: [{ tag: records[0]!.tag }], hasMore: false })
+    for (const offset of [11, -1, 0.5, '0', undefined]) expect(page(offset)).toEqual({ entries: [], hasMore: false })
+    expect(call('stories:productHistory', { id: 'missing', offset: 0 })).toEqual({ entries: [], hasMore: false })
+    expect(stories.updates(id)).toEqual([])
+    expect(stories.releaseStatus(target.productId)).toEqual({ batchId: 1, observedAt: 20 })
   })
 })
 

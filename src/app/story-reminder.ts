@@ -60,6 +60,9 @@ export function recordReminder(store: Store, result: StoryChanges, batchStart: n
   if (review) return { storyId, threadId, title: '还在跟踪这件事吗？', body, review }
   const latest = updates.at(-1)
   if (!latest) return { storyId, threadId, title: 'Meerkat 跟踪更新', body }
-  const { batchId, at, evidence: { itemId, title } } = latest
-  return { storyId, threadId, title: 'Meerkat · ' + latest.reason, body: title, notice: { storyId, batchId, at, itemId, title } }
+  const { batchId, at, evidence: { itemId } } = latest
+  const combined = story.productId && updates.length > 1
+  const title = combined ? body : latest.evidence.title
+  return { storyId, threadId, title: combined ? 'Meerkat · 产品更新' : 'Meerkat · ' + latest.reason,
+    body: title, notice: { storyId, batchId, at, itemId, title } }
 }

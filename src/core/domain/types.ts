@@ -3,6 +3,8 @@
  * 这些形状是本系统的稳定核心（见 ARCHITECTURE.md §一），改动需付迁移成本。
  */
 
+import type { ProductId, ReleaseObservation } from './product'
+
 /** 九个板块，顺序即简报中的呈现顺序 */
 export const BUCKETS = [
   'product',
@@ -366,6 +368,7 @@ export interface StoryWatch {
 /** Immutable report as seen by a watch. Publication time may be unknown. */
 export interface StoryEvidence {
   itemId: string
+  release?: ReleaseObservation
   sourceId?: string
   originSourceId?: string
   publishedAt?: number
@@ -428,6 +431,7 @@ export interface ItemOrigins {
 /** 持续跟踪的事件 */
 export interface Story {
   id: string
+  productId?: ProductId
   title: string
   /** 原始事件描述（通常是条目标题） */
   query: string

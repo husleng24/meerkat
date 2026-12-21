@@ -310,7 +310,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
                     : nav === 'timeline'
                       ? '按日期回看'
                       : nav === 'stories'
-                        ? '持续关注的事件'
+                        ? '持续关注的产品和事件'
                         : nav === 'videos'
                           ? '指定博主，选一期生成解读'
                           : nav === 'review'
@@ -460,6 +460,13 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           {nav === 'stories' && (
             <StoriesPage
               sources={sourceState.sources}
+              topics={topics}
+              activeTopic={activeId}
+              onOpenProduct={id => {
+                openStory(id)
+                reloadTopics()
+                void sourceState.reload()
+              }}
               focusStory={focusStory}
               onOpen={(story) => {
                 const { eventKey, itemId, title, topicId } = story

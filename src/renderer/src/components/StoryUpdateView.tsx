@@ -1,4 +1,5 @@
-import type { StoryUpdateInfo } from '../../../core/domain/story'
+import { useState } from 'react'
+import { storyUpdateKey, type StoryUpdateInfo } from '../../../core/domain/story'
 
 const labels = { progress: '实质进展', condition: '符合条件', counter: '可能的反证', correction: '报道更正' }
 export const storyTime = new Intl.DateTimeFormat('zh-CN', {
@@ -6,6 +7,22 @@ export const storyTime = new Intl.DateTimeFormat('zh-CN', {
 })
 
 const status = { changed: '依据已更改', deleted: '原判断已删除', unknown: '当时的依据未记录' }
+const published = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
+})
+
+function ReleaseNotes({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false)
+  if (text.length <= 160 && text.split('\n', 4).length < 4) return <p>{text}</p>
+  return (
+    <div>
+      <p className={expanded ? 'max-h-64 overflow-auto whitespace-pre-wrap' : 'line-clamp-3'}>{text}</p>
+      <button className="text-accent hover:underline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? '收起发布说明' : '展开发布说明'}
+      </button>
+    </div>
+  )
+}
 
 export function EvidenceSource({ url, sourceName }: { url: string; sourceName: string }) {
   return /^https?:\/\//i.test(url) ? (
@@ -18,17 +35,28 @@ export function EvidenceSource({ url, sourceName }: { url: string; sourceName: s
 /** Keep historical evidence separate from today's interpretation on both surfaces. */
 export function StoryUpdateView({ update }: { update: StoryUpdateInfo }): React.JSX.Element {
   const { evidence, previous, reason } = update
+  const product = !!evidence.release
+  const correction = product && update.kind === 'correction'
+  const label = product ? (correction ? '发布更正' : '正式发布') : labels[update.kind]
   return (
     <div className="mt-2 break-words rounded-lg bg-cream/40 px-3 py-2.5 text-[11.5px] leading-5 text-ink-2">
       <div className="mb-1 flex flex-wrap items-center gap-x-2 text-[10.5px]">
-        <span className="font-semibold text-accent">{labels[update.kind]}</span>
-        <span>{storyTime.format(update.at)}</span>
+        <span className="font-semibold text-accent">{label}</span>
+        <span>{product && '发现于 '}{storyTime.format(update.at)}</span>
+        {product && evidence.publishedAt !== undefined && (
+          <span>{correction ? '原文发布于 ' : '发布于 '}{published.format(evidence.publishedAt)}</span>
+        )}
         {update.basisStatus && <span className="text-amber-800">{status[update.basisStatus]}</span>}
         <span className="ml-auto"><EvidenceSource {...evidence} /></span>
       </div>
       {previous && <p>此前 · {previous}</p>}
-      <p className="font-medium text-ink">{update.basisStatus ? '当时报道' : '现在'} · {evidence.title}</p>
-      {evidence.summary && evidence.summary !== evidence.title && <p>{evidence.summary}</p>}
+      {correction && update.subject?.version && <p className="font-medium text-ink">更正对象 · {update.subject.version}</p>}
+      {(!correction || evidence.release?.tag !== update.subject?.version) && (
+        <p className="font-medium text-ink">{correction ? '更正来源' : update.basisStatus ? '当时报道' : '现在'} · {evidence.title}</p>
+      )}
+      {evidence.summary && evidence.summary !== evidence.title && (
+        product ? <ReleaseNotes key={storyUpdateKey(update)} text={evidence.summary} /> : <p>{evidence.summary}</p>
+      )}
       <p className="mt-1 border-t border-rule pt-1">提醒原因 · {reason}</p>
     </div>
   )

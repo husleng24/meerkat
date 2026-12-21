@@ -1,13 +1,5 @@
-/**
- * HTTP 客户端。
- *
- * 用 undici 的 `fetch` 而不是 `request`：
- *  - `request` 不支持 maxRedirections（会直接抛 "use the redirect interceptor"），
- *    而 arXiv 的 http:// 会 301，实测因此拿到空 body
- *  - `fetch` 默认跟随重定向并自动解压，少两类踩坑
- *
- * 退避策略来自实测：Reddit 对同 IP 连发 429，Substack 偶发 SSL 异常。
- */
+/** Most feeds need automatic redirects and decompression. Official repository
+ * checks explicitly reject redirects to avoid silently changing the source. */
 import { Agent, fetch } from 'undici'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -18,7 +10,10 @@ export interface HttpOptions {
   timeoutMs?: number
   retries?: number
   headers?: Record<string, string>
-  /** 证书异常的源（如 substack）：跳过校验 */
+  /** Cap decoded content even when the server compresses or streams the response. */
+  maxBytes?: number
+  redirect?: 'follow' | 'error'
+  /** Only for sources explicitly configured to skip certificate verification. */
   insecure?: boolean
   signal?: AbortSignal
 }
@@ -27,13 +22,10 @@ export interface HttpResponse {
   status: number
   body: string
   contentType: string
+  link?: string
 }
 
-/**
- * 按 host 串行限速。
- * 实测：两个 reddit 子版并发请求会双双 429，即使各自先 sleep 也没用——
- * 因为它们会同时结束 sleep、同时发车。必须在客户端按 host 排队。
- */
+// Reserve a slot before waiting so concurrent feeds on one host cannot all start together.
 const HOST_GAP_MS = 1800
 const hostNextAt = new Map<string, number>()
 
@@ -51,7 +43,7 @@ async function throttle(url: string, signal?: AbortSignal): Promise<void> {
   if (wait > 0) await sleep(wait, undefined, { signal })
 }
 
-/** 每个 insecure 源一个短命 Agent，用完即弃，避免污染全局连接池 */
+// Keep opt-in insecure requests out of the default connection pool.
 const insecureAgent = new Agent({ connect: { rejectUnauthorized: false } })
 
 export async function httpGet(url: string, opts: HttpOptions = {}): Promise<HttpResponse> {
@@ -68,7 +60,7 @@ export async function httpGet(url: string, opts: HttpOptions = {}): Promise<Http
     try {
       const res = await fetch(url, {
         method: 'GET',
-        redirect: 'follow',
+        redirect: opts.redirect ?? 'follow',
         signal,
         headers: {
           'user-agent': UA,
@@ -88,8 +80,9 @@ export async function httpGet(url: string, opts: HttpOptions = {}): Promise<Http
         throw new Error(`HTTP ${res.status} ${url}`)
       }
 
-      const body = await res.text()
-      return { status: res.status, body, contentType: res.headers.get('content-type') ?? '' }
+      const body = opts.maxBytes === undefined ? await res.text() : await boundedText(res, opts.maxBytes)
+      const link = res.headers.get('link')
+      return { status: res.status, body, contentType: res.headers.get('content-type') ?? '', ...(link && { link }) }
     } catch (e) {
       opts.signal?.throwIfAborted()
       lastError = e instanceof Error ? e.message : String(e)
@@ -99,7 +92,19 @@ export async function httpGet(url: string, opts: HttpOptions = {}): Promise<Http
   throw new Error(lastError)
 }
 
-/** JSON 便捷读取 */
+async function boundedText(response: Awaited<ReturnType<typeof fetch>>, maxBytes: number): Promise<string> {
+  if (!response.body) return ''
+  const decoder = new TextDecoder()
+  let text = ''
+  let size = 0
+  for await (const chunk of response.body) {
+    size += chunk.byteLength
+    if (size > maxBytes) throw new Error('响应内容超出大小限制')
+    text += decoder.decode(chunk, { stream: true })
+  }
+  return text + decoder.decode()
+}
+
 export async function httpGetJson<T>(url: string, opts: HttpOptions = {}): Promise<T> {
   const res = await httpGet(url, { ...opts, headers: { accept: 'application/json', ...opts.headers } })
   return JSON.parse(res.body) as T

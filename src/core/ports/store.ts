@@ -10,6 +10,7 @@ import type {
 } from '../domain/types'
 import type { PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../domain/story'
 import type { Fact } from '../domain/story-claim'
+import type { ProductId, ReleaseObservation, ReleaseScan } from '../domain/product'
 
 export interface SourceRemovalImpact {
   items: number
@@ -162,6 +163,11 @@ export interface StorySummary extends Story {
   latestEvent?: { title: string; date: string }
 }
 
+export interface ReleaseStatus extends Omit<ReleaseScan, 'records'> {
+  batchId: number
+  observedAt: number
+}
+
 export interface StoryStore {
   /** Capture the current trigger revisions without any private text. */
   basis(id: string): StoryBasis
@@ -177,6 +183,14 @@ export interface StoryStore {
   list(status?: Story['status']): Story[]
   byThread(threadId: string): Story | undefined
   update(id: string, patch: StoryPatch): void
+  /** Commit one state per release ID with the scan status. A stale or repeated batch returns false. */
+  recordReleases(productId: ProductId, scan: ReleaseScan, batchId: number, observedAt: number): boolean
+  /** The latest accepted scan, including outstanding gaps even when it delivered no records. */
+  releaseStatus(productId: ProductId): ReleaseStatus | undefined
+  /** One observation interval per consecutive release state, oldest first, shared across topics. */
+  releaseHistory(productId: ProductId): ReleaseObservation[]
+  /** Immediate releases and corrections in commit order. Acknowledging an update retains it here. */
+  releaseUpdates(storyId: string): StoryUpdate[]
   /** 已经挂到这条 story 上的条目 id */
   itemIds(storyId: string): string[]
   /** 最新挂上来的素材（跟踪页"最近进展"用） */

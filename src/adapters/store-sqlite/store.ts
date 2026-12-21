@@ -2,7 +2,8 @@ import type { DB } from './db'
 import { openDatabase, schemaVersion } from './db'
 import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
 import { entityMatcher } from '../../core/domain/entity'
-import type { ReviewedDecision, StorySummary } from '../../core/ports/store'
+import type { ReleaseStatus, ReviewedDecision, StorySummary } from '../../core/ports/store'
+import type { ProductId, ReleaseObservation, ReleaseRecord, ReleaseScan } from '../../core/domain/product'
 import { basisStatus, comparisonKey, describeStoryUpdate, factIndex, storyChangeKey, type StoryUpdateId } from '../../core/domain/story'
 import { inspect } from '../../core/domain/story-claim'
 import type {
@@ -54,7 +55,7 @@ interface ChatThreadRow {
 }
 interface StoryRow extends BasisRow {
   id: string; title: string; query: string; aliases_json: string
-  event_key: string | null; members_json: string | null
+  event_key: string | null; product_id: ProductId | null; members_json: string | null
   watch_json: string | null; coverage_warning: string | null; check_json: string | null
   topic_id: string; item_id: string | null; thread_id: string | null
   status: string; miss_count: number; last_match_at: number | null
@@ -208,6 +209,7 @@ const toStory = (r: StoryRow): Story => ({
   ...(r.item_id !== null ? { itemId: r.item_id } : {}),
   ...(r.thread_id !== null ? { threadId: r.thread_id } : {}),
   ...(r.event_key !== null ? { eventKey: r.event_key } : {}),
+  ...(r.product_id !== null ? { productId: r.product_id } : {}),
   ...(r.members_json ? { members: JSON.parse(r.members_json) as Story['members'] } : {}),
   ...(r.watch_json ? { watch: JSON.parse(r.watch_json) as Story['watch'] } : {}),
   check: currentCheck(r),
@@ -1226,6 +1228,11 @@ const latestTimeline = `JOIN chat_messages m ON m.rowid = (
   ORDER BY created_at DESC, rowid DESC LIMIT 1
 )`
 
+function sameReleaseState(a: ReleaseRecord, b: ReleaseRecord): boolean {
+  return a.tag === b.tag && a.phase === b.phase && a.publishedAt === b.publishedAt &&
+    a.title === b.title && a.summary === b.summary && a.url === b.url
+}
+
 class SqliteStoryStore implements StoryStore {
   constructor(private db: DB) {}
   basis(id: string): StoryBasis {
@@ -1292,9 +1299,9 @@ class SqliteStoryStore implements StoryStore {
     this.db
       .prepare(
         `INSERT INTO stories
-         (id,title,query,aliases_json,topic_id,item_id,thread_id,event_key,members_json,watch_json,coverage_warning,check_json,
+         (id,title,query,aliases_json,topic_id,item_id,thread_id,event_key,product_id,members_json,watch_json,coverage_warning,check_json,
           status,miss_count,last_match_at,last_prompt_at,created_at,updated_at)
-         VALUES (@id,@title,@query,@aliases_json,@topic_id,@item_id,@thread_id,@event_key,@members,@watch_json,@coverage_warning,@check_json,
+         VALUES (@id,@title,@query,@aliases_json,@topic_id,@item_id,@thread_id,@event_key,@product_id,@members,@watch_json,@coverage_warning,@check_json,
           @status,@miss_count,@last_match_at,@last_prompt_at,@created_at,@updated_at)`
       )
       .run({
@@ -1306,6 +1313,7 @@ class SqliteStoryStore implements StoryStore {
         item_id: story.itemId ?? null,
         thread_id: story.threadId ?? null,
         event_key: story.eventKey ?? null,
+        product_id: story.productId ?? null,
         members: story.members ? JSON.stringify(story.members) : null,
         watch_json: story.watch ? JSON.stringify(story.watch) : null,
         coverage_warning: story.coverageWarning || null,
@@ -1363,6 +1371,63 @@ class SqliteStoryStore implements StoryStore {
       check: patch.check ? JSON.stringify(patch.check) : null,
       warning: patch.coverageWarning ?? null, updatedAt: patch.updatedAt ?? Date.now()
     })
+  }
+  recordReleases(productId: ProductId, { records, ...status }: ReleaseScan, batchId: number, observedAt: number): boolean {
+    return this.db.transaction(() => {
+      const accepted = this.db.prepare(`
+        INSERT INTO release_scans(product_id, batch_id, observed_at, status_json) VALUES (?, ?, ?, ?)
+        ON CONFLICT(product_id) DO UPDATE SET batch_id = excluded.batch_id, observed_at = excluded.observed_at,
+          status_json = excluded.status_json
+        WHERE excluded.batch_id > release_scans.batch_id AND excluded.observed_at >= release_scans.observed_at
+      `).run(productId, batchId, observedAt, JSON.stringify(status))
+      if (!accepted.changes) return false
+
+      // A promotion can retain the preview date, so keep both endpoints of each observed state.
+      const latest = this.db.prepare(`
+        SELECT id, record_json FROM release_observations
+        WHERE product_id = ? AND release_id = ? ORDER BY id DESC LIMIT 1
+      `)
+      const insert = this.db.prepare(`
+        INSERT INTO release_observations(product_id, record_json, observed_at, last_observed_at) VALUES (?, ?, ?, ?)
+      `)
+      const extend = this.db.prepare('UPDATE release_observations SET record_json = ?, last_observed_at = ? WHERE id = ?')
+      for (const record of records) {
+        const row = latest.get(productId, record.releaseId) as { id: number; record_json: string } | undefined
+        if (row) {
+          const previous = JSON.parse(row.record_json) as ReleaseRecord
+          if (previous.revisedAt !== undefined && record.revisedAt !== undefined && record.revisedAt < previous.revisedAt) continue
+          if (sameReleaseState(previous, record)) {
+            extend.run(record.revisedAt === undefined ? row.record_json : JSON.stringify(record), observedAt, row.id)
+            continue
+          }
+        }
+        insert.run(productId, JSON.stringify(record), observedAt, observedAt)
+      }
+      return true
+    })()
+  }
+  releaseStatus(productId: ProductId): ReleaseStatus | undefined {
+    const row = this.db.prepare(`
+      SELECT batch_id, observed_at, status_json FROM release_scans WHERE product_id = ?
+    `).get(productId) as { batch_id: number; observed_at: number; status_json: string } | undefined
+    return row && { ...JSON.parse(row.status_json), batchId: row.batch_id, observedAt: row.observed_at }
+  }
+  releaseHistory(productId: ProductId): ReleaseObservation[] {
+    const rows = this.db.prepare(`
+      SELECT record_json, observed_at, last_observed_at FROM release_observations WHERE product_id = ? ORDER BY id
+    `).all(productId) as { record_json: string; observed_at: number; last_observed_at: number }[]
+    return rows.map(row => ({
+      ...JSON.parse(row.record_json), observedAt: row.observed_at, lastObservedAt: row.last_observed_at
+    }))
+  }
+  releaseUpdates(storyId: string): StoryUpdate[] {
+    const rows = this.db.prepare(`
+      SELECT story_id, batch_id, at, detail_json FROM story_updates
+      WHERE story_id = ? AND json_type(detail_json, '$.evidence.release') = 'object'
+        AND COALESCE(detail_json->>'weekly', 0) = 0
+      ORDER BY rowid
+    `).all(storyId) as StoryUpdateRow[]
+    return rows.map(toStoryUpdate)
   }
   itemIds(storyId: string): string[] {
     return (this.db.prepare('SELECT item_id FROM story_items WHERE story_id = ?').all(storyId) as Array<{ item_id: string }>).map(

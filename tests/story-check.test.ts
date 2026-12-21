@@ -38,6 +38,17 @@ function check(t: number, stats: StoryBatch['sourceStats'], reports: Item[] = []
   return store.stories.get(id)!
 }
 
+it('只有版本号的条目无法确定跟踪对象，来源正常也不能证明没有进展', () => {
+  store.items.upsertMany([report('version', 'v2.0', start - 1)])
+  id = startWatch(store, { topicId: 'ai', itemId: 'version', watch: { mode: 'progress' } }).storyId!
+  start = store.stories.get(id)!.createdAt
+  const result = check(1, [origin], [report('patch', 'v2.1', start + 1)])
+  expect(result.check).toMatchObject({ covered: 1, total: 1, outcome: 'unsupported' })
+  expect(result.check?.verifiedAt).toBeUndefined()
+  expect(result.coverageWarning).toContain('跟踪对象')
+  expect(store.stories.updates(id)).toEqual([])
+})
+
 it('每条跟踪只检查自己的来源，失败、迟到、暂停均不推进上次有效检查', () => {
   const failed = { ...origin, ok: false }
   const first = check(1, [origin, { ...other, ok: false }])

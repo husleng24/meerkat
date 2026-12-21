@@ -157,7 +157,8 @@ function topicMatcher(story: WatchTarget) {
     return overlap(required, fact.terms) >= required.size * MIN_TOPIC_OVERLAP &&
       [...required].every((word) => !/^[a-z]/.test(word) || fact.terms.has(word))
   }
-  return { ...story, scope: query.match(deployment)?.[0], matches }
+  const identifiable = focus.size > 0 && (entity.size > 0 || alternatives.length > 0)
+  return { ...story, scope: query.match(deployment)?.[0], matches, identifiable }
 }
 
 function matches(fact: Fact, goal: ReturnType<typeof target>) {
@@ -218,6 +219,7 @@ export function compileWatch(targets: readonly WatchTarget[], watch: StoryWatch,
     if (claim.denied) return fact.phase === 'release' || fact.phase === 'completed'
     return fact.denied || fact.withdrawn
   }
-  const canEvaluate = (!constrained || !!goal) && (watch.mode !== 'counter' || !!claim)
+  const canEvaluate = matchers.some(entry => entry.identifiable) &&
+    (!constrained || !!goal) && (watch.mode !== 'counter' || !!claim)
   return { canEvaluate, related, targetFor, qualifies }
 }

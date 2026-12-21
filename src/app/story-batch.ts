@@ -4,6 +4,8 @@ import { storyChangeKey } from '../core/domain/story'
 import { evidenceSubject, inspect } from '../core/domain/story-claim'
 import { progressTracker } from './story-signal'
 import { storyJudgment, storyTargets } from './story-target'
+import { checkProduct } from './product-check'
+import { watchCheck } from './story-coverage'
 
 export interface StoryBatch {
   topicId: string
@@ -11,7 +13,7 @@ export interface StoryBatch {
   now: number
   observedAt?: number
   itemIds: string[]
-  sourceStats?: { sourceId?: string; name: string; ok: boolean }[]
+  sourceStats?: { sourceId?: string; name: string; ok: boolean; note?: string }[]
 }
 
 interface Candidate {
@@ -55,8 +57,19 @@ function candidatesFor(store: Store, batch: StoryBatch, readFact: typeof inspect
     || a.item.id.localeCompare(b.item.id) || a.text.localeCompare(b.text))
 }
 
-/** Parse observations once. Record each watch's evidence inside its caller's transaction. */
+/** The caller commits the same result for every target. Only text watches need report matching. */
 export function prepareStoryBatch(store: Store, batch: StoryBatch) {
+  let reports: ReturnType<typeof prepareReports> | undefined
+  return (story: Story) => {
+    if (story.productId) return checkProduct(store, story, story.productId, batch)
+    reports ??= prepareReports(store, batch)
+    const { added, updates, outcome } = reports(story)
+    const status = story.watch ? watchCheck(store, story, batch, outcome) : undefined
+    return { added, updates, ...status }
+  }
+}
+
+function prepareReports(store: Store, batch: StoryBatch) {
   // A report can recur as a candidate, snapshot and notification in multiple subscriptions.
   const parsed = new Map<string, ReturnType<typeof inspect>>()
   function readFact(row: Parameters<typeof inspect>[0]) {
