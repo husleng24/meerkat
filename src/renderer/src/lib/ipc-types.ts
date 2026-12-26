@@ -668,6 +668,12 @@ export interface StatsOverviewPayload {
   schemaVersion: number
 }
 
+export interface UpdateAssetPayload {
+  name: string
+  url: string
+  size?: number
+}
+
 export interface UpdateCheckPayload {
   ok: boolean
   current: string
@@ -676,6 +682,7 @@ export interface UpdateCheckPayload {
   url?: string
   publishedAt?: string
   notes?: string
+  download?: UpdateAssetPayload
   error?: string
 }
 

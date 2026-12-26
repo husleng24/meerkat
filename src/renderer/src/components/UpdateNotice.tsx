@@ -2,11 +2,24 @@ import { useEffect, useRef, useState } from 'react'
 import type { UpdateCheckPayload } from '../lib/ipc-types'
 
 /**
- * 侧栏底部的升级入口。
+ * Sidebar update entry.
  *
- * 克制成一个 36px 图标 + 红点：有新版本才出现，点击展开更新卡片。
- * 仍然只打开 Release 页，不自动下载/安装——两个平台的包都未签名。
+ * Quiet 36px icon + dot: only visible when a newer release exists. The card
+ * links directly to the installer matching this device; it never installs or
+ * replaces the app itself.
  */
+
+function installHint(download: UpdateCheckPayload['download']): string {
+  const name = download?.name.toLowerCase() ?? ''
+  if (name.endsWith('.dmg')) {
+    return 'macOS 包已签名并公证。下载后退出 Meerkat，打开 dmg 把应用拖进「应用程序」，再重新打开；数据会自动保留。'
+  }
+  if (name.endsWith('.exe')) {
+    return 'Windows 安装包未签名；SmartScreen 选「更多信息 → 仍要运行」。安装前先退出托盘里的 Meerkat，数据会自动保留。'
+  }
+  return '未找到匹配当前设备的安装包，请打开 Release 页选择。安装前先退出 Meerkat，数据会自动保留。'
+}
+
 export function UpdateNotice(): React.JSX.Element | null {
   const [info, setInfo] = useState<UpdateCheckPayload | null>(null)
   const [open, setOpen] = useState(false)
@@ -39,10 +52,12 @@ export function UpdateNotice(): React.JSX.Element | null {
 
   if (!info?.hasUpdate || !info.url) return null
 
-  const openRelease = (): void => {
-    void window.meerkat?.update?.open(info.url!)
+  const openUrl = (url: string): void => {
+    void window.meerkat?.update?.open(url)
     setOpen(false)
   }
+  const download = info.download
+  const primaryUrl = download?.url ?? info.url
   const notes = info.notes?.replace(/\r\n/g, '\n').trim() ?? ''
   const notesPreview = notes
     .split('\n')
@@ -89,14 +104,20 @@ export function UpdateNotice(): React.JSX.Element | null {
             </p>
           )}
 
-          <p className="mt-2 text-[10px] leading-4 text-ink-3">安装包未签名；请到 Release 页选择对应平台下载并手动安装。</p>
+          {download && (
+            <p className="mt-2 break-all text-[10px] leading-4 text-ink-3">已匹配此设备：{download.name}</p>
+          )}
+          <p className="mt-1 text-[10px] leading-4 text-ink-3">{installHint(download)}</p>
+
           <div className="mt-2.5 flex items-center gap-2">
-            <button onClick={openRelease} className="rounded-lg bg-ink px-2.5 py-1.5 text-[10.5px] font-medium text-paper">
-              下载安装包
+            <button onClick={() => openUrl(primaryUrl)} className="rounded-lg bg-ink px-2.5 py-1.5 text-[10.5px] font-medium text-paper">
+              {download ? '下载安装包' : '打开 Release 页'}
             </button>
-            <button onClick={openRelease} className="rounded-lg border border-cream px-2.5 py-1.5 text-[10.5px] text-ink-2 hover:border-accent">
-              查看完整说明
-            </button>
+            {download && (
+              <button onClick={() => openUrl(info.url!)} className="rounded-lg border border-cream px-2.5 py-1.5 text-[10.5px] text-ink-2 hover:border-accent">
+                查看完整说明
+              </button>
+            )}
             <button onClick={() => setOpen(false)} className="ml-auto text-[10.5px] text-ink-3 hover:text-ink">
               稍后
             </button>

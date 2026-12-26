@@ -1,18 +1,25 @@
 /**
- * 检查 GitHub 上有没有更新的 Release。
+ * Check GitHub for a newer Release and pick the installer for this device.
  *
- * 只做"提示"，不做下载：当前两个平台都是未签名包，静默替换安装包在 macOS 上会被
- * Gatekeeper 拦，Windows 也会被 SmartScreen 拦。所以这里只回答"有没有新版本、去哪下"。
- *
- * 失败要静默：这是后台行为，网络不通（尤其国内访问 api.github.com）不该弹错误。
+ * The app only guides the download; installation stays with the user. macOS
+ * builds are signed and notarized, while the Windows builds are still unsigned.
+ * Failures stay silent in the background: api.github.com is unreliable in
+ * mainland China and should not interrupt startup.
  */
 import { isNewerVersion } from '../app/version'
+
+export interface ReleaseAsset {
+  name: string
+  url: string
+  size?: number
+}
 
 export interface ReleaseInfo {
   tag: string
   url: string
   publishedAt?: string
   notes?: string
+  assets: ReleaseAsset[]
 }
 
 export interface UpdateCheckResult {
@@ -22,9 +29,11 @@ export interface UpdateCheckResult {
   hasUpdate: boolean
   url?: string
   publishedAt?: string
-  /** Release 说明（changelog），在横幅与设置里展开查看 */
+  /** Release notes (changelog), shown in the banner and Settings. */
   notes?: string
-  /** 失败原因，只在手动检查时展示 */
+  /** The matching installer for this platform/architecture, when the release has one. */
+  download?: ReleaseAsset
+  /** Failure reason, shown only for manual checks. */
   error?: string
 }
 
@@ -39,7 +48,28 @@ export type FetchLike = (
   init: { headers: Record<string, string>; signal?: AbortSignal }
 ) => Promise<FetchResponseLike>
 
+export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
+export const UPDATE_CHECK_RETRY_MS = 60 * 60 * 1000
+
 const DEFAULT_REPO = 'husleng24/meerkat'
+
+function parseAssets(raw: unknown): ReleaseAsset[] {
+  if (!Array.isArray(raw)) return []
+  const assets: ReleaseAsset[] = []
+  for (const value of raw) {
+    if (typeof value !== 'object' || value === null) continue
+    const r = value as Record<string, unknown>
+    const name = typeof r['name'] === 'string' ? r['name'] : ''
+    const url = typeof r['browser_download_url'] === 'string' ? r['browser_download_url'] : ''
+    if (!name || !url) continue
+    assets.push({
+      name,
+      url,
+      ...(typeof r['size'] === 'number' && Number.isFinite(r['size']) ? { size: r['size'] } : {})
+    })
+  }
+  return assets
+}
 
 function parseRelease(raw: unknown): ReleaseInfo | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -47,14 +77,50 @@ function parseRelease(raw: unknown): ReleaseInfo | null {
   const tag = typeof r['tag_name'] === 'string' ? r['tag_name'] : ''
   const url = typeof r['html_url'] === 'string' ? r['html_url'] : ''
   if (!tag || !url) return null
-  // 草稿与预发布不参与提醒：/releases/latest 本身会排除，这里再兜一层
+  // Drafts and prereleases never prompt: /releases/latest already excludes them.
   if (r['draft'] === true || r['prerelease'] === true) return null
   return {
     tag,
     url,
     ...(typeof r['published_at'] === 'string' ? { publishedAt: r['published_at'] } : {}),
-    ...(typeof r['body'] === 'string' ? { notes: r['body'].slice(0, 4000) } : {})
+    ...(typeof r['body'] === 'string' ? { notes: r['body'].slice(0, 4000) } : {}),
+    assets: parseAssets(r['assets'])
   }
+}
+
+/** Pick the installer users would expect from the current device. */
+export function pickReleaseAsset(
+  assets: readonly ReleaseAsset[],
+  platform: string | undefined,
+  arch: string | undefined
+): ReleaseAsset | undefined {
+  if (platform === 'darwin') {
+    const suffix = arch === 'arm64' ? '-arm64.dmg' : arch === 'x64' ? '-x64.dmg' : undefined
+    return suffix ? assets.find((asset) => asset.name.toLowerCase().endsWith(suffix)) : undefined
+  }
+  if (platform === 'win32' && arch === 'x64') {
+    return assets.find((asset) => {
+      const name = asset.name.toLowerCase()
+      return name.endsWith('-x64.exe') && !name.includes('portable')
+    })
+  }
+  return undefined
+}
+
+/** Recompute update state against the installed version, e.g. after an upgrade. */
+export function recheckUpdateForVersion(result: UpdateCheckResult, current: string): UpdateCheckResult {
+  if (!result.ok || !result.latest) return { ...result, current, hasUpdate: false }
+  return { ...result, current, hasUpdate: isNewerVersion(result.latest, current) }
+}
+
+/**
+ * A successful check suppresses automatic checks for 24 hours. An attempt that
+ * failed (including a manual one) leaves only a one-hour retry cooldown.
+ */
+export function isUpdateCheckDue(now: number, lastAttemptAt: number, lastSuccessAt: number): boolean {
+  if (!lastAttemptAt) return true
+  const interval = lastSuccessAt >= lastAttemptAt ? UPDATE_CHECK_INTERVAL_MS : UPDATE_CHECK_RETRY_MS
+  return now - lastAttemptAt >= interval
 }
 
 export async function fetchLatestRelease(
@@ -88,11 +154,18 @@ export async function fetchLatestRelease(
 
 export async function checkForUpdate(
   fetchImpl: FetchLike,
-  opts: { current: string; repo?: string; timeoutMs?: number } = { current: '0.0.0' }
+  opts: {
+    current: string
+    repo?: string
+    timeoutMs?: number
+    platform?: string
+    arch?: string
+  } = { current: '0.0.0' }
 ): Promise<UpdateCheckResult> {
   const r = await fetchLatestRelease(fetchImpl, opts)
   if (!r.ok) return { ok: false, current: opts.current, hasUpdate: false, error: r.error }
   const hasUpdate = isNewerVersion(r.release.tag, opts.current)
+  const download = hasUpdate ? pickReleaseAsset(r.release.assets, opts.platform, opts.arch) : undefined
   return {
     ok: true,
     current: opts.current,
@@ -100,6 +173,7 @@ export async function checkForUpdate(
     hasUpdate,
     url: r.release.url,
     ...(r.release.publishedAt ? { publishedAt: r.release.publishedAt } : {}),
-    ...(r.release.notes ? { notes: r.release.notes } : {})
+    ...(r.release.notes ? { notes: r.release.notes } : {}),
+    ...(download ? { download } : {})
   }
 }

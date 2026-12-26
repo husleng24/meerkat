@@ -179,6 +179,33 @@ describe('IPC：领域与主题的两层结构', () => {
     expect(r.error).toContain('找不到 Release')
   })
 
+  it('update:latest 按当前版本重算缓存，升级后不再提示同一版本', () => {
+    const store = getStore()!
+    store.settings.set('update.cached', {
+      ok: true,
+      current: '0.0.0-old',
+      latest: 'v0.0.1-test',
+      hasUpdate: true,
+      url: 'https://github.com/husleng24/meerkat/releases/tag/v0.0.1-test'
+    })
+    try {
+      expect(call('update:latest')).toMatchObject({
+        current: '0.0.1-test',
+        hasUpdate: false,
+        latest: 'v0.0.1-test'
+      })
+      store.settings.set('update.cached', {
+        ok: true,
+        current: '0.0.0-old',
+        latest: 'v9.9.9',
+        hasUpdate: true
+      })
+      expect(call('update:latest')).toMatchObject({ current: '0.0.1-test', hasUpdate: true })
+    } finally {
+      store.settings.set('update.cached', null)
+    }
+  })
+
   it('update:open 只接受本仓库的 Release 链接', async () => {
     expect(await call('update:open', 'https://example.com/evil')).toEqual({
       ok: false,
@@ -188,6 +215,12 @@ describe('IPC：领域与主题的两层结构', () => {
     expect(await call('update:open', 'https://github.com/husleng24/meerkat/releases/tag/v0.2.0')).toEqual({
       ok: true
     })
+    expect(
+      await call(
+        'update:open',
+        'https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-arm64.dmg'
+      )
+    ).toEqual({ ok: true })
   })
 
   it('stats:overview 返回全局计数与 schema 版本', () => {

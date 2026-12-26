@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SettingsPage } from '../src/renderer/src/components/SettingsPage'
-import type { RunNowPayload, RunProgressPayload, SchedulePayload } from '../src/renderer/src/lib/ipc-types'
+import type { RunNowPayload, RunProgressPayload, SchedulePayload, UpdateCheckPayload } from '../src/renderer/src/lib/ipc-types'
 
 const morning = { enabled: true, hour: 4, minute: 52, lastRunAt: null }
 const noon = { enabled: true, hour: 11, minute: 10, lastRunAt: null }
@@ -22,6 +22,22 @@ function desktop() {
     runNow: vi.fn(async (_id: string): Promise<RunNowPayload> => ({ ok: true, nOk: 1, nSources: 1, nKept: 4 })),
     composeNow: vi.fn(async (_id: string): Promise<RunNowPayload> => ({ ok: true, nKept: 2, degraded: true })),
     cancelRun: vi.fn(async () => ({ ok: true, cancelled: true })),
+    update: {
+      current: vi.fn(async () => '0.1.3'),
+      check: vi.fn(async (): Promise<UpdateCheckPayload> => ({
+        ok: true,
+        current: '0.1.3',
+        latest: 'v0.2.0',
+        hasUpdate: true,
+        url: 'https://github.com/husleng24/meerkat/releases/tag/v0.2.0',
+        notes: '新版本说明',
+        download: {
+          name: 'Meerkat-0.2.0-arm64.dmg',
+          url: 'https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-arm64.dmg'
+        }
+      })),
+      open: vi.fn(async () => ({ ok: true }))
+    },
     onBriefUpdated(fn: () => void) {
       updates.add(fn)
       return () => updates.delete(fn)
@@ -226,4 +242,17 @@ it('保存期间收到简报更新，保留输入，保存失败也不回退主�
   expect(hours()).toEqual(['11', '10'])
   expect(schedule().textContent).toContain(new Date(at).toLocaleString('zh-CN', { hour12: false }))
   expect(schedule().textContent).toContain('未保存')
+})
+
+it('关于页检查更新后直接打开匹配当前设备的安装包', async () => {
+  await show('a')
+  const about = section('关于')
+  await click('检查更新')
+  expect(about.textContent).toContain('发现新版本 v0.2.0')
+  const download = [...about.querySelectorAll('button')].find((b) => b.textContent?.includes('下载 v0.2.0'))
+  expect(download).toBeDefined()
+  await act(async () => download!.click())
+  expect(api.update.open).toHaveBeenCalledWith(
+    'https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-arm64.dmg'
+  )
 })

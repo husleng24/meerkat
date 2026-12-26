@@ -389,7 +389,7 @@ export function SettingsPage({
       <section className="mt-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">关于</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          检查 GitHub 上有没有新版本。只提示，不自动下载——两个平台的安装包目前都未签名。
+          检查 GitHub 上有没有新版本。会打开匹配当前设备的安装包；macOS 已签名并公证，Windows 安装包仍未签名。
         </p>
         <AboutCard />
         {onReplayOnboarding && (
@@ -852,6 +852,8 @@ function AboutCard(): React.JSX.Element {
       const r = await api.check()
       setResult(r)
       if (!r.ok) setError(r.error ?? '检查失败')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '检查失败')
     } finally {
       setChecking(false)
     }
@@ -872,10 +874,11 @@ function AboutCard(): React.JSX.Element {
         </button>
         {result?.ok && result.hasUpdate && result.url && (
           <button
-            onClick={() => void window.meerkat?.update?.open(result.url!)}
+            onClick={() => void window.meerkat?.update?.open(result.download?.url ?? result.url!)}
+            title={result.download?.name}
             className="font-medium text-accent hover:underline"
           >
-            下载 v{result.latest}
+            下载 {result.latest}
           </button>
         )}
       </div>
@@ -888,7 +891,7 @@ function AboutCard(): React.JSX.Element {
         </p>
       )}
       {!error && !result && (
-        <p className="mt-2 text-[11.5px] text-ink-3">启动时会自动检查一次（24 小时内不重复）。</p>
+        <p className="mt-2 text-[11.5px] text-ink-3">会自动检查更新（成功后 24 小时内不重复，失败后约 1 小时重试）。</p>
       )}
       {!error && result?.ok && result.hasUpdate && result.notes && (
         <details className="mt-2">

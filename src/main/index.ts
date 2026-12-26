@@ -9,6 +9,7 @@ import { apply as applyAutoLaunch } from './autolaunch'
 import { brandPath } from './paths'
 import { stopShare } from './share'
 import { handleAuthCallback } from './auth'
+import { UPDATE_CHECK_RETRY_MS } from './update-check'
 
 const isDev = !app.isPackaged
 
@@ -29,8 +30,15 @@ app.on('open-url', (event, url) => {
 
 let mainWindow: BrowserWindow | null = null
 let scheduler: Scheduler | null = null
+let updateTimer: ReturnType<typeof setInterval> | null = null
 let quitting = false
 let pendingAuthUrl: string | null = null
+
+function kickUpdateCheck(): void {
+  void checkUpdatesInBackground().catch((e) => {
+    log('warn', `检查更新失败：${e instanceof Error ? e.message : String(e)}`)
+  })
+}
 
 function authUrlOf(args: string[]): string | undefined {
   return args.find((a) => a.startsWith('meerkat://auth/'))
@@ -79,6 +87,8 @@ function showWindow(): void {  if (!mainWindow) {
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
+  // A window shown again is a cheap, user-visible cue to retry a due check.
+  kickUpdateCheck()
 }
 
 function createWindow(): void {
@@ -206,10 +216,9 @@ if (process.argv.includes('--verify')) {
       scheduler.start()
       log('info', '托盘与定时任务已启动')
 
-      // 后台查一次新版本（24h 内查过就跳过）；失败静默，不影响启动
-      void checkUpdatesInBackground().catch((e) => {
-        log('warn', `检查更新失败：${e instanceof Error ? e.message : String(e)}`)
-      })
+      // Check at startup, when a window reappears, and hourly while running.
+      kickUpdateCheck()
+      updateTimer = setInterval(kickUpdateCheck, UPDATE_CHECK_RETRY_MS)
 
       // 开机自启：默认开启，让「每天自动」在重启后依然成立
       const al = applyAutoLaunch(store)
@@ -234,6 +243,10 @@ if (process.argv.includes('--verify')) {
     app.on('before-quit', () => {
       log('info', '应用退出')
       quitting = true
+      if (updateTimer) {
+        clearInterval(updateTimer)
+        updateTimer = null
+      }
       scheduler?.stop()
       stopShare()
       closeStore()

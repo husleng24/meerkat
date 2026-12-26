@@ -180,10 +180,17 @@ confidence and reason. These are prompts for verification, not a claim of fact-c
 
 ### Update notice
 
-On launch it asks GitHub for the latest release (cached for 24 hours). When a newer version exists, a
-small **download icon with a red dot** appears at the bottom of the left navigation rail. Clicking it
-opens a compact card with the version, changelog preview, and release-page actions; it never downloads
-or replaces the app itself — both platforms are unsigned.
+The app checks the latest GitHub Release at startup, when a window is shown again, and hourly while
+running (a successful check is reused for 24 hours; a failed check retries after about an hour). When a
+newer version exists, a small **download icon with a red dot** appears at the bottom of the left
+navigation rail. Clicking it opens a compact card with the version, changelog preview, and the
+installer matching this device and architecture; if no asset matches, it opens the Release page.
+
+**Download** opens the right dmg / exe directly in the system browser. The app still does not install or
+replace itself. The macOS builds are signed and notarized; the Windows builds are still unsigned. Quit
+Meerkat before installing: on macOS open the dmg and drag the app to Applications; on Windows run the
+installer and choose **More info → Run anyway** at SmartScreen. Data migrates automatically. Settings →
+About has a manual check and the full release notes.
 
 ### Export
 
@@ -338,7 +345,7 @@ pnpm brief show --db data/meerkat.db --topic ai
   `app.dock.setIcon`)
 - **Single instance**: launching again focuses the existing window; no side-by-side
 - **AI chat is not streaming**; reordering is P2
-- **Updates are a notice, not a download**: the app links to the Release page instead of installing it
+- **Updates are a notice, not an in-app installer**: the app opens the matching installer, but installation is still manual
 - **macOS distribution needs a Developer ID**: unsigned/ad-hoc builds can be refused by AMFI (see Download)
 
 ## Docs

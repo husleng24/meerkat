@@ -50,7 +50,7 @@ import { resolveSelectionPolicy } from '../app/selection-policy'
 import { BUCKETS } from '../core/domain/types'
 import { TrialRatings } from './prompt-eval'
 import { recomposeDaily, runDaily, type DailyDeps, type DailyOutcome, type RecomposeOutcome } from './daily'
-import { checkForUpdate, type UpdateCheckResult } from './update-check'
+import { checkForUpdate, isUpdateCheckDue, recheckUpdateForVersion, type UpdateCheckResult } from './update-check'
 import {
   buildPushText,
   detectPlatform,
@@ -342,39 +342,66 @@ const flagsSetSchema = z.object({
 })
 
 const UPDATE_LAST_KEY = 'update.lastCheckedAt'
+const UPDATE_LAST_SUCCESS_KEY = 'update.lastSuccessAt'
 const UPDATE_CACHE_KEY = 'update.cached'
 const UPDATE_NOTIFIED_KEY = 'update.notified'
-const UPDATE_INTERVAL_MS = 24 * 3_600_000
 
-/** 手动与后台共用：查 GitHub 最新 Release，成功才写缓存 */
+let updateCheckInFlight: Promise<UpdateCheckResult> | null = null
+
+/** Shared by manual and background checks; only successful results replace the cache. */
 async function runUpdateCheck(): Promise<UpdateCheckResult> {
   const s = requireStore()
   const r = await checkForUpdate(
     (url, init) => net.fetch(url, init) as never,
-    { current: app.getVersion() }
+    { current: app.getVersion(), platform: process.platform, arch: process.arch }
   )
-  s.settings.set(UPDATE_LAST_KEY, Date.now())
-  // settings 自己会 JSON 序列化，这里直接存对象；再 stringify 会变成双重编码
-  if (r.ok) s.settings.set(UPDATE_CACHE_KEY, r)
+  const now = Date.now()
+  s.settings.set(UPDATE_LAST_KEY, now)
+  if (r.ok) {
+    s.settings.set(UPDATE_LAST_SUCCESS_KEY, now)
+    // settings serializes JSON itself; storing the object avoids double encoding.
+    s.settings.set(UPDATE_CACHE_KEY, r)
+  }
   return r
 }
 
-/**
- * 启动时的后台检查：24 小时内查过就跳过；有新版本才通知，且同一版本只提醒一次。
- * 失败静默——国内访问 api.github.com 经常不通，不该因此弹错误。
- */
-export async function checkUpdatesInBackground(): Promise<void> {
-  const s = requireStore()
-  const last = s.settings.get<number>(UPDATE_LAST_KEY) ?? 0
-  if (Date.now() - last < UPDATE_INTERVAL_MS) return
-  const r = await runUpdateCheck()
-  if (!r.ok || !r.hasUpdate || !r.latest) return
-  if (s.settings.get<string>(UPDATE_NOTIFIED_KEY) === r.latest) return
-  s.settings.set(UPDATE_NOTIFIED_KEY, r.latest)
+function runUpdateCheckOnce(): Promise<UpdateCheckResult> {
+  if (updateCheckInFlight) return updateCheckInFlight
+  updateCheckInFlight = runUpdateCheck().finally(() => {
+    updateCheckInFlight = null
+  })
+  return updateCheckInFlight
+}
 
+function broadcastUpdate(r: UpdateCheckResult): void {
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.webContents.send('update:available', r)
   }
+}
+
+/**
+ * Background check: successful checks cool down for 24h, failed attempts retry
+ * after an hour. A newer version notifies once; failures stay silent because
+ * api.github.com is unreliable in mainland China and should not interrupt startup.
+ */
+export async function checkUpdatesInBackground(): Promise<void> {
+  const s = requireStore()
+  const now = Date.now()
+  const last = s.settings.get<number>(UPDATE_LAST_KEY) ?? 0
+  const lastSuccess = s.settings.get<number>(UPDATE_LAST_SUCCESS_KEY) ?? 0
+  if (!isUpdateCheckDue(now, last, lastSuccess)) return
+  if (updateCheckInFlight) {
+    await updateCheckInFlight
+    return
+  }
+  const r = await runUpdateCheckOnce()
+  if (!r.ok) return
+  // Broadcast success even without an update so an outdated notice can clear itself.
+  broadcastUpdate(r)
+  if (!r.hasUpdate || !r.latest) return
+  if (s.settings.get<string>(UPDATE_NOTIFIED_KEY) === r.latest) return
+  s.settings.set(UPDATE_NOTIFIED_KEY, r.latest)
+
   if (Notification.isSupported()) {
     const n = new Notification({
       title: 'Meerkat 有新版本',
@@ -1287,17 +1314,15 @@ export function registerIpc(): void {
   ipcMain.handle('update:current', () => app.getVersion())
 
   ipcMain.handle('update:latest', () => {
-    return requireStore().settings.get<UpdateCheckResult>(UPDATE_CACHE_KEY) ?? null
+    const cached = requireStore().settings.get<UpdateCheckResult>(UPDATE_CACHE_KEY)
+    return cached ? recheckUpdateForVersion(cached, app.getVersion()) : null
   })
 
   ipcMain.handle('update:check', async () => {
-    const r = await runUpdateCheck()
-    // 手动检查出结果时也推一条，设置页点完 banner 能立刻出现（不用重启）
-    if (r.ok && r.hasUpdate) {
-      for (const w of BrowserWindow.getAllWindows()) {
-        if (!w.isDestroyed()) w.webContents.send('update:available', r)
-      }
-    }
+    const r = await runUpdateCheckOnce()
+    // A successful manual check also refreshes the sidebar notice, including
+    // clearing it when the installed version is already current.
+    if (r.ok) broadcastUpdate(r)
     return r
   })
 
