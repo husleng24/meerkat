@@ -8,7 +8,7 @@
 
 ![侧栏：领域分组与主题列表](docs/assets/ui-two-level-sidebar.png)
 
-> v0.2.0 · typecheck / build 通过 · macOS 本机构建与运行，Windows 由 CI 出包
+> v0.2.1 · typecheck / build 通过 · macOS 本机构建与运行，Windows 由 CI 出包
 
 ## 下载
 
@@ -16,10 +16,10 @@
 
 | 平台 | 文件 |
 |---|---|
-| macOS（Apple Silicon） | [Meerkat-0.2.0-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-arm64.dmg) |
-| macOS（Intel） | [Meerkat-0.2.0-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-x64.dmg) |
-| Windows（安装版） | [Meerkat-0.2.0-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-x64.exe) |
-| Windows（便携版） | [Meerkat-0.2.0-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-portable.exe) |
+| macOS（Apple Silicon） | [Meerkat-0.2.1-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-arm64.dmg) |
+| macOS（Intel） | [Meerkat-0.2.1-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.dmg) |
+| Windows（安装版） | [Meerkat-0.2.1-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.exe) |
+| Windows（便携版） | [Meerkat-0.2.1-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-portable.exe) |
 
 macOS 两个架构都已用 Developer ID 签名并由 Apple 公证，正常双击即可打开。
 Windows 仍未代码签名：SmartScreen 选「更多信息 → 仍要运行」即可，但发布者会显示为未知。

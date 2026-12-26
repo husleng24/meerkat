@@ -9,7 +9,7 @@ and tells you what is different from yesterday.
 
 ![Sidebar: topics grouped by domain](docs/assets/ui-two-level-sidebar.png)
 
-> v0.2.0 · typecheck / build green · built and run on macOS · Windows artifacts built by CI
+> v0.2.1 · typecheck / build green · built and run on macOS · Windows artifacts built by CI
 
 ## Download
 
@@ -17,10 +17,10 @@ Grab an installer from [Releases](https://github.com/husleng24/meerkat/releases)
 
 | Platform | File |
 |---|---|
-| macOS (Apple Silicon) | [Meerkat-0.2.0-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-arm64.dmg) |
-| macOS (Intel) | [Meerkat-0.2.0-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-x64.dmg) |
-| Windows (installer) | [Meerkat-0.2.0-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-x64.exe) |
-| Windows (portable) | [Meerkat-0.2.0-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-portable.exe) |
+| macOS (Apple Silicon) | [Meerkat-0.2.1-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-arm64.dmg) |
+| macOS (Intel) | [Meerkat-0.2.1-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.dmg) |
+| Windows (installer) | [Meerkat-0.2.1-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.exe) |
+| Windows (portable) | [Meerkat-0.2.1-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-portable.exe) |
 
 Both macOS builds are signed with a Developer ID and notarized by Apple, so they open with a
 normal double-click. Windows builds are not code-signed: SmartScreen needs **More info → Run anyway**,
