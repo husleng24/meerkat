@@ -24,6 +24,7 @@ import { briefRevision } from '../app/brief-revision'
 import { seedSources as seedSourcesFrom } from '../app/seed-sources'
 import { MAX_TOPIC_SOURCES, replaceTopicSource, seedDefaultMembership, topicNameError } from '../app/topics'
 import { seedVideoTopic } from '../app/seed-video-topic'
+import { seedHnTopic } from '../app/seed-hn-topic'
 import {
   grandfatherOnboarding, markOnboardingComplete, onboardingSourcePreviews,
   onboardingStatus, prepareOnboarding
@@ -445,6 +446,8 @@ export function initStore(dbPath: string): Store {
   seedDefaultMembership(store)
   // 预置「YouTube 博主」主题；在默认归属之后执行，避免新源被挂进 AI 综合
   seedVideoTopic(store)
+  // Seed the built-in Hacker News topic once; user deletions stay deleted.
+  seedHnTopic(store)
   // 老库有使用痕迹就视为已完成首启引导；新库保持待引导
   grandfatherOnboarding(store)
   // 实体词表与倒排：首次启动回填历史条目，之后只有新条目增量索引

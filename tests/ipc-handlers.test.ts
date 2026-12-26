@@ -147,8 +147,10 @@ describe('IPC：领域与主题的两层结构', () => {
     expect(list.map((d) => d.id)).toEqual(['ai'])
     expect(list[0]!.name).toBe('AI')
     expect(list[0]!.topicCount).toBeGreaterThanOrEqual(1)
-    const topics = call('topics:list') as Array<{ domainId: string }>
+    const topics = call('topics:list') as Array<{ id: string; domainId: string }>
     expect(topics.every((t) => t.domainId === 'ai')).toBe(true)
+    expect(topics.some((t) => t.id === 'hn')).toBe(true)
+    expect(call('topics:sourceIds', 'hn')).toEqual(['hn'])
   })
 
   it('领域名不能重复', () => {

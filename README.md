@@ -65,6 +65,7 @@ switches to it, and `⌘1–9` jumps directly. Outside today the sidebar only ap
 the content does not have — tracking filters and recent searches; source, history, settings, video,
 review and entity pages use the full width.
 **New topics start with 8 recommended sources** instead of copying every source.
+A **Hacker News** topic (HN source only) is also pre-seeded on first launch; deleting it keeps it deleted.
 
 ![Choosing topics when adding a source](docs/assets/ui-source-topic-picker.png)
 
