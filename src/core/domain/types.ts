@@ -395,6 +395,8 @@ export interface StoryCheck {
   basis: StoryBasis
   at: number
   verifiedAt?: number
+  /** Prior complete scan boundary, including intervening partial product batches. */
+  previousVerifiedAt?: number
   covered: number
   total: number
   outcome: 'progress' | 'noReport' | 'unchanged' | 'belowThreshold' | 'insufficient' |

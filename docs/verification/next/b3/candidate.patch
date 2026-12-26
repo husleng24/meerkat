@@ -1,0 +1,323 @@
+diff --git a/src/core/domain/recheck.ts b/src/core/domain/recheck.ts
+index 7195ecf..f3d1a0a 100644
+--- a/src/core/domain/recheck.ts
++++ b/src/core/domain/recheck.ts
+@@ -1,3 +1,4 @@
++import { mcpAvailability } from './mcp-availability'
+ import { isProductTag, PRODUCTS, type ProductId, type ReleaseObservation } from './product'
+
+ export const conditions = {
+@@ -23,6 +24,15 @@ export interface Assessment {
+   evidence?: { tag: string; url: string; quote: string }
+ }
+
++export interface BasisChange {
++  tag: string
++  url: string
++  kind: 'edited' | 'withdrawn' | 'corrected' | 'unavailable'
++  quote: string
++  observedAt?: number
++  truncated?: boolean
++}
++
+ export interface ProductAction {
+   storyId: string
+   productId: ProductId
+@@ -31,6 +41,9 @@ export interface ProductAction {
+   note: string
+   preference: Preference
+   assessment: Assessment
++  /** Older snapshots may only have the rule's excerpt or links. */
++  basis?: { releaseId: string; tag: string; url: string; quote: string; observedAt: number; publishedAt?: number; truncated?: boolean; manual: boolean }
++  throughBatchId?: number
+   sources: { tag: string; url: string }[]
+ }
+
+@@ -44,34 +57,12 @@ export interface RecheckStore {
+   between(start: number, until: number): ProductAction[]
+ }
+
+-function official(product: ProductId, row: ReleaseObservation): boolean {
++export function official(product: ProductId, row: ReleaseObservation): boolean {
+   return row.phase === 'stable' && isProductTag(product, row.tag) &&
+     row.url === 'https://github.com/' + PRODUCTS[product].repo + '/releases/tag/' + row.tag
+ }
+
+-const skills = /\b(?:skills? from MCP servers?|MCP server skills?)\b|(?:(?:来自|由)\s*)?MCP\s*服务器(?:提供的|的)?技能/i
+-const events = /\b(?:(?:subscribing to |subscriptions? to )?events? from MCP servers?|MCP server event subscriptions?|event subscriptions? (?:for|to) MCP servers?)\b|MCP\s*服务器事件订阅/i
+-const restriction = /\b(?:only|beta|preview|experimental|limited|except|restricted|not|withdrawn|retracted|deprecated|correction|erratum)\b|仅限|测试|内测|部分|实验|预览|更正|勘误|撤回|下架/i
+-
+-/** Validate the whole assertion around the named feature. Never discard a scope
+- * qualifier unless it explicitly includes every plan or user. */
+-function declaresAvailability(quote: string, subject: RegExp): boolean {
+-  const line = quote.replace(/\s+/g, ' ').replace(/[。.!！]$/, '')
+-  const match = subject.exec(line)
+-  if (!match) return false
+-  const before = line.slice(0, match.index).trim()
+-  const after = line.slice(match.index + match[0].length).trim()
+-  if (match[0].includes('服务器')) {
+-    if (!after) return /^(?:自本版起[，,])?(?:全体|所有)用户均可正式使用$/.test(before)
+-    return !before && /^(?:现已|已)?正式(?:开放|可用|上线)(?:[，,](?:面向(?:全体|所有)用户开放|(?:全体|所有)用户均可使用))?$/.test(after)
+-  }
+-  // Availability of the event stream does not prove subscriptions are supported.
+-  if (before || /^events? from /i.test(match[0])) return false
+-  const announcement = after.replace(/ (?:on (?:all plans|every plan)|(?:for|to) all users)$/i, '')
+-  return /^(?:(?:are|is) (?:now )?generally available|(?:have|has) reached general availability)$/i.test(announcement)
+-}
+-
+-/** Only a standalone, explicit declaration can satisfy a supported condition.
++/** Only an explicit declaration can satisfy a supported condition.
+  * Conflicting statements in the same release require manual verification. */
+ export function assessCondition(
+   product: ProductId, records: ReleaseObservation[], preference: Preference, gap: boolean
+@@ -82,53 +73,33 @@ export function assessCondition(
+   if (condition === 'custom' || product !== 'claude-code') {
+     return { state: 'manual', reason: '请对照官方原文手工核实条件。' }
+   }
+-  const subject = condition === 'mcp-skills' ? skills : events
+-  const candidates = records.filter(row => official(product, row)).sort((a, b) =>
+-    (b.publishedAt ?? b.observedAt) - (a.publishedAt ?? a.observedAt))
++  const candidates = records.filter(row => official(product, row))
++  if (candidates.some(row => row.publishedAt === undefined || !(row.publishedAt <= row.lastObservedAt))) {
++    return { state: 'unknown', reason: '正式发布时间尚未证实，请核对原文。' }
++  }
++  candidates.sort((a, b) => b.publishedAt! - a.publishedAt! || a.tag.localeCompare(b.tag))
++  // A shared timestamp gives no ordering between positive and limiting claims.
++  let latest: { at: number; state: 'met' | 'unknown'; evidence: NonNullable<Assessment['evidence']> } | undefined
+   for (const row of candidates) {
+-    // Keep paragraphs and sub-list qualifications with the announcement they scope.
+-    const claims: string[] = []
+-    let heading = ''
+-    let limited = false
+-    let precedingSubject = false
+-    for (const raw of row.summary.split(/\r?\n/)) {
+-      const line = raw.trim()
+-      if (!line) continue
+-      if (/^#+\s/.test(line)) {
+-        heading = line
+-        precedingSubject = false
+-      } else if (subject.test(line)) {
+-        claims.push(line.replace(/^[-*•]\s+/, ''))
+-        limited ||= restriction.test(heading)
+-        precedingSubject = true
+-      } else if (skills.test(line) || events.test(line)) {
+-        precedingSubject = false
+-      } else if (!precedingSubject && restriction.test(line) && !/^[-*•]\s+/.test(line)) {
+-        heading = line
+-      } else if (precedingSubject) {
+-        const nested = /^\s+[-*•]\s/.test(raw)
+-        if (nested || restriction.test(line) || /^(?:this feature|此功能)/i.test(line)) limited = true
+-        const separate = /^[-*•]\s+/.test(line) || /^(?:read|see) .*(?:guide|docs|documentation)\b/i.test(line)
+-        if (!separate) limited = true
+-        if (separate && !nested) precedingSubject = false
+-      }
+-    }
+-    if (!claims.length) continue
+-    const counter = claims.find(s => /withdrawn|no longer available|retracted|撤回|停止提供|下架/i.test(s))
+-    const quote = counter ?? claims[0]!
+-    const evidence = { tag: row.tag, url: row.url, quote: quote.slice(0, 500) }
+-    if (counter) {
++    const at = row.publishedAt!
++    if (latest && at < latest.at) break
++    const claim = mcpAvailability(row.summary, row.title, condition)
++    if (!claim) continue
++    const evidence = { tag: row.tag, url: row.url, quote: claim.quote }
++    if (claim.state === 'counter') {
+       return { state: 'counter', evidence, reason: '发现可能的反证，请核对原文和之前的选择。' }
+     }
+-    if (limited || claims.length !== 1 || !declaresAvailability(quote, subject) || restriction.test(row.title)) {
+-      return { state: 'unknown', evidence, reason: '已发版，尚不能确认该功能正式开放。' }
+-    }
+-    if (environment.trim() || requirement.trim()) {
+-      return { state: 'unknown', evidence, reason: '官方已宣布正式可用。指定环境或额外要求尚未证实。' }
+-    }
+-    return { state: 'met', evidence, reason: '官方已宣布正式可用，值得重测。实际部署仍需验证。' }
++    if (!latest || claim.state === 'unknown') latest = { at, state: claim.state, evidence }
++  }
++  if (!latest) return { state: 'unknown', reason: '尚未找到该功能的正式开放声明。' }
++  const { evidence } = latest
++  if (latest.state === 'unknown') {
++    return { state: 'unknown', evidence, reason: '已发版，尚不能确认该功能正式开放。' }
++  }
++  if (environment.trim() || requirement.trim()) {
++    return { state: 'unknown', evidence, reason: '官方已宣布正式可用。指定环境或额外要求尚未证实。' }
+   }
+-  return { state: 'unknown', reason: '尚未找到该功能的正式开放声明。' }
++  return { state: 'met', evidence, reason: '官方已宣布正式可用，值得重测。实际部署仍需验证。' }
+ }
+
+ /** Release chronology drives alerts. Numeric comparison is for the user's reference only. */
+diff --git a/src/core/domain/mcp-availability.ts b/src/core/domain/mcp-availability.ts
+new file mode 100644
+index 0000000..298c68b
+--- /dev/null
++++ b/src/core/domain/mcp-availability.ts
+@@ -0,0 +1,168 @@
++type Feature = 'mcp-skills' | 'mcp-events'
++type Claim = { state: 'met' | 'unknown' | 'counter'; quote: string }
++
++// A bare event stream doesn't imply subscription support. Require the action
++// in either word order. Only normalize the feature name, never its qualifiers.
++const server = /mcp ?(?:服务器|服务端|servers?)/.source
++const event = '(?:来自|由)? ?' + server + ' ?(?:提供的|发出的|发送的|推送的|发布的|的)?事件'
++const label = (name: string) => name + '(?:功能)? ?\\(' + server + '\\)'
++const subjects = {
++  'mcp-skills': new RegExp([
++    /\bskills? (?:from|(?:provided|supplied|exposed|published|offered|served|delivered|distributed|hosted) by) mcp servers?\b/.source,
++    /\bmcp server(?:[- ](?:provided|supplied|hosted))? skills?\b/.source,
++    '(?:(?:来自|由) ?)?' + server + ' ?(?:提供的|发布的|分发的|暴露的|上的|的)?技能(?:功能)?', label('技能')
++  ].join('|')),
++  'mcp-events': new RegExp([
++    /\b(?:subscribing|subscribe|subscriptions?) to (?:events? (?:from|(?:emitted|sent|published) by) mcp servers?|mcp server events?)\b/.source,
++    /\b(?:mcp server event subscriptions?|event subscriptions? (?:for|to|from|on) mcp servers?)\b/.source,
++    '订阅' + event, '对?' + event + '的?订阅(?:功能)?', label('事件订阅')
++  ].join('|'))
++}
++
++function caution(text: string) {
++  return /\b(?:only|limited|limitations?|except|restricted|restrictions?|selected|some|certain|invited|invitation|requires?|must|paid|managed|enterprise|deployments?|windows|linux|macos|cloud)\b/.test(text) ||
++    /\b(?:beta|preview|experimental|testing|pending|gradual|phased|rolling out|proposed|planned|upcoming|roadmap|future|will|might|if)\b/.test(text) ||
++    /\b(?:not|never|withdrawn|retracted|disabled|deprecated|correction|erratum|mistake|mistakenly|erroneously|incorrect|inaccurate|codex|third-party|examples?|sample|quotes?)\b/.test(text) ||
++    /仅|只限|限制|测试|内测|公测|部分|实验|预览|更正|勘误|有误|错误|撤回|下架|暂未|仍需|白名单|灰度|逐步|受邀|暂停|示例|引用|企业|部署|计划|即将|预告|第三方/.test(text)
++}
++
++const heading = /^#+\s/
++const bullet = /^(?:[-*+•]|\d+[.)])\s+/
++
++function normalize(raw: string) {
++  return raw.normalize('NFKC').toLowerCase().replace(/[’‘]/g, "'")
++    .replace(/[*_]{2}|\x60/g, '').replace(/\s+/g, ' ').replace(/[。.!]$/, '').trim()
++}
++
++// Source offsets preserve the original Markdown across multiple sentences.
++function statements(summary: string) {
++  let offset = 0
++  return summary.split(/\r?\n|(?<=[。！？!?])|(?<=\.)\s+/).flatMap(raw => {
++    const trimmed = raw.trim()
++    const quote = trimmed.replace(bullet, '')
++    if (!quote) return []
++    const start = summary.indexOf(quote, offset)
++    offset = start + quote.length
++    const list = bullet.test(trimmed)
++    return [{ start, end: offset, quote, text: normalize(quote), list, nested: list && /^\s/.test(raw) }]
++  })
++}
++
++const pulled = /^(?:we(?:'ve| have)? )?(?:now |temporarily )?(?:withdrew|withdrawn|retracted|rolled back|pulled|removed|disabled|paused|suspended|reverted) (?:support for |the (?:general availability |ga )?(?:announcement|rollout|release) (?:of|for) )?it(?:$|,| (?:for|in|after|as|due to|because|while|until|pending|to)\b)/
++const passive = /^it (?:(?:has|have) (?:now )?been|was|were|is|are) (?:now |temporarily )?(?:withdrawn|retracted|rolled back|pulled|removed|disabled|paused|suspended|reverted|no longer (?:generally )?(?:available|supported))\b/
++const revoked = /^(?:我们)?(?:现已|已经|已|现)?(?:暂时)?(?:撤回|撤销|撤下|下架|回滚|暂停|停止提供|停止支持|不再提供|不再支持|停用|禁用|关闭|取消开放)了?(?:对)?该功能(?:的(?:正式)?(?:开放|上线|支持)(?:声明|公告)?)?(?:$|,)/
++const unavailable = /^该功能(?:现已|已经|已|现)?(?:被|暂时)?(?:撤回|撤销|撤下|下架|下线|回滚|暂停|停止提供|停止支持|不再提供|不再支持|不再可用|停用|禁用|关闭|取消开放)/
++
++function withdrawn(text: string) {
++  const claim = text.replace(/^(?:update|correction|更正|更新|勘误):\s*/, '')
++  if (/\b(?:if|not|never|plan|may|will|might|would|mistakenly)\b|[?？]|尚未|并未|计划|如果|没有|有误/.test(claim)) return false
++  const zh = claim.replace(/ /g, '').replace(/^(?:由于|因|为了解决)[^,]+,/, '')
++  return pulled.test(claim) || passive.test(claim) || revoked.test(zh) || unavailable.test(zh)
++}
++
++const audience = / (?:to|for) (?:everyone|all (?:claude code )?(?:users|customers|accounts)|every (?:claude code )?user)$/
++const plans = / (?:on|across|for) (?:all (?:claude code )?plans|every plan)$/
++const stable = / (?:in|on|with) (?:the )?stable (?:release|version|channel)(?: of claude code)?$/
++const exit = /^(?:it (?:has|have) (?:now )?(?:left|exited|graduated from)|it (?:is|are) (?:now )?(?:out of|no longer in)|we(?:'ve| have)? (?:taken|moved) it out of) (?:public |private )?(?:preview|beta)/
++const ga = /^it (?:(?:is|are|has become|have become) (?:now )?(?:generally available|ga)|(?:has|have) (?:now )?(?:reached|entered|moved to|graduated to) (?:general availability|ga))$/
++const announcement = /^(?:we(?:'ve| have)? (?:now )?made it generally available|(?:we(?:'ve| have)? announced the )?general availability (?:of|for) it)$/
++
++// Leaving preview requires an explicit destination. Availability to everyone
++// is sufficient only if the announcement also establishes a stable rollout.
++function english(text: string, leftPreview: boolean) {
++  const claim = text.replace(/^(?:starting today|as of today|in this release|in claude code),? /, '')
++    .replace(/^it(?:'s|'re) /, 'it is ')
++  const channel = claim.replace(stable, '')
++  const main = channel.replace(plans, '').replace(audience, '')
++  const transition = main.match(exit)?.[0]
++  if (transition === main) return 'exit'
++  const assertion = transition ? main.slice(transition.length).replace(/^(?:,? and |, )/, 'it ') : main
++  if (ga.test(assertion) || announcement.test(assertion)) return 'met'
++  if (transition && /^(?: to (?:general availability|ga)|it (?:now )?generally available)$/.test(assertion)) return 'met'
++  if (leftPreview && /^(?:everyone|all (?:claude code )?users) can (?:now )?use (?:it|them)$/.test(main)) return 'met'
++  if ((leftPreview || transition || channel !== claim) && main !== channel &&
++    /^it (?:(?:is|are) )?(?:now )?available$/.test(assertion)) return 'met'
++  return 'unknown'
++}
++
++const transitionZh = /^该功能(?:现已|已经|已)?(?:从(?:公开)?(?:公测|内测|测试|预览)(?:阶段|版)?转为|(?:结束|退出|脱离)(?:公开)?(?:公测|内测|测试|预览)(?:阶段|版)?)/
++const everyoneZh = /^(?:现在)?(?:全体|所有)(?:claudecode)?用户(?:现已|现在|现|已)?(?:均可|均可以|都可|都可以|都能|可以)正式(?:使用|启用)?该功能$/
++
++function chinese(text: string, leftPreview: boolean) {
++  const claim = text.replace(/ /g, '')
++    .replace(/^(?:自|从)(?:本版|这个版本|本版本|本次发布|今天|现在|即日)(?:起|开始),?/, '')
++    .replace(/,(?:无[需须]|不必)(?:打开|开启|启用)?(?:任何)?(?:实验|预览|测试)(?:性)?(?:开关|选项|标志)$/, '')
++  if (transitionZh.exec(claim)?.[0] === claim) return 'exit'
++  const main = claim.replace(/^面向(?:所有|全体)(?:claudecode)?用户,/, '')
++    .replace(/,(?:面向(?:全体|所有)用户开放|(?:全体|所有)用户均可使用)$/, '')
++    .replace(transitionZh, '该功能').replace(/^该功能,/, '该功能')
++  if (everyoneZh.test(main)) return 'met'
++  const plain = main.replace(/(?:面向|向|对)(?:全体|所有)(?:claudecode)?用户/, '')
++  if (/^该功能(?:现已|已经|已|现在|现)?正式(?:开放|可用|上线|推出|发布|启用)$/.test(plain)) return 'met'
++  if ((leftPreview || transitionZh.test(claim)) && main !== plain && /^该功能(?:现已|已|现在|现)?(?:开放|可用)$/.test(plain)) return 'met'
++  return 'unknown'
++}
++
++function status(text: string, leftPreview = false) {
++  if (withdrawn(text)) return 'counter'
++  if (/^(?:#+ )?(?:it|该功能):?$/.test(text)) return 'topic'
++  return text.includes('该功能') ? chinese(text, leftPreview) : english(text, leftPreview)
++}
++
++function reference(text: string, feature: Feature) {
++  const names = feature === 'mcp-skills' ? /\bthese skills\b/ : /\bthese subscriptions\b/
++  return text.replace(names, 'it').replace(/\b(?:this feature|they)\b/, 'it').replace(/(?:此|这项|这一)功能/, '该功能')
++}
++
++// Accept usage notes, not arbitrary subsequent qualifications to an announcement.
++function safeFollowup(text: string) {
++  if (/^no (?:experimental |feature )?flag (?:is )?(?:required|needed)$/.test(text)) return true
++  if (/^(?:无需|无须)(?:打开|开启|启用)?(?:任何)?(?:实验|预览|测试)(?:性)?(?:开关|选项|标志)$/.test(text)) return true
++  return !caution(text) && /^(?:(?:see|read|visit|you can|fixed|improved|learn more|to get started)\b|(?:你|您|用户)(?:可|能)|请|详见|例如|修复|优化)/.test(text)
++}
++
++/** Evaluate one official release. Unresolved scope and competing statements
++ * block positive results. Prefer a withdrawal over a contradictory announcement. */
++export function mcpAvailability(summary: string, title: string, feature: Feature): Claim | undefined {
++  const subject = subjects[feature]
++  const other = subjects[feature === 'mcp-events' ? 'mcp-skills' : 'mcp-events']
++  const parts = statements(summary)
++  let restricted = caution(normalize(title)) || /^\s*(?:\x60{3}|~~~)/m.test(summary)
++  let previous: number | undefined
++  let result: Claim | undefined
++  for (let i = 0; i < parts.length; i++) {
++    const { text, quote, list, nested, start, end } = parts[i]!
++    if (!subject.test(text)) {
++      if (heading.test(text)) {
++        restricted ||= caution(text)
++        if (previous !== undefined && result && restricted) result.state = 'unknown'
++      } else if (other.test(text)) {
++        previous = undefined
++      } else if (previous !== undefined && result) {
++        if (nested || (list ? caution(text) : !safeFollowup(text))) {
++          result.state = 'unknown'
++          if (end - previous <= 500) result.quote = summary.slice(previous, end)
++        }
++      } else if ((!list || text.endsWith(':')) && caution(text)) restricted = true
++      continue
++    }
++
++    previous = start
++    const claim = text.replace(subject, name => /[\u4e00-\u9fff]/.test(name) ? '该功能' : 'it')
++    let state = status(claim)
++    let evidence = quote
++    const next = parts[i + 1]
++    if (next && !subject.test(next.text) && !other.test(next.text)) {
++      const follow = status(reference(next.text, feature), state === 'exit')
++      if (follow === 'counter' || (!next.list && (state === 'exit' || state === 'topic') && follow === 'met')) {
++        state = follow
++        evidence = summary.slice(start, next.end)
++        i++
++      }
++    }
++    if (evidence.length <= 500 && state === 'counter') return { state, quote: evidence }
++    const certain = !result && !restricted && evidence.length <= 500 && state === 'met'
++    result = { state: certain ? 'met' : 'unknown', quote: evidence.slice(0, 500) }
++  }
++  return result
++}

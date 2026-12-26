@@ -715,3 +715,17 @@ it('切换偏好、恢复、归档、旧跟踪、周汇总和后台进展均不�
   await act(async () => updated())
   expect(host.querySelector('[aria-label="查看跟踪进展"]')).toBeNull()
 })
+
+it('从复核返回今日时从待看区开始，同页后台刷新不重置阅读位置', async () => {
+  api.stories.list.mockResolvedValue([{ ...story, pendingCount: 1, pending: [{ ...update, changeKey: 'c' }] }])
+  await act(async () => root.render(<App />))
+  const scroll = () => host.querySelector<HTMLElement>('main > .overflow-y-auto')!
+  await click('查看跟踪')
+  scroll().scrollTop = 450
+  await act(async () => host.querySelector<HTMLButtonElement>('button[title^="今日简报"]')!.click())
+  expect(host.querySelector('[aria-label="本主题跟踪"]')).not.toBeNull()
+  expect(scroll().scrollTop).toBe(0)
+  scroll().scrollTop = 80
+  await act(async () => updated())
+  expect(scroll().scrollTop).toBe(80)
+})

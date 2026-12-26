@@ -1166,7 +1166,10 @@ export function registerIpc(): void {
         condition: z.enum(['versions', 'mcp-skills', 'mcp-events', 'custom']), requirement: z.string().trim().max(300)
       }).strict()
     }).strict(),
-    reviewKey.extend({ disposition: z.enum(['retest', 'wait', 'dismiss']), note: z.string().trim().max(500) }).strict()
+    reviewKey.extend({
+      disposition: z.enum(['retest', 'wait', 'dismiss']), note: z.string().trim().max(500),
+      releaseId: z.string().regex(/^\d{1,20}$/).optional()
+    }).strict()
   ])
   ipcMain.handle('stories:recheck', (_e, raw: unknown) => {
     const input = reviewKey.pick({ id: true }).safeParse(raw)

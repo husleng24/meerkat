@@ -1,0 +1,127 @@
+{
+  "input": "隔离演练 · 503、修订和撤回为模拟材料",
+  "sinceCheck": [
+    "v2.1.353"
+  ],
+  "sinceAction": [
+    "v2.1.353",
+    "v2.1.352",
+    "v2.1.351",
+    "v2.1.350",
+    "v2.1.349"
+  ],
+  "newer": [
+    "v2.1.353",
+    "v2.1.352",
+    "v2.1.351",
+    "v2.1.350",
+    "v2.1.349",
+    "v2.1.348"
+  ],
+  "assessment": {
+    "state": "unknown",
+    "evidence": {
+      "tag": "v2.1.353",
+      "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+      "quote": "Skills from MCP servers are now generally available"
+    },
+    "reason": "官方已宣布正式可用。指定环境或额外要求尚未证实。"
+  },
+  "lastComplete": 1797640200020,
+  "after503": 1797640200020,
+  "recovered": 1797640320041,
+  "copies": [
+    "Claude Code · 官方发布记录\n\nv2.1.353 https://github.com/anthropics/claude-code/releases/tag/v2.1.353\n- Skills from MCP servers are now generally available\n\nv2.1.349 https://github.com/anthropics/claude-code/releases/tag/v2.1.349\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "Claude Code · 官方发布记录\n\n官方更正 · v2.1.349 · This release has been withdrawn\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.349\n\nv2.1.353 https://github.com/anthropics/claude-code/releases/tag/v2.1.353\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。"
+  ],
+  "systemNotificationStub": [
+    "Meerkat · 最近正式发布 Claude Code v2.1.348",
+    "Meerkat · 最近正式发布 Claude Code v2.1.351",
+    "Meerkat · 最近正式发布 Claude Code v2.1.352",
+    "Meerkat · 最近正式发布 Claude Code v2.1.353",
+    "Meerkat · v2.1.349 已被官方撤回 Claude Code v2.1.349"
+  ],
+  "inApp": [],
+  "releaseRequests": 10,
+  "openedExternalLinks": 0,
+  "integrity": [
+    [
+      "ok"
+    ]
+  ],
+  "foreignKeyErrors": [],
+  "schema": 37,
+  "updates": [
+    {
+      "kind": "progress",
+      "tag": "v2.1.348",
+      "pending": true,
+      "batch": [
+        "v2.1.348"
+      ]
+    },
+    {
+      "kind": "progress",
+      "tag": "v2.1.351",
+      "pending": true,
+      "batch": [
+        "v2.1.351",
+        "v2.1.350",
+        "v2.1.349"
+      ]
+    },
+    {
+      "kind": "progress",
+      "tag": "v2.1.352",
+      "pending": true,
+      "batch": [
+        "v2.1.352"
+      ]
+    },
+    {
+      "kind": "progress",
+      "tag": "v2.1.353",
+      "pending": true,
+      "batch": [
+        "v2.1.353"
+      ]
+    },
+    {
+      "kind": "correction",
+      "tag": "v2.1.349",
+      "pending": false,
+      "batch": []
+    }
+  ],
+  "actions": [
+    {
+      "disposition": "wait",
+      "basis": {
+        "tag": "v2.1.347",
+        "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.347",
+        "publishedAt": 1797278128000,
+        "observedAt": 1797294603927,
+        "releaseId": "481973826",
+        "quote": "Beta support for skills from MCP servers expanded to some cloud environments.",
+        "truncated": false,
+        "manual": false
+      },
+      "rule": "unknown"
+    },
+    {
+      "disposition": "retest",
+      "basis": {
+        "tag": "v2.1.349",
+        "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.349",
+        "publishedAt": 1797444907000,
+        "observedAt": 1797467400016,
+        "releaseId": "484975428",
+        "quote": "- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).",
+        "truncated": false,
+        "manual": true
+      },
+      "rule": "unknown"
+    }
+  ],
+  "deliveries": 0
+}

@@ -325,7 +325,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         )}
 
         <div className="lumen-glow" />
-        <div className="relative min-h-0 flex-1 overflow-y-auto">
+        <div key={nav === 'today' ? activeId : undefined} className="relative min-h-0 flex-1 overflow-y-auto">
           {nav === 'today' && !viewDate && activeId && (
             <DeliveryNotice topicId={activeId} onOpen={() => {
               go('settings')

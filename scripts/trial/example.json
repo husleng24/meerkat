@@ -1,0 +1,52 @@
+{
+  "sample": "合成",
+  "asOf": "2027-02-01",
+  "people": [
+    {
+      "id": "01", "role": "核心",
+      "A": { "task": "甲", "seconds": [380, 0, 20], "correct": [true, true, true, true] },
+      "B": { "task": "乙", "seconds": [220, 0, 20], "correct": [true, true, true, true] },
+      "C": { "task": "丙", "seconds": [250, 35, 15], "correct": [true, true, true, true] },
+      "first": "2027-01-04", "exit": null, "opportunity": "有事件",
+      "actions": [
+        { "day": "2027-01-10", "evidence": "v1", "kind": "继续等" },
+        { "day": "2027-01-10", "evidence": "v1", "kind": "继续等" },
+        { "day": "2027-01-11", "evidence": "v2", "kind": "安排重测" }
+      ]
+    },
+    {
+      "id": "02", "role": "核心",
+      "A": { "task": "乙", "seconds": [300, 0, 0], "correct": [true, true, false, true] },
+      "B": { "task": "丙", "seconds": [200, 0, 40], "correct": [true, true, true, true] },
+      "C": { "task": "甲", "seconds": [160, 15, 5], "correct": [true, true, true, true] },
+      "first": "2027-01-04", "exit": null, "opportunity": "有事件",
+      "actions": [
+        { "day": "2027-01-04", "evidence": "v1", "kind": "继续等" },
+        { "day": "2027-01-11", "evidence": "v1", "kind": "安排重测" },
+        { "day": "2027-01-12", "evidence": "v2", "kind": "已看" },
+        { "day": "2027-01-25", "evidence": "v3", "kind": "指定演练" }
+      ]
+    },
+    {
+      "id": "03", "role": "核心",
+      "A": { "task": "丙", "seconds": [0, 0, 0], "correct": [false, false, false, false] },
+      "B": { "task": "甲", "missing": "退出" },
+      "C": { "task": "乙", "seconds": [261, 25, 15], "correct": [true, true, true, true] },
+      "first": "2027-01-04", "exit": "2027-01-09", "opportunity": "未知", "actions": []
+    },
+    {
+      "id": "04", "role": "核心",
+      "A": { "task": "甲", "seconds": [280, 0, 0], "correct": [true, true, true, true] },
+      "B": { "task": "乙", "missing": "工具故障" },
+      "C": { "task": "丙", "missing": "资料不足" },
+      "first": "2027-01-04", "exit": null, "opportunity": "无事件", "actions": []
+    },
+    {
+      "id": "07", "role": "产品",
+      "A": { "task": "甲", "seconds": [0, 0, 0], "correct": [false, false, false, false] },
+      "B": { "task": "乙", "seconds": [100, 0, 0], "correct": [true, true, true, true] },
+      "C": { "task": "丙", "missing": "未记录" },
+      "first": "2027-01-05", "exit": null, "opportunity": "未知", "actions": []
+    }
+  ]
+}

@@ -201,3 +201,66 @@ it('正式发布时间和发现时间分开展示，正常扫描耗时不触发�
   await click('收起发布说明')
   expect(host.querySelector('.line-clamp-3')).toBeTruthy()
 })
+
+it('从今日打开直接定位复核，刷新保留草稿，撤销失效选文，复制和处置都校验依据', async () => {
+  let update!: () => void
+  const entry = { ...observation, quote: '正式公告', truncated: false }
+  const latest = { ...entry, releaseId: '11', tag: 'v2.1.1', url: release.url.replace('2.1.0', '2.1.1') }
+  const preference = { version: '2.1.0', condition: 'versions', environment: 'ENV_MARKER', requirement: 'REQ_MARKER' }
+  const assessment = { state: 'none', reason: '仅合并版本' }
+  const lastAction = { at, disposition: 'wait', preference, note: 'NOTE_MARKER', assessment, sources: [entry] }
+  const view = { id: 'code', product: 'claude-code', token: 'old', verifiedAt: at, preference, lastAction, assessment,
+    choices: [latest, entry], sources: [latest], newer: [latest], sinceAction: [latest.tag], sinceCheck: [latest.tag],
+    publicText: '官方原文 · 仍需核对适用范围', changes: [] }
+  const changed = { ...view, choices: [latest], token: 'new' }
+  const recheck = vi.fn().mockResolvedValue(view)
+  const reviewProduct = vi.fn().mockResolvedValue({ ok: false, error: '依据已变化' })
+  const writeText = vi.fn()
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  vi.stubGlobal('meerkat', { stories: { list: async () => [productStory], recheck, reviewProduct,
+    onUpdated(fn: () => void) { update = fn } } })
+  await act(async () => root.render(<TopicNames.Provider value={topics}><StoryProvider>
+    <StoriesPage topics={topics} focusStory={{ id: 'code' }} onOpen={vi.fn()} />
+  </StoryProvider></TopicNames.Provider>))
+  expect(button('收起复核')).toBeDefined()
+  const note = () => host.querySelector<HTMLInputElement>('input[placeholder="可选，写下原因或下一步"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(note(), '留下草稿')
+    note().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await select('处置依据', entry.releaseId)
+  const preview = [...host.querySelectorAll('details')].find(d => d.textContent?.includes('复制公开说明'))!
+  await act(async () => { preview.open = true; preview.dispatchEvent(new Event('toggle')) })
+  await click('复制预览文本')
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(view.publicText)
+  recheck.mockResolvedValue(changed)
+  await click('复制预览文本')
+  expect(writeText).toHaveBeenCalledTimes(1)
+  expect(host.textContent).toContain('依据已变化')
+  await act(async () => update())
+  expect(note().value).toBe('留下草稿')
+  expect(button('继续等')?.disabled).toBe(true)
+  expect(host.textContent).toContain('所选原文已变化')
+  expect(button('已核对新依据')?.disabled).toBe(true)
+  await select('处置依据', latest.releaseId)
+  await click('已核对新依据')
+  await click('继续等')
+  expect(reviewProduct).toHaveBeenCalledExactlyOnceWith({ id: 'code', token: 'new', disposition: 'wait',
+    note: '留下草稿', releaseId: latest.releaseId })
+  expect(note().value).toBe('留下草稿')
+  await click('查看最新预览')
+  let finish!: (result: typeof changed) => void
+  recheck.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => button('复制预览文本')!.click())
+  let refresh!: (result: typeof changed) => void
+  recheck.mockImplementationOnce(() => new Promise(resolve => { refresh = resolve }))
+  await act(async () => update())
+  await act(async () => finish(changed))
+  expect(writeText).toHaveBeenCalledTimes(1)
+  await act(async () => refresh(changed))
+  recheck.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => button('复制预览文本')!.click())
+  await act(async () => root.render(<p>已离开</p>))
+  await act(async () => finish(changed))
+  expect(writeText).toHaveBeenCalledTimes(1)
+})

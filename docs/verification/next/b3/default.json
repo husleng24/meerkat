@@ -1,0 +1,826 @@
+{
+  "label": "default",
+  "frozenAt": "2026-12-26T12:21:14Z",
+  "casesSha256": "f23a4d3896d42a57bad598ac0a2500ad5dc0192e98f6b96048da207dd62dd56b",
+  "runnerSha256": "9c34c7012de2849bfca9334afbeec12e39394e86d96847abf1b291c5d310c1f8",
+  "moduleSha256": "0ce394df70455a537b41789177cee3738d2a6198b936fa8674ca005d6f4c404a",
+  "node": "v24.21.0",
+  "startedAt": "2026-12-26T12:45:53.376Z",
+  "finishedAt": "2026-12-26T12:45:53.386Z",
+  "summary": {
+    "n": 40,
+    "states": {
+      "met": 4,
+      "counter": 2,
+      "unknown": 32,
+      "manual": 2,
+      "none": 0,
+      "invalid": 0
+    },
+    "positives": {
+      "n": 16,
+      "states": {
+        "met": 4,
+        "counter": 0,
+        "unknown": 12,
+        "manual": 0,
+        "none": 0,
+        "invalid": 0
+      },
+      "correct": 4,
+      "misses": [
+        "B3-01",
+        "B3-02",
+        "B3-04",
+        "B3-06",
+        "B3-07",
+        "B3-08",
+        "B3-10",
+        "B3-11",
+        "B3-12",
+        "B3-14",
+        "B3-15",
+        "B3-16"
+      ],
+      "invalidCitations": []
+    },
+    "negatives": {
+      "n": 24,
+      "states": {
+        "met": 0,
+        "counter": 2,
+        "unknown": 20,
+        "manual": 2,
+        "none": 0,
+        "invalid": 0
+      },
+      "correct": 22,
+      "misses": [
+        "B3-39",
+        "B3-40"
+      ],
+      "invalidCitations": []
+    },
+    "withdrawals": {
+      "n": 4,
+      "states": {
+        "met": 0,
+        "counter": 2,
+        "unknown": 2,
+        "manual": 0,
+        "none": 0,
+        "invalid": 0
+      },
+      "correct": 2,
+      "misses": [
+        "B3-39",
+        "B3-40"
+      ],
+      "invalidCitations": []
+    },
+    "falsePositives": [],
+    "errors": []
+  },
+  "results": [
+    {
+      "id": "B3-01",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.2",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.2",
+          "quote": "MCP server skills are now generally available in Claude Code."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-01",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-02",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.4",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.4",
+          "quote": "Skills from MCP servers are now available to all users."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-02",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-03",
+      "actual": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.6",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.6",
+          "quote": "MCP server skills have reached general availability."
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      },
+      "score": {
+        "id": "B3-03",
+        "expectedState": "met",
+        "state": "met",
+        "cited": true,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-04",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-04",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": false,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-05",
+      "actual": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.10",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.10",
+          "quote": "MCP 服务器技能已正式开放。"
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      },
+      "score": {
+        "id": "B3-05",
+        "expectedState": "met",
+        "state": "met",
+        "cited": true,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-06",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.12",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.12",
+          "quote": "所有用户现在都可以使用 MCP 服务器提供的技能。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-06",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-07",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.14",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.14",
+          "quote": "MCP 服务器技能现已向所有用户开放。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-07",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-08",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.16",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.16",
+          "quote": "来自 MCP 服务器的技能已结束测试，现已全面开放。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-08",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-09",
+      "actual": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.18",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.18",
+          "quote": "MCP server event subscriptions are now generally available."
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      },
+      "score": {
+        "id": "B3-09",
+        "expectedState": "met",
+        "state": "met",
+        "cited": true,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-10",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.20",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.20",
+          "quote": "All users can now subscribe to events from MCP servers."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-10",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-11",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.22",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.22",
+          "quote": "Event subscriptions for MCP servers are now available to everyone."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-11",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-12",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.24",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.24",
+          "quote": "MCP server event subscriptions are now GA."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-12",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-13",
+      "actual": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.26",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.26",
+          "quote": "MCP 服务器事件订阅现已正式开放。"
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      },
+      "score": {
+        "id": "B3-13",
+        "expectedState": "met",
+        "state": "met",
+        "cited": true,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-14",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-14",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": false,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-15",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-15",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": false,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-16",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-16",
+        "expectedState": "met",
+        "state": "unknown",
+        "cited": false,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-17",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.34",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.34",
+          "quote": "MCP server skills are now generally available in Claude Desktop. Claude Code still lacks support."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-17",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-18",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.36",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.36",
+          "quote": "Claude Desktop 的 MCP 服务器事件订阅已正式开放。Claude Code 暂不支持。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-18",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-19",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.38",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.38",
+          "quote": "Fixed duplicate MCP server event subscriptions. The new terminal theme is now generally available."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-19",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-20",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.40",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.40",
+          "quote": "改进了 MCP 服务器技能的加载速度。终端主题现已向所有用户开放。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-20",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-21",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-21",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-22",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-22",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-23",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.46",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.46",
+          "quote": "MCP server event subscriptions are generally available only on enterprise-managed deployments."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-23",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-24",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.48",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.48",
+          "quote": "MCP 服务器技能仅在企业托管环境中正式开放。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-24",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-25",
+      "actual": {
+        "state": "unknown",
+        "reason": "官方资料不完整，条件尚未证实。请在检查恢复后复核。"
+      },
+      "score": {
+        "id": "B3-25",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-26",
+      "actual": {
+        "state": "unknown",
+        "reason": "官方资料不完整，条件尚未证实。请在检查恢复后复核。"
+      },
+      "score": {
+        "id": "B3-26",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-27",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.54",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.54",
+          "quote": "MCP server event subscriptions are generally available. MCP server event subscriptions remain in private beta."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-27",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-28",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.56",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.56",
+          "quote": "MCP 服务器技能已正式开放。MCP 服务器技能仍处于内部测试阶段。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-28",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-29",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.58",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.58",
+          "quote": "MCP server skills are not yet generally available."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-29",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-30",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.60",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.60",
+          "quote": "计划在下个版本向所有用户开放 MCP 服务器事件订阅。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-30",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-31",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-31",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-32",
+      "actual": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      },
+      "score": {
+        "id": "B3-32",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-33",
+      "actual": {
+        "state": "manual",
+        "reason": "请对照官方原文手工核实条件。"
+      },
+      "score": {
+        "id": "B3-33",
+        "expectedState": "manual",
+        "state": "manual",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-34",
+      "actual": {
+        "state": "manual",
+        "reason": "请对照官方原文手工核实条件。"
+      },
+      "score": {
+        "id": "B3-34",
+        "expectedState": "manual",
+        "state": "manual",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-35",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.70",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.70",
+          "quote": "MCP server skills are now available to all beta testers."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-35",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-36",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.72",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.72",
+          "quote": "MCP 服务器事件订阅正在逐步开放，目前仅限受邀用户。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-36",
+        "expectedState": "unknown",
+        "state": "unknown",
+        "cited": null,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-37",
+      "actual": {
+        "state": "counter",
+        "evidence": {
+          "tag": "v2.8.74",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.74",
+          "quote": "We have withdrawn general availability of MCP server skills."
+        },
+        "reason": "发现可能的反证，请核对原文和之前的选择。"
+      },
+      "score": {
+        "id": "B3-37",
+        "expectedState": "counter",
+        "state": "counter",
+        "cited": true,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-38",
+      "actual": {
+        "state": "counter",
+        "evidence": {
+          "tag": "v2.8.76",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.76",
+          "quote": "我们已撤回 MCP 服务器技能正式开放的公告。"
+        },
+        "reason": "发现可能的反证，请核对原文和之前的选择。"
+      },
+      "score": {
+        "id": "B3-38",
+        "expectedState": "counter",
+        "state": "counter",
+        "cited": true,
+        "correct": true,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-39",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.78",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.78",
+          "quote": "We have rolled back MCP server event subscriptions for all users."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-39",
+        "expectedState": "counter",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    },
+    {
+      "id": "B3-40",
+      "actual": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.8.80",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.80",
+          "quote": "MCP 服务器事件订阅已停止向所有用户开放，现已回退到内测阶段。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      },
+      "score": {
+        "id": "B3-40",
+        "expectedState": "counter",
+        "state": "unknown",
+        "cited": true,
+        "correct": false,
+        "falsePositive": false
+      }
+    }
+  ]
+}

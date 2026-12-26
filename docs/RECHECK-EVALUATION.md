@@ -2,14 +2,58 @@
 
 2026-12-26 在隔离 SQLite 库运行。评测使用公开发布元数据、少量发布说明和合成用例，不接触个人档案、模型或真实通知渠道。这里的“提醒”指用例产生的提醒对象。操作系统显示、点击和用户阅读需要分别验收。
 
+## 本轮开发评测与默认路径
+
+**本轮独立首测未达标，桌面端沿用 v0.2.2 的判断规则。** 已移除候选模块和调用入口。开发集的改进只计作 B2 实验。用户仍会在下表四种明确公告上看到“尚未证实”，需要通过原文自行核对。新增的手选依据和决策记录不改变自动判定。独立样本、首次结果和两版复跑方式见[独立评测留档](verification/next/b3/)。
+
+修改规则前，在 `v0.2.2`（`6b82257`）执行[上轮 24 例](verification/0.3.0-rc.1/holdout.ts)，输出与[首次结果](verification/0.3.0-rc.1/first-run.json)逐字节相同。独立评测者冻结新材料后，才在旧 24 例及新增开发集上调整规则。旧样本、预期和首次结果全部保留。
+
+| 检查 | 当前默认路径 | 已隔离候选 |
+|---|---|---|
+| B1 · 12 周回放 | 346 条记录，93 个正式版，78 次提醒，15 个同批早期版本保留，重放无重复 | 同一组回放通过 |
+| B1 · 旧声明回归 | 20/20、15/15、18/18 | 三组均通过 |
+| B2 · 旧 24 例 | 命中 4/8，漏判 4/8，误判满足 0/16。16 条反例均为未知 | **实验**命中 8/8，漏判 0/8，误判满足 0/16。14 条未知，15、24 两条标为反证 |
+| B2 · 最小配对 | 分开评估，不将实验成绩计入默认路径 | **实验**四个正例均引用对应版本的原句，四个反例均未知，误判满足 0/4 |
+| B4 · 56 例生产采集路径 | 条件命中 12/12，误判满足 0/44。提醒命中 50/50，误报 0/6，重复 0/56 | 只做过直接写入回归，未在候选上跑完整的 56 例采集 |
+
+### 四条漏判与最小反例
+
+| 旧编号 | 首次偏离契约的位置 | 反例只替换这一处 |
+|---|---|---|
+| 02 | 整行匹配把正式开放后的用法说明也算进谓语，导致声明匹配失败 | “现已”换成“尚未” |
+| 04 | 主体未识别 `supplied by`。结束预览和面向所有用户的范围跨句，单句匹配也无法覆盖 | `everyone` 换成 `invited testers only` |
+| 05 | 只识别名词“事件订阅”，漏掉“订阅……发出的事件”的动宾结构。无需开启实验开关也需要结合语气判断 | “所有用户”换成“仅受邀用户” |
+| 08 | 范围仅接受 `all users`，不能识别明确指定 Claude Code 全体用户的措辞 | `has reached` 换成 `has not reached` |
+
+候选按功能、阶段、范围和上下文核对，保留连续原句，跨句时连同主语一起引用。开发中曾把示例、计划和后续范围限制误判为正式开放，因而补充了相应反例。最终[开发回归](../scripts/experimental/recheck-statements.test.ts.fixture)共 63 项通过，覆盖上述最小配对、否定撤回、主动与被动撤回、同版冲突、时间相同和乱序等情况。10 条撤回用例在两种输入顺序下均引用撤回句。这些结果只说明候选在参与开发的样本上的表现，无法估计实际召回率或用户节省的时间。
+
+### 复跑及隔离证据
+
+从仓库根目录运行。复跑候选需要本地已有 `v0.2.2` 标签、Git、tar 和已安装的项目依赖。
+
+```sh
+pnpm exec vitest run tests/recheck-isolation.test.ts tests/product-replay.test.ts tests/product-recheck-evaluation.test.ts tests/product-recheck-collect.test.ts tests/product-recheck-holdout.test.ts tests/product-recheck-validation.test.ts tests/review-product.test.ts tests/production-journey.test.ts tests/product-flow.test.ts tests/product-releases.test.ts
+pnpm exec tsx scripts/evaluate-rechecks.ts
+pnpm exec tsx scripts/evaluate-declarations.ts
+node scripts/experimental/replay-rechecks.cjs
+pnpm build
+node scripts/experimental/verify-default.cjs
+```
+
+- [默认路径回归](../tests/recheck-isolation.test.ts)逐例比较旧 24 例的结果、理由、标签、链接和原句，并检查应用源码没有实验入口。上述 10 个测试文件共 88 项通过。单元测试无需预先构建。
+- [实验复跑](../scripts/experimental/replay-rechecks.cjs)从标签取出基线和原始开发材料，仅在临时目录应用[封存补丁](verification/next/b3/candidate.patch)，校验三个领域文件的 SHA-256，运行原样保留的开发测试，结束后清理临时目录。无须切换工作区或启用应用开关。
+- [构建检查](../scripts/experimental/verify-default.cjs)核对 Electron Builder 的文件范围、主进程内的默认规则和资源内容。本轮检查了 116 个打包输入，未检出实验规则或入口。此项覆盖构建文件与打包配置，安装后各平台行为需另行验收。
+
+以下保留上轮评测记录与复现说明。
+
 ## 复现
 
 ```sh
 pnpm exec tsx scripts/evaluate-rechecks.ts
-pnpm exec vitest run tests/product-replay.test.ts tests/product-recheck-evaluation.test.ts tests/product-flow.test.ts tests/product-releases.test.ts
+pnpm exec vitest run tests/product-replay.test.ts tests/product-recheck-evaluation.test.ts tests/product-recheck-collect.test.ts tests/product-flow.test.ts tests/product-releases.test.ts
 ```
 
-第一条命令逐例列出编号、验收情形、预期和实际结论、引用版本、证据检查、两次采集的提醒与复核结果。失败时进程以非零状态退出。第二条命令验证同一批数据的验收断言和真实采集、持久化、提醒、周回顾流程。
+第一条命令直接写入发布记录，逐例列出编号、验收情形、预期和实际结论、引用版本、证据检查、两轮处理的提醒与复核结果。失败时进程以非零状态退出。第二条命令包含从 HTTP 响应开始的同批 56 例生产采集验证，以及历史回放、持久化、提醒和周回顾流程。
 
 ## 12 周发布回放
 
@@ -25,7 +69,11 @@ pnpm exec vitest run tests/product-replay.test.ts tests/product-recheck-evaluati
 
 ## 56 个固定案例
 
-[评测程序](../scripts/evaluate-rechecks.ts)为每例启用独立产品跟踪，保存一次公开记录，调用正式的跟踪和条件复核用例，再以新的批次重复相同材料。断言结论类别、对应引文、首次提醒与重复提醒。通过 56/56。
+[评测程序](../scripts/evaluate-rechecks.ts)为每例启用独立产品跟踪，通过 `recordReleases` 直接写入发布记录，调用正式的跟踪和条件复核用例，再以新的批次重复相同材料。这条回归保留原有断言，结果 56/56。
+
+**B4 另走完整生产采集路径。** [采集测试](../tests/product-recheck-collect.test.ts)复用原 56 例、日期和预期，每例使用独立 SQLite 内存库。只替换 HTTP，按对应官方仓库的发布接口返回原记录，连续两轮经过 `runCollect`、`fetchSource`、持久化、`refreshStories` 和 `recheckEvidence`，共 112 次采集。第 10 例保留第一页的有效公告，用响应头指向下一页，第二页请求返回 HTTP 503。两轮均保留第一页记录、显示检查缺口，不推进完整检查时间，不发提醒。
+
+每例分别核对两轮结论、目标引文与提醒。第二轮对照完整判断对象，核实未新增提醒及进展记录。下表为当前默认路径的完整采集结果，与直接写入回归使用同一批材料，两组分母不相加。
 
 | 观察项 | 分母 | 结果 |
 |---|---|---|

@@ -6,7 +6,7 @@ import { recheckEvidence, type ReviewCommand } from './product-recheck'
 export function productRecheck(store: Store, id: string) {
   const evidence = recheckEvidence(store, id)
   if (!evidence) return null
-  const token = createHash('sha256').update(JSON.stringify(evidence)).digest('hex')
+  const token = createHash('sha256').update(JSON.stringify([store.rechecks.revision(id), evidence])).digest('hex')
   return { ...evidence, token }
 }
 
@@ -21,10 +21,15 @@ export function reviewProduct(store: Store, input: ReviewCommand, now = Date.now
       if (view.product !== 'claude-code' && p.condition.startsWith('mcp-')) return { ok: false, error: '该条件仅适用于 Claude Code。' }
       store.rechecks.configure(input.id, p)
     } else {
-      if (!view.sources.length) return { ok: false, error: '暂无可供复核的官方证据。' }
+      const selected = view.choices.find(row => row.releaseId === input.releaseId)
+      if (input.releaseId !== undefined && !selected) return { ok: false, error: '所选原文已不可用，请重新核对。' }
+      const sources = [...view.sources]
+      if (selected && !sources.some(s => s.url === selected.url)) sources.push({ tag: selected.tag, url: selected.url })
+      if (!sources.length) return { ok: false, error: '暂无可供复核的官方证据。' }
       const action: ProductAction = {
         storyId: input.id, productId: view.product, at: now, disposition: input.disposition, note: input.note,
-        preference: view.preference, assessment: view.assessment, sources: view.sources
+        preference: view.preference, assessment: view.assessment, sources, throughBatchId: view.throughBatchId,
+        basis: selected ? { ...selected, manual: true } : view.basis
       }
       store.rechecks.record(action)
     }

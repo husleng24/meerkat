@@ -78,7 +78,10 @@ export function checkProduct(store: Store, story: Story, productId: ProductId, b
   const warning = [status.warning, status.historyWarning, uncertain ? '最新正式发布时间待核，暂缓新版提醒' : '']
     .filter(Boolean).join('。')
   check.covered = status.warning || status.historyWarning ? 0 : 1
-  if (!warning) check.verifiedAt = batch.now
+  if (!warning) {
+    check.previousVerifiedAt = check.verifiedAt ?? story.createdAt
+    check.verifiedAt = batch.now
+  }
   if (updates.length) check.outcome = 'progress'
   else if (uncertain) check.outcome = 'insufficient'
   else if (!warning) check.outcome = decision.history.length ? 'unchanged' : 'noReport'

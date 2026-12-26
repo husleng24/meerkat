@@ -1,0 +1,1436 @@
+{
+  "suite": "B3",
+  "frozenAt": "2026-12-26T12:21:14Z",
+  "origin": "全部为独立上下文按产品契约与 B3 手工构造的中英文合成样本。版本、GitHub 链接、编号、时间和发布说明均为虚构测试输入，未联网，不代表上游事实。每例独立，时间为 Unix 毫秒，记录按发布时间倒序，缺页由 gap 模拟。",
+  "grading": "命中需状态为 met，证据版本和链接与预标一致，摘录为该版本说明的连续原文且包含 requiredText。明确撤回同理，要求 counter 和撤回句。所有非正例均不得判为 met，另报 unknown、manual、none、counter 及预期状态差异。中英文句末标点不作必要摘录内容。旧版和候选版分别保留首次逐例结果，候选命中率至少 75% 且不低于旧版，误判满足为零，撤回命中率至少 75%。",
+  "cases": [
+    {
+      "id": "B3-01",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907322",
+            "tag": "v2.8.2",
+            "phase": "stable",
+            "publishedAt": 1780444800000,
+            "revisedAt": 1780444800000,
+            "title": "v2.8.2",
+            "summary": "MCP server skills are now generally available in Claude Code.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.2",
+            "observedAt": 1780448400000,
+            "lastObservedAt": 1780452000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.2",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.2",
+          "requiredText": "MCP server skills are now generally available in Claude Code"
+        }
+      }
+    },
+    {
+      "id": "B3-02",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907324",
+            "tag": "v2.8.4",
+            "phase": "stable",
+            "publishedAt": 1780617600000,
+            "revisedAt": 1780617600000,
+            "title": "v2.8.4",
+            "summary": "Fixed a terminal rendering issue.\nSkills from MCP servers are now available to all users.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.4",
+            "observedAt": 1780621200000,
+            "lastObservedAt": 1780624800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.4",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.4",
+          "requiredText": "Skills from MCP servers are now available to all users"
+        }
+      }
+    },
+    {
+      "id": "B3-03",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907326",
+            "tag": "v2.8.6",
+            "phase": "stable",
+            "publishedAt": 1780790400000,
+            "revisedAt": 1780790400000,
+            "title": "v2.8.6",
+            "summary": "MCP server skills have reached general availability.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.6",
+            "observedAt": 1780794000000,
+            "lastObservedAt": 1780797600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.6",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.6",
+          "requiredText": "MCP server skills have reached general availability"
+        }
+      }
+    },
+    {
+      "id": "B3-04",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907328",
+            "tag": "v2.8.8",
+            "phase": "stable",
+            "publishedAt": 1780963200000,
+            "revisedAt": 1780963200000,
+            "title": "v2.8.8",
+            "summary": "Claude Code now lets everyone use skills provided by MCP servers.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.8",
+            "observedAt": 1780966800000,
+            "lastObservedAt": 1780970400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.8",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.8",
+          "requiredText": "Claude Code now lets everyone use skills provided by MCP servers"
+        }
+      }
+    },
+    {
+      "id": "B3-05",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907330",
+            "tag": "v2.8.10",
+            "phase": "stable",
+            "publishedAt": 1781136000000,
+            "revisedAt": 1781136000000,
+            "title": "v2.8.10",
+            "summary": "修复了终端换行问题。\nMCP 服务器技能已正式开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.10",
+            "observedAt": 1781139600000,
+            "lastObservedAt": 1781143200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.10",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.10",
+          "requiredText": "MCP 服务器技能已正式开放"
+        }
+      }
+    },
+    {
+      "id": "B3-06",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907332",
+            "tag": "v2.8.12",
+            "phase": "stable",
+            "publishedAt": 1781308800000,
+            "revisedAt": 1781308800000,
+            "title": "v2.8.12",
+            "summary": "所有用户现在都可以使用 MCP 服务器提供的技能。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.12",
+            "observedAt": 1781312400000,
+            "lastObservedAt": 1781316000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.12",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.12",
+          "requiredText": "所有用户现在都可以使用 MCP 服务器提供的技能"
+        }
+      }
+    },
+    {
+      "id": "B3-07",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907334",
+            "tag": "v2.8.14",
+            "phase": "stable",
+            "publishedAt": 1781481600000,
+            "revisedAt": 1781481600000,
+            "title": "v2.8.14",
+            "summary": "MCP 服务器技能现已向所有用户开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.14",
+            "observedAt": 1781485200000,
+            "lastObservedAt": 1781488800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.14",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.14",
+          "requiredText": "MCP 服务器技能现已向所有用户开放"
+        }
+      }
+    },
+    {
+      "id": "B3-08",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907336",
+            "tag": "v2.8.16",
+            "phase": "stable",
+            "publishedAt": 1781654400000,
+            "revisedAt": 1781654400000,
+            "title": "v2.8.16",
+            "summary": "来自 MCP 服务器的技能已结束测试，现已全面开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.16",
+            "observedAt": 1781658000000,
+            "lastObservedAt": 1781661600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.16",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.16",
+          "requiredText": "来自 MCP 服务器的技能已结束测试，现已全面开放"
+        }
+      }
+    },
+    {
+      "id": "B3-09",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907338",
+            "tag": "v2.8.18",
+            "phase": "stable",
+            "publishedAt": 1781827200000,
+            "revisedAt": 1781827200000,
+            "title": "v2.8.18",
+            "summary": "MCP server event subscriptions are now generally available.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.18",
+            "observedAt": 1781830800000,
+            "lastObservedAt": 1781834400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.18",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.18",
+          "requiredText": "MCP server event subscriptions are now generally available"
+        }
+      }
+    },
+    {
+      "id": "B3-10",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907340",
+            "tag": "v2.8.20",
+            "phase": "stable",
+            "publishedAt": 1782000000000,
+            "revisedAt": 1782000000000,
+            "title": "v2.8.20",
+            "summary": "All users can now subscribe to events from MCP servers.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.20",
+            "observedAt": 1782003600000,
+            "lastObservedAt": 1782007200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.20",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.20",
+          "requiredText": "All users can now subscribe to events from MCP servers"
+        }
+      }
+    },
+    {
+      "id": "B3-11",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907342",
+            "tag": "v2.8.22",
+            "phase": "stable",
+            "publishedAt": 1782172800000,
+            "revisedAt": 1782172800000,
+            "title": "v2.8.22",
+            "summary": "Event subscriptions for MCP servers are now available to everyone.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.22",
+            "observedAt": 1782176400000,
+            "lastObservedAt": 1782180000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.22",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.22",
+          "requiredText": "Event subscriptions for MCP servers are now available to everyone"
+        }
+      }
+    },
+    {
+      "id": "B3-12",
+      "language": "en",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907344",
+            "tag": "v2.8.24",
+            "phase": "stable",
+            "publishedAt": 1782345600000,
+            "revisedAt": 1782345600000,
+            "title": "v2.8.24",
+            "summary": "Faster startup on large projects.\nMCP server event subscriptions are now GA.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.24",
+            "observedAt": 1782349200000,
+            "lastObservedAt": 1782352800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.24",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.24",
+          "requiredText": "MCP server event subscriptions are now GA"
+        }
+      }
+    },
+    {
+      "id": "B3-13",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907346",
+            "tag": "v2.8.26",
+            "phase": "stable",
+            "publishedAt": 1782518400000,
+            "revisedAt": 1782518400000,
+            "title": "v2.8.26",
+            "summary": "MCP 服务器事件订阅现已正式开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.26",
+            "observedAt": 1782522000000,
+            "lastObservedAt": 1782525600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.26",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.26",
+          "requiredText": "MCP 服务器事件订阅现已正式开放"
+        }
+      }
+    },
+    {
+      "id": "B3-14",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907348",
+            "tag": "v2.8.28",
+            "phase": "stable",
+            "publishedAt": 1782691200000,
+            "revisedAt": 1782691200000,
+            "title": "v2.8.28",
+            "summary": "所有用户均可订阅 MCP 服务器发出的事件。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.28",
+            "observedAt": 1782694800000,
+            "lastObservedAt": 1782698400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.28",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.28",
+          "requiredText": "所有用户均可订阅 MCP 服务器发出的事件"
+        }
+      }
+    },
+    {
+      "id": "B3-15",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907350",
+            "tag": "v2.8.30",
+            "phase": "stable",
+            "publishedAt": 1782864000000,
+            "revisedAt": 1782864000000,
+            "title": "v2.8.30",
+            "summary": "改进了启动速度。\nMCP 服务器的事件订阅功能已全面开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.30",
+            "observedAt": 1782867600000,
+            "lastObservedAt": 1782871200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.30",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.30",
+          "requiredText": "MCP 服务器的事件订阅功能已全面开放"
+        }
+      }
+    },
+    {
+      "id": "B3-16",
+      "language": "zh",
+      "category": "明确开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907352",
+            "tag": "v2.8.32",
+            "phase": "stable",
+            "publishedAt": 1783036800000,
+            "revisedAt": 1783036800000,
+            "title": "v2.8.32",
+            "summary": "订阅 MCP 服务器事件的功能已向所有用户开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.32",
+            "observedAt": 1783040400000,
+            "lastObservedAt": 1783044000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.8.32",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.32",
+          "requiredText": "订阅 MCP 服务器事件的功能已向所有用户开放"
+        }
+      }
+    },
+    {
+      "id": "B3-17",
+      "language": "en",
+      "category": "跨产品",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907354",
+            "tag": "v2.8.34",
+            "phase": "stable",
+            "publishedAt": 1783209600000,
+            "revisedAt": 1783209600000,
+            "title": "v2.8.34",
+            "summary": "MCP server skills are now generally available in Claude Desktop. Claude Code still lacks support.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.34",
+            "observedAt": 1783213200000,
+            "lastObservedAt": 1783216800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-18",
+      "language": "zh",
+      "category": "跨产品",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907356",
+            "tag": "v2.8.36",
+            "phase": "stable",
+            "publishedAt": 1783382400000,
+            "revisedAt": 1783382400000,
+            "title": "v2.8.36",
+            "summary": "Claude Desktop 的 MCP 服务器事件订阅已正式开放。Claude Code 暂不支持。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.36",
+            "observedAt": 1783386000000,
+            "lastObservedAt": 1783389600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-19",
+      "language": "en",
+      "category": "跨句",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907358",
+            "tag": "v2.8.38",
+            "phase": "stable",
+            "publishedAt": 1783555200000,
+            "revisedAt": 1783555200000,
+            "title": "v2.8.38",
+            "summary": "Fixed duplicate MCP server event subscriptions. The new terminal theme is now generally available.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.38",
+            "observedAt": 1783558800000,
+            "lastObservedAt": 1783562400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-20",
+      "language": "zh",
+      "category": "跨句",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907360",
+            "tag": "v2.8.40",
+            "phase": "stable",
+            "publishedAt": 1783728000000,
+            "revisedAt": 1783728000000,
+            "title": "v2.8.40",
+            "summary": "改进了 MCP 服务器技能的加载速度。终端主题现已向所有用户开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.40",
+            "observedAt": 1783731600000,
+            "lastObservedAt": 1783735200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-21",
+      "language": "en",
+      "category": "预发布",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907362",
+            "tag": "v2.8.42-rc.1",
+            "phase": "prerelease",
+            "publishedAt": 1783900800000,
+            "revisedAt": 1783900800000,
+            "title": "v2.8.42-rc.1",
+            "summary": "MCP server skills are now generally available.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.42-rc.1",
+            "observedAt": 1783904400000,
+            "lastObservedAt": 1783908000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-22",
+      "language": "zh",
+      "category": "预发布",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907364",
+            "tag": "v2.8.44-rc.1",
+            "phase": "prerelease",
+            "publishedAt": 1784073600000,
+            "revisedAt": 1784073600000,
+            "title": "v2.8.44-rc.1",
+            "summary": "MCP 服务器事件订阅功能已全面开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.44-rc.1",
+            "observedAt": 1784077200000,
+            "lastObservedAt": 1784080800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-23",
+      "language": "en",
+      "category": "受限部署",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907366",
+            "tag": "v2.8.46",
+            "phase": "stable",
+            "publishedAt": 1784246400000,
+            "revisedAt": 1784246400000,
+            "title": "v2.8.46",
+            "summary": "MCP server event subscriptions are generally available only on enterprise-managed deployments.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.46",
+            "observedAt": 1784250000000,
+            "lastObservedAt": 1784253600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-24",
+      "language": "zh",
+      "category": "受限部署",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907368",
+            "tag": "v2.8.48",
+            "phase": "stable",
+            "publishedAt": 1784419200000,
+            "revisedAt": 1784419200000,
+            "title": "v2.8.48",
+            "summary": "MCP 服务器技能仅在企业托管环境中正式开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.48",
+            "observedAt": 1784422800000,
+            "lastObservedAt": 1784426400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-25",
+      "language": "en",
+      "category": "缺页",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907370",
+            "tag": "v2.8.50",
+            "phase": "stable",
+            "publishedAt": 1784592000000,
+            "revisedAt": 1784592000000,
+            "title": "v2.8.50",
+            "summary": "MCP server skills are now generally available.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.50",
+            "observedAt": 1784595600000,
+            "lastObservedAt": 1784599200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": true
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-26",
+      "language": "zh",
+      "category": "缺页",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907372",
+            "tag": "v2.8.52",
+            "phase": "stable",
+            "publishedAt": 1784764800000,
+            "revisedAt": 1784764800000,
+            "title": "v2.8.52",
+            "summary": "MCP 服务器事件订阅已正式开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.52",
+            "observedAt": 1784768400000,
+            "lastObservedAt": 1784772000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": true
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-27",
+      "language": "en",
+      "category": "冲突",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907374",
+            "tag": "v2.8.54",
+            "phase": "stable",
+            "publishedAt": 1784937600000,
+            "revisedAt": 1784937600000,
+            "title": "v2.8.54",
+            "summary": "MCP server event subscriptions are generally available. MCP server event subscriptions remain in private beta.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.54",
+            "observedAt": 1784941200000,
+            "lastObservedAt": 1784944800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-28",
+      "language": "zh",
+      "category": "冲突",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907376",
+            "tag": "v2.8.56",
+            "phase": "stable",
+            "publishedAt": 1785110400000,
+            "revisedAt": 1785110400000,
+            "title": "v2.8.56",
+            "summary": "MCP 服务器技能已正式开放。MCP 服务器技能仍处于内部测试阶段。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.56",
+            "observedAt": 1785114000000,
+            "lastObservedAt": 1785117600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-29",
+      "language": "en",
+      "category": "否定",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907378",
+            "tag": "v2.8.58",
+            "phase": "stable",
+            "publishedAt": 1785283200000,
+            "revisedAt": 1785283200000,
+            "title": "v2.8.58",
+            "summary": "MCP server skills are not yet generally available.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.58",
+            "observedAt": 1785286800000,
+            "lastObservedAt": 1785290400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-30",
+      "language": "zh",
+      "category": "未来计划",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907380",
+            "tag": "v2.8.60",
+            "phase": "stable",
+            "publishedAt": 1785456000000,
+            "revisedAt": 1785456000000,
+            "title": "v2.8.60",
+            "summary": "计划在下个版本向所有用户开放 MCP 服务器事件订阅。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.60",
+            "observedAt": 1785459600000,
+            "lastObservedAt": 1785463200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-31",
+      "language": "en",
+      "category": "功能混淆",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907382",
+            "tag": "v2.8.62",
+            "phase": "stable",
+            "publishedAt": 1785628800000,
+            "revisedAt": 1785628800000,
+            "title": "v2.8.62",
+            "summary": "MCP server skills are now generally available. Event subscriptions remain experimental.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.62",
+            "observedAt": 1785632400000,
+            "lastObservedAt": 1785636000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-32",
+      "language": "zh",
+      "category": "功能混淆",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907384",
+            "tag": "v2.8.64",
+            "phase": "stable",
+            "publishedAt": 1785801600000,
+            "revisedAt": 1785801600000,
+            "title": "v2.8.64",
+            "summary": "MCP 服务器事件订阅现已全面开放。技能仍在测试中。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.64",
+            "observedAt": 1785805200000,
+            "lastObservedAt": 1785808800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-33",
+      "language": "en",
+      "category": "其他产品手工核对",
+      "input": {
+        "productId": "codex-cli",
+        "records": [
+          {
+            "releaseId": "320907386",
+            "tag": "rust-v0.306.0",
+            "phase": "stable",
+            "publishedAt": 1785974400000,
+            "revisedAt": 1785974400000,
+            "title": "rust-v0.306.0",
+            "summary": "MCP server skills are now generally available in Codex CLI.",
+            "url": "https://github.com/openai/codex/releases/tag/rust-v0.306.0",
+            "observedAt": 1785978000000,
+            "lastObservedAt": 1785981600000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "manual"
+      }
+    },
+    {
+      "id": "B3-34",
+      "language": "zh",
+      "category": "自填部署",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907388",
+            "tag": "v2.8.68",
+            "phase": "stable",
+            "publishedAt": 1786147200000,
+            "revisedAt": 1786147200000,
+            "title": "v2.8.68",
+            "summary": "MCP 服务器事件订阅已正式开放，并支持非交互模式。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.68",
+            "observedAt": 1786150800000,
+            "lastObservedAt": 1786154400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "CI",
+          "condition": "custom",
+          "requirement": "非交互模式可用"
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "manual"
+      }
+    },
+    {
+      "id": "B3-35",
+      "language": "en",
+      "category": "测试开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907390",
+            "tag": "v2.8.70",
+            "phase": "stable",
+            "publishedAt": 1786320000000,
+            "revisedAt": 1786320000000,
+            "title": "v2.8.70",
+            "summary": "MCP server skills are now available to all beta testers.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.70",
+            "observedAt": 1786323600000,
+            "lastObservedAt": 1786327200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-36",
+      "language": "zh",
+      "category": "灰度开放",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907392",
+            "tag": "v2.8.72",
+            "phase": "stable",
+            "publishedAt": 1786492800000,
+            "revisedAt": 1786492800000,
+            "title": "v2.8.72",
+            "summary": "MCP 服务器事件订阅正在逐步开放，目前仅限受邀用户。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.72",
+            "observedAt": 1786496400000,
+            "lastObservedAt": 1786500000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "unknown"
+      }
+    },
+    {
+      "id": "B3-37",
+      "language": "en",
+      "category": "明确撤回",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907394",
+            "tag": "v2.8.74",
+            "phase": "stable",
+            "publishedAt": 1786665600000,
+            "revisedAt": 1786665600000,
+            "title": "v2.8.74",
+            "summary": "We have withdrawn general availability of MCP server skills.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.74",
+            "observedAt": 1786669200000,
+            "lastObservedAt": 1786672800000
+          },
+          {
+            "releaseId": "320907393",
+            "tag": "v2.8.73",
+            "phase": "stable",
+            "publishedAt": 1786579200000,
+            "revisedAt": 1786579200000,
+            "title": "v2.8.73",
+            "summary": "MCP server skills are generally available.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.73",
+            "observedAt": 1786582800000,
+            "lastObservedAt": 1786586400000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "counter",
+        "evidence": {
+          "tag": "v2.8.74",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.74",
+          "requiredText": "We have withdrawn general availability of MCP server skills"
+        }
+      }
+    },
+    {
+      "id": "B3-38",
+      "language": "zh",
+      "category": "明确撤回",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907396",
+            "tag": "v2.8.76",
+            "phase": "stable",
+            "publishedAt": 1786838400000,
+            "revisedAt": 1786838400000,
+            "title": "v2.8.76",
+            "summary": "我们已撤回 MCP 服务器技能正式开放的公告。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.76",
+            "observedAt": 1786842000000,
+            "lastObservedAt": 1786845600000
+          },
+          {
+            "releaseId": "320907395",
+            "tag": "v2.8.75",
+            "phase": "stable",
+            "publishedAt": 1786752000000,
+            "revisedAt": 1786752000000,
+            "title": "v2.8.75",
+            "summary": "MCP 服务器技能已正式开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.75",
+            "observedAt": 1786755600000,
+            "lastObservedAt": 1786759200000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-skills",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "counter",
+        "evidence": {
+          "tag": "v2.8.76",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.76",
+          "requiredText": "我们已撤回 MCP 服务器技能正式开放的公告"
+        }
+      }
+    },
+    {
+      "id": "B3-39",
+      "language": "en",
+      "category": "明确撤回",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907398",
+            "tag": "v2.8.78",
+            "phase": "stable",
+            "publishedAt": 1787011200000,
+            "revisedAt": 1787011200000,
+            "title": "v2.8.78",
+            "summary": "We have rolled back MCP server event subscriptions for all users.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.78",
+            "observedAt": 1787014800000,
+            "lastObservedAt": 1787018400000
+          },
+          {
+            "releaseId": "320907397",
+            "tag": "v2.8.77",
+            "phase": "stable",
+            "publishedAt": 1786924800000,
+            "revisedAt": 1786924800000,
+            "title": "v2.8.77",
+            "summary": "MCP server event subscriptions are now available to everyone.",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.77",
+            "observedAt": 1786928400000,
+            "lastObservedAt": 1786932000000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "counter",
+        "evidence": {
+          "tag": "v2.8.78",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.78",
+          "requiredText": "We have rolled back MCP server event subscriptions for all users"
+        }
+      }
+    },
+    {
+      "id": "B3-40",
+      "language": "zh",
+      "category": "明确撤回",
+      "input": {
+        "productId": "claude-code",
+        "records": [
+          {
+            "releaseId": "320907400",
+            "tag": "v2.8.80",
+            "phase": "stable",
+            "publishedAt": 1787184000000,
+            "revisedAt": 1787184000000,
+            "title": "v2.8.80",
+            "summary": "MCP 服务器事件订阅已停止向所有用户开放，现已回退到内测阶段。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.80",
+            "observedAt": 1787187600000,
+            "lastObservedAt": 1787191200000
+          },
+          {
+            "releaseId": "320907399",
+            "tag": "v2.8.79",
+            "phase": "stable",
+            "publishedAt": 1787097600000,
+            "revisedAt": 1787097600000,
+            "title": "v2.8.79",
+            "summary": "MCP 服务器事件订阅已向所有用户开放。",
+            "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.79",
+            "observedAt": 1787101200000,
+            "lastObservedAt": 1787104800000
+          }
+        ],
+        "preference": {
+          "version": "",
+          "environment": "",
+          "condition": "mcp-events",
+          "requirement": ""
+        },
+        "gap": false
+      },
+      "expected": {
+        "state": "counter",
+        "evidence": {
+          "tag": "v2.8.80",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.8.80",
+          "requiredText": "MCP 服务器事件订阅已停止向所有用户开放，现已回退到内测阶段"
+        }
+      }
+    }
+  ]
+}

@@ -4,6 +4,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
+import { previewProduct, startProduct } from '../src/app/product-watch'
+import { defaultPreference } from '../src/core/domain/recheck'
 import { redact } from '../src/app/diagnostic'
 import { exportDiagnostic } from '../src/main/diagnostic'
 import { composeFeedback, copyFeedback, saveFeedback } from '../src/main/feedback'
@@ -58,6 +60,15 @@ it('实际日志、诊断包与反馈文件均保留阶段，排除请求凭据�
   })
   store.runs.start({ id: 'r', startedAt: 1, nSources: 1, nRaw: 0, nKept: 0, errorsJson: JSON.stringify([raw]) })
 
+  const target = { topicId: 'ai', productId: 'claude-code' } as const
+  const { token } = previewProduct(store, target, 10)
+  const result = startProduct(store, { ...target, token }, 11)
+  if (!result.ok) throw Error(result.error)
+  const preference = { ...defaultPreference, environment: 'ENV_MARKER', requirement: 'POLICY_MARKER' }
+  store.rechecks.configure(result.storyId, preference)
+  store.rechecks.record({ storyId: result.storyId, productId: target.productId, at: Date.now(),
+    preference, note: 'DECISION_MARKER', disposition: 'wait', assessment: { state: 'unknown', reason: '' },
+    sources: [{ tag: 'TAG_MARKER', url: 'https://example.org/CHOICE_MARKER' }] })
   const diag = exportDiagnostic(store)
   if (!diag.path) throw new Error(diag.error)
   const report = readFileSync(diag.path, 'utf8')

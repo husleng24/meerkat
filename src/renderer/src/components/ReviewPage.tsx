@@ -3,7 +3,8 @@ import type { WeeklyReview } from '../../../app/weekly-review'
 import type { EventNotePayload } from '../lib/ipc-types'
 import { dispositions, conditions } from '../../../core/domain/recheck'
 import { PRODUCTS } from '../../../core/domain/product'
-import { StoryUpdateView, storyTime, EvidenceSource } from './StoryUpdateView'
+import { StoryUpdateView, storyTime } from './StoryUpdateView'
+import { DecisionEvidence } from './DecisionEvidence'
 import { storyUpdateKey } from '../../../core/domain/story'
 
 const EVENT_LABEL: Record<string, string> = {
@@ -17,7 +18,7 @@ const EVENT_LABEL: Record<string, string> = {
   other: '其他'
 }
 
-/** 一次读取全周数据，判断和统计始终来自同一个日期范围。 */
+/** Fetch one weekly snapshot so notes and counts always cover the same range. */
 export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoToday: () => void; storyRevision?: number; onOpenProduct?: (id: string) => void }): React.JSX.Element {
   const [review, setReview] = useState<WeeklyReview | null>(null)
   const [revision, setRevision] = useState(0)
@@ -115,15 +116,16 @@ export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoTo
               <div className="flex flex-wrap items-baseline gap-2">
                 <strong className="text-ink">{PRODUCTS[action.productId].name} · {dispositions[action.disposition]}</strong>
                 <span>{storyTime.format(action.at)}</span>
-                <button className="ml-auto text-accent" onClick={() => onOpenProduct?.(action.storyId)}>查看跟踪</button>
+                <button className="ml-auto text-accent hover:underline" onClick={() => onOpenProduct?.(action.storyId)}>查看跟踪</button>
               </div>
-              <p>当时条件 · {[conditions[action.preference.condition], action.preference.version, action.preference.environment, action.preference.requirement].filter(Boolean).join(' · ')}</p>
-              <p>当时核对 · {action.assessment.reason}</p>
-              {action.assessment.evidence && <p>原文 · {action.assessment.evidence.quote}</p>}
-              {action.note && <p className="font-medium text-ink">我的判断 · {action.note}</p>}
-              <div className="mt-1 flex flex-wrap gap-3">
-                {action.sources.map(source => <EvidenceSource key={source.url} sourceName={source.tag} url={source.url} />)}
-              </div>
+              {action.note && <p className="mt-1 whitespace-pre-wrap font-medium text-ink">我的判断 · {action.note}</p>}
+              <p>当时条件 · {conditions[action.preference.condition]}
+                {action.preference.version && ' · 在用版本 ' + action.preference.version}
+                {action.preference.environment && ' · 部署环境 ' + action.preference.environment}
+                {action.preference.requirement && ' · 重测条件 ' + action.preference.requirement}
+              </p>
+              <p>当时规则核对 · {action.assessment.reason}</p>
+              <DecisionEvidence action={action} changes={action.changes} />
             </article>
           ))}
           {productGaps.map(gap => (

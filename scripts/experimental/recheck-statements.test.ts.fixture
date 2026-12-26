@@ -1,0 +1,154 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+import type { ReleaseObservation } from '../src/core/domain/product'
+import { assessCondition, defaultPreference } from '../src/core/domain/recheck'
+
+type Feature = 'mcp-skills' | 'mcp-events'
+const skills = 'Skills from MCP servers are now generally available.'
+const events = 'MCP 服务器事件订阅正式开放。'
+
+function release(summary: string, version = 1): ReleaseObservation {
+  const tag = 'v9.0.' + version
+  const publishedAt = Date.UTC(2026, 9, version)
+  return {
+    title: tag, summary, tag, phase: 'stable', releaseId: String(version), publishedAt,
+    url: 'https://github.com/anthropics/claude-code/releases/tag/' + tag,
+    observedAt: publishedAt + 100, lastObservedAt: publishedAt + 100
+  }
+}
+
+function check(condition: Feature, ...records: ReleaseObservation[]) {
+  return assessCondition('claude-code', records, { ...defaultPreference, condition }, false)
+}
+
+it('上轮 24 例原样复跑，保留首次命中且不新增误报', () => {
+  const archive = 'docs/verification/0.3.0-rc.1/'
+  const baseline = JSON.parse(readFileSync(archive + 'first-run.json', 'utf8'))
+  const output = execFileSync(process.execPath, ['--import', 'tsx', archive + 'holdout.ts'], { encoding: 'utf8' })
+  const current = JSON.parse(output)
+  expect(current.samplesSha256).toBe(baseline.samplesSha256)
+  expect(current.totals).toMatchObject({ positives: 8, negatives: 16, falsePositives: 0 })
+  expect(current.totals.hits).toBe(8)
+  for (const [index, original] of baseline.results.entries()) {
+    const result = current.results[index]
+    expect(result).toMatchObject({ id: original.id, expectedMet: original.expectedMet, actualMet: original.expectedMet })
+    if (original.actualMet) expect(result.assessment.evidence).toEqual(original.assessment.evidence)
+  }
+})
+
+// Minimal pairs for the four misses in the previous round. Preserve the original positives verbatim.
+it.each([
+  ['mcp-skills', 'MCP 服务器技能现已正式开放。你可以在技能列表中查看每项技能的来源。', '现已', '尚未'],
+  ['mcp-skills', 'We’ve taken skills supplied by MCP servers out of preview. They’re now available to everyone in the stable release of Claude Code.', 'everyone', 'invited testers only'],
+  ['mcp-events', '从这个版本开始，所有用户都可以正式订阅 MCP 服务器发出的事件，无需打开实验开关。', '所有用户', '仅受邀用户'],
+  ['mcp-events', '- Fixed a broken link in the help menu.\n- Subscribing to events from MCP servers has reached general availability for all Claude Code users.', 'has reached', 'has not reached']
+] as const)('已知漏判与最小反例 · %s · %s', (condition, summary, positive, negative) => {
+  const row = release(summary)
+  const result = check(condition, row)
+  expect(result).toMatchObject({ state: 'met', evidence: { url: row.url, tag: row.tag } })
+  expect(summary).toContain(result.evidence!.quote)
+  expect(result.evidence!.quote).toContain(positive)
+  expect(result.evidence!.quote).toContain('MCP')
+  expect(check(condition, release(summary.replace(positive, negative))).state).toBe('unknown')
+})
+
+it.each([
+  ['mcp-skills', 'Skills provided by MCP servers have graduated from beta and are now generally available.'],
+  ['mcp-events', 'Subscriptions to MCP server events are now generally available to all users.'],
+  ['mcp-skills', '面向所有用户，来自 MCP 服务器的技能已正式上线。'],
+  ['mcp-skills', 'MCP 服务器技能已经从预览阶段转为正式可用。'],
+  ['mcp-events', 'MCP server event subscriptions. They are now generally available to all Claude Code users.'],
+  ['mcp-events', 'Subscriptions to MCP server events are out of beta and available to all users.'],
+  ['mcp-skills', 'We’ve made skills from MCP servers generally available to all Claude Code users on every plan.'],
+  ['mcp-skills', 'Skills offered by MCP servers are out of preview. All Claude Code users can now use them.'],
+  ['mcp-events', '从本次发布起，事件订阅功能（MCP 服务器）已正式开放。'],
+  ['mcp-events', 'MCP 服务器事件订阅已结束公测。该功能现已向所有用户正式开放。'],
+  ['mcp-events', 'MCP 服务器事件订阅已退出预览。现在所有用户均可正式使用这一功能。'],
+  ['mcp-skills', 'Skills from MCP servers have left preview.\nThey are now available to all users.']
+] as const)('同义或跨句的正式开放公告必须保留完整原文 · %s · %s', (condition, summary) => {
+  expect(check(condition, release(summary))).toMatchObject({ state: 'met', evidence: { quote: summary } })
+})
+
+it.each([
+  ['mcp-skills', 'We have rolled back skills from MCP servers for all users.', 'rolled back'],
+  ['mcp-skills', 'We have retracted the general availability announcement for skills from MCP servers.', 'retracted'],
+  ['mcp-events', 'MCP server event subscriptions have been temporarily disabled.', 'disabled'],
+  ['mcp-events', events + '更正：该功能已暂停开放。', '暂停开放'],
+  ['mcp-events', '由于稳定性问题，我们已撤回 MCP 服务器事件订阅。', '撤回'],
+  ['mcp-skills', '我们已撤销对 MCP 服务器技能的正式开放声明。', '撤销'],
+  ['mcp-skills', 'We’ve pulled skills provided by MCP servers due to reliability problems.', 'pulled'],
+  ['mcp-events', 'We rolled back support for MCP server event subscriptions.', 'rolled back'],
+  ['mcp-skills', 'MCP 服务器技能已暂时下线。', '下线'],
+  ['mcp-skills', skills + '\n- Update: we’ve disabled this feature for everyone.', 'disabled']
+] as const)('新反证覆盖迟到的旧公告且引对句子 · %s · %s', (condition, summary, withdrawal) => {
+  const latest = release(summary, 2)
+  const prior = release(condition === 'mcp-skills' ? skills : events)
+  for (const rows of [[latest, prior], [prior, latest]]) {
+    const result = check(condition, ...rows)
+    expect(result).toMatchObject({ state: 'counter', evidence: { tag: latest.tag, url: latest.url } })
+    expect(summary).toContain(result.evidence!.quote)
+    expect(result.evidence!.quote).toContain(withdrawal)
+  }
+})
+
+it.each([
+  'Skills from MCP servers have not been withdrawn.',
+  'We removed skills from MCP servers documentation by mistake.',
+  'We removed skills from MCP servers from the help text.',
+  'MCP 服务器技能已下架的说法有误。',
+  '我们已撤回 MCP 服务器技能的文档更新。',
+  'We may disable skills from MCP servers next quarter.',
+  'MCP 服务器技能并未撤回。',
+  'MCP 服务器技能尚未结束测试。该功能将于明年正式上线。',
+  'Skills from MCP servers have left preview. It is available to all enterprise users.',
+  'Skills from MCP servers have left preview. The desktop app is now generally available.',
+  'Skills from MCP servers have left preview. These subscriptions are now generally available.',
+  'Skills from MCP servers are now available to everyone.',
+  'MCP 服务器技能仍在预览。' + events,
+  'The announcement was inaccurate. ' + skills,
+  '## Codex CLI\n- ' + skills,
+  '## Enterprise edition\n- ' + skills,
+  'Example:\n- ' + skills,
+  '## Planned changes\n- ' + skills,
+  'The following line was mistakenly added to the docs:\n' + skills,
+  '~~~\n' + skills + '\n~~~',
+  '~~~\n- ' + skills + '\n- More info\n~~~',
+  'Access requires a paid plan.\n## Skills\n' + skills,
+  skills + ' Access requires a paid plan.',
+  skills + ' Enterprise subscriptions qualify.',
+  skills + ' For managed deployments only.',
+  skills + ' 目前仍需加入白名单。',
+  skills + '\n  - Currently available on macOS.',
+  skills + '\n- Applies to Linux deployments.',
+  skills + '\n- Fixed the help page.\n- Correction: the feature is still in beta.',
+  skills + '\n### Limitations\n- By invitation only.',
+  skills + ' Update: this was a mistake.',
+  skills + '\n- MCP server skills remain in private beta.'
+])('否定、条件和冲突不得转为确定结论 · %s', summary => {
+  expect(check('mcp-skills', release(summary)).state).toBe('unknown')
+})
+
+it('事件源正式开放不能证明可以订阅', () => {
+  expect(check('mcp-events', release('Events from MCP servers are now generally available.')).state).toBe('unknown')
+  expect(check('mcp-events', release('所有用户均可正式使用 MCP 服务器发出的事件。')).state).toBe('unknown')
+})
+
+it('保留限定语的连续原文，明确无需开关时允许保留正式开放结论', () => {
+  const qualified = skills + '\n- Available in hosted deployments only.'
+  expect(check('mcp-skills', release(qualified))).toMatchObject({ state: 'unknown', evidence: { quote: qualified } })
+  expect(check('mcp-skills', release(skills + ' No feature flag is required.')).state).toBe('met')
+})
+
+it('缺失发布时间或者发布晚于最后观测时保留未知', () => {
+  const row = release(skills)
+  expect(check('mcp-skills', { ...row, publishedAt: undefined }).state).toBe('unknown')
+  expect(check('mcp-skills', { ...row, publishedAt: row.lastObservedAt + 1 }).state).toBe('unknown')
+})
+
+it('发布时间相同的记录相互冲突时不能依赖输入顺序', () => {
+  const enabled = release(skills)
+  const scoped = { ...release('Skills from MCP servers remain in preview.', 2), publishedAt: enabled.publishedAt }
+  expect(check('mcp-skills', enabled, scoped).state).toBe('unknown')
+  expect(check('mcp-skills', scoped, enabled).state).toBe('unknown')
+})

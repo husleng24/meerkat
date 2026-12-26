@@ -23,6 +23,15 @@ export interface Assessment {
   evidence?: { tag: string; url: string; quote: string }
 }
 
+export interface BasisChange {
+  tag: string
+  url: string
+  kind: 'edited' | 'withdrawn' | 'corrected' | 'unavailable'
+  quote: string
+  observedAt?: number
+  truncated?: boolean
+}
+
 export interface ProductAction {
   storyId: string
   productId: ProductId
@@ -31,10 +40,15 @@ export interface ProductAction {
   note: string
   preference: Preference
   assessment: Assessment
+  /** Older snapshots may only have the rule's excerpt or links. */
+  basis?: { releaseId: string; tag: string; url: string; quote: string; observedAt: number; publishedAt?: number; truncated?: boolean; manual: boolean }
+  throughBatchId?: number
   sources: { tag: string; url: string }[]
 }
 
 export interface RecheckStore {
+  /** Changes on each successful preference or action write, including identical content. */
+  revision(id: string): string
   preference(id: string): Preference | undefined
   configure(id: string, preference: Preference): void
   record(action: ProductAction): void
@@ -44,7 +58,7 @@ export interface RecheckStore {
   between(start: number, until: number): ProductAction[]
 }
 
-function official(product: ProductId, row: ReleaseObservation): boolean {
+export function official(product: ProductId, row: ReleaseObservation): boolean {
   return row.phase === 'stable' && isProductTag(product, row.tag) &&
     row.url === 'https://github.com/' + PRODUCTS[product].repo + '/releases/tag/' + row.tag
 }

@@ -122,6 +122,8 @@ const cases: Scenario[] = [
   { label: '乱序撤回功能', records: [release(against, 2), stable], expected: 'counter', cited: 'v1.0.2', quote: 'withdrawn' }
 ]
 
+export { cases as recheckCases, startedAt, checkedAt }
+
 function check(s: Scenario, index: number) {
   const store = createMemoryStore()
   try {

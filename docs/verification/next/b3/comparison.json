@@ -1,0 +1,170 @@
+{
+  "frozenAt": "2026-12-26T12:21:14Z",
+  "casesSha256": "f23a4d3896d42a57bad598ac0a2500ad5dc0192e98f6b96048da207dd62dd56b",
+  "runnerSha256": "9c34c7012de2849bfca9334afbeec12e39394e86d96847abf1b291c5d310c1f8",
+  "base": {
+    "label": "v0.2.2",
+    "reportSha256": "07b15ee22e6d19fd3292635bf06daada0cc72546691628960955d7db095d8905",
+    "summary": {
+      "n": 40,
+      "states": {
+        "met": 4,
+        "counter": 2,
+        "unknown": 32,
+        "manual": 2,
+        "none": 0,
+        "invalid": 0
+      },
+      "positives": {
+        "n": 16,
+        "states": {
+          "met": 4,
+          "counter": 0,
+          "unknown": 12,
+          "manual": 0,
+          "none": 0,
+          "invalid": 0
+        },
+        "correct": 4,
+        "misses": [
+          "B3-01",
+          "B3-02",
+          "B3-04",
+          "B3-06",
+          "B3-07",
+          "B3-08",
+          "B3-10",
+          "B3-11",
+          "B3-12",
+          "B3-14",
+          "B3-15",
+          "B3-16"
+        ],
+        "invalidCitations": []
+      },
+      "negatives": {
+        "n": 24,
+        "states": {
+          "met": 0,
+          "counter": 2,
+          "unknown": 20,
+          "manual": 2,
+          "none": 0,
+          "invalid": 0
+        },
+        "correct": 22,
+        "misses": [
+          "B3-39",
+          "B3-40"
+        ],
+        "invalidCitations": []
+      },
+      "withdrawals": {
+        "n": 4,
+        "states": {
+          "met": 0,
+          "counter": 2,
+          "unknown": 2,
+          "manual": 0,
+          "none": 0,
+          "invalid": 0
+        },
+        "correct": 2,
+        "misses": [
+          "B3-39",
+          "B3-40"
+        ],
+        "invalidCitations": []
+      },
+      "falsePositives": [],
+      "errors": []
+    }
+  },
+  "candidate": {
+    "label": "candidate",
+    "reportSha256": "72f4ca02da495f6d1a424300f85060dbc86896ea3f5bed5d54f0934459d62db2",
+    "summary": {
+      "n": 40,
+      "states": {
+        "met": 5,
+        "counter": 1,
+        "unknown": 32,
+        "manual": 2,
+        "none": 0,
+        "invalid": 0
+      },
+      "positives": {
+        "n": 16,
+        "states": {
+          "met": 5,
+          "counter": 0,
+          "unknown": 11,
+          "manual": 0,
+          "none": 0,
+          "invalid": 0
+        },
+        "correct": 5,
+        "misses": [
+          "B3-01",
+          "B3-02",
+          "B3-04",
+          "B3-06",
+          "B3-07",
+          "B3-08",
+          "B3-10",
+          "B3-11",
+          "B3-14",
+          "B3-15",
+          "B3-16"
+        ],
+        "invalidCitations": []
+      },
+      "negatives": {
+        "n": 24,
+        "states": {
+          "met": 0,
+          "counter": 1,
+          "unknown": 21,
+          "manual": 2,
+          "none": 0,
+          "invalid": 0
+        },
+        "correct": 21,
+        "misses": [
+          "B3-37",
+          "B3-38",
+          "B3-40"
+        ],
+        "invalidCitations": []
+      },
+      "withdrawals": {
+        "n": 4,
+        "states": {
+          "met": 0,
+          "counter": 1,
+          "unknown": 3,
+          "manual": 0,
+          "none": 0,
+          "invalid": 0
+        },
+        "correct": 1,
+        "misses": [
+          "B3-37",
+          "B3-38",
+          "B3-40"
+        ],
+        "invalidCitations": []
+      },
+      "falsePositives": [],
+      "errors": []
+    }
+  },
+  "checks": {
+    "complete": true,
+    "positives": false,
+    "noDecline": true,
+    "noFalsePositives": true,
+    "withdrawals": false
+  },
+  "passed": false
+}
