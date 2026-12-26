@@ -5,10 +5,12 @@ import { fetcherFor, fetchSource } from '../src/adapters/sources'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { seedSources } from '../src/app/seed-sources'
 import { seedDefaultMembership } from '../src/app/topics'
-import { seedVideoTopic } from '../src/app/seed-video-topic'
+import { parseTopicPresets, seedTopicPresets } from '../src/app/topic-presets'
 import { applyImport, buildPack, parsePack, planImport } from '../src/app/source-pack'
 import { validateSource } from '../src/app/source-edit'
 import { SOURCE_KINDS, type Source } from '../src/core/domain/types'
+
+const topicPresets = parseTopicPresets(JSON.parse(readFileSync('resources/topic-presets.json', 'utf8')))
 
 const source = (over: Partial<Source> = {}): Source => ({
   id: 's1',
@@ -237,7 +239,7 @@ describe('source pack：导入', () => {
     const original = createMemoryStore()
     seedSources(original, JSON.parse(readFileSync('resources/sources.json', 'utf8')))
     seedDefaultMembership(original)
-    seedVideoTopic(original)
+    seedTopicPresets(original, topicPresets)
     const exported = buildPack(original, { kind: 'all' })
     const parsed = parsePack(JSON.parse(JSON.stringify(exported)))
     const restored = createMemoryStore()

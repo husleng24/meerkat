@@ -60,7 +60,7 @@ Windows 仍未代码签名：SmartScreen 选「更多信息 → 仍要运行」�
 信息时才显示（跟踪筛选、最近搜索）；事实源、历史、设置、视频、周回顾、实体页直接使用全宽，
 不重复放统计或入口。
 **新建主题默认只带 8 个按语料推荐的源**，不再和别的主题全量重复。
-首次启动还会预置一个 **Hacker News** 主题，只挂 HN 源；删除后不会复活。
+首次启动还会预置一个 **Hacker News** 主题，只挂 HN 源；删除后不会复活。内置主题由 [topic-presets.json](resources/topic-presets.json) 声明，新增预置主题只改配置，说明见 [docs/TOPIC-PRESETS.md](docs/TOPIC-PRESETS.md)。
 
 ![加源时选归属主题](docs/assets/ui-source-topic-picker.png)
 

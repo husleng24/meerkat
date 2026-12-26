@@ -23,8 +23,7 @@ import { briefKind } from '../app/brief-trace'
 import { briefRevision } from '../app/brief-revision'
 import { seedSources as seedSourcesFrom } from '../app/seed-sources'
 import { MAX_TOPIC_SOURCES, replaceTopicSource, seedDefaultMembership, topicNameError } from '../app/topics'
-import { seedVideoTopic } from '../app/seed-video-topic'
-import { seedHnTopic } from '../app/seed-hn-topic'
+import { parseTopicPresets, seedTopicPresets } from '../app/topic-presets'
 import {
   grandfatherOnboarding, markOnboardingComplete, onboardingSourcePreviews,
   onboardingStatus, prepareOnboarding
@@ -137,6 +136,20 @@ export function seedSources(s: Store): number {
   } catch (err) {
     log('warn', `初始化来源失败：${err instanceof Error ? err.message : String(err)}`)
     return 0
+  }
+}
+
+/** Load the declarative built-in topics from resources/topic-presets.json. */
+export function seedTopicPresetsFromResource(s: Store): void {
+  const file = resourcePath('topic-presets.json')
+  if (!existsSync(file)) return
+  try {
+    const parsed = parseTopicPresets(JSON.parse(readFileSync(file, 'utf8')))
+    const result = seedTopicPresets(s, parsed)
+    if (result.createdTopics > 0) log('info', `预置主题：新建 ${result.createdTopics} 个`)
+    if (result.skipped.length > 0) log('info', `预置主题跳过：${result.skipped.join('、')}`)
+  } catch (err) {
+    log('warn', `初始化预置主题失败：${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
@@ -444,10 +457,8 @@ export function initStore(dbPath: string): Store {
   seedSources(store)
   // 首次运行：把 35 个源挂到默认主题上（只做一次，用户删掉的不会复活）
   seedDefaultMembership(store)
-  // 预置「YouTube 博主」主题；在默认归属之后执行，避免新源被挂进 AI 综合
-  seedVideoTopic(store)
-  // Seed the built-in Hacker News topic once; user deletions stay deleted.
-  seedHnTopic(store)
+  // Built-in topics are declared in resources/topic-presets.json; each seeds once.
+  seedTopicPresetsFromResource(store)
   // 老库有使用痕迹就视为已完成首启引导；新库保持待引导
   grandfatherOnboarding(store)
   // 实体词表与倒排：首次启动回填历史条目，之后只有新条目增量索引

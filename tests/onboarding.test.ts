@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import { createMemoryStore, createStore } from '../src/adapters/store-sqlite/store'
 import { seedSources } from '../src/app/seed-sources'
 import { seedDefaultMembership } from '../src/app/topics'
-import { seedVideoTopic } from '../src/app/seed-video-topic'
+import { parseTopicPresets, seedTopicPresets } from '../src/app/topic-presets'
 import {
   ONBOARDING_DIRECTIONS,
   ONBOARDING_KEY,
@@ -19,10 +19,12 @@ import {
 } from '../src/app/onboarding'
 import type { Brief } from '../src/core/domain/types'
 
+const topicPresets = parseTopicPresets(JSON.parse(readFileSync('resources/topic-presets.json', 'utf8')))
+
 function freshStore(store = createMemoryStore()) {
   seedSources(store, JSON.parse(readFileSync('resources/sources.json', 'utf8')))
   seedDefaultMembership(store)
-  seedVideoTopic(store)
+  seedTopicPresets(store, topicPresets)
   return store
 }
 

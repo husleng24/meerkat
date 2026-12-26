@@ -1,0 +1,231 @@
+{
+  "format": "meerkat/topic-presets",
+  "version": 1,
+  "presets": [
+    {
+      "id": "youtube",
+      "name": "YouTube 博主",
+      "domainId": "ai",
+      "enabled": true,
+      "hour": 8,
+      "minute": 30,
+      "editorialFocus": "只保留 YouTube 访谈、播客和长视频里关于 AI 公司、模型、Agent、创业和研究的实质内容；忽略短视频教程、纯产品宣传和没有信息增量的切片。",
+      "seededKey": "topics.videoSeeded",
+      "sourceIds": [
+        "yt-openai",
+        "yt-anthropic",
+        "yt-deepmind",
+        "yt-aiexplained",
+        "yt-2min",
+        "yt-mberman",
+        "yt-dwarkesh",
+        "yt-lex",
+        "yt-no-priors",
+        "yt-latent-space",
+        "yt-cognitive-revolution",
+        "yt-twiml",
+        "yt-mlst",
+        "yt-all-in",
+        "yt-a16z",
+        "yt-yc",
+        "yt-20vc"
+      ],
+      "sources": [
+        {
+          "id": "yt-openai",
+          "name": "OpenAI (YouTube)",
+          "kind": "youtube",
+          "channelId": "UCXZCJLdBC09xxGZ6gcdrc6A",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-anthropic",
+          "name": "Anthropic (YouTube)",
+          "kind": "youtube",
+          "channelId": "UCrDwWp7EBBv4NwvScIpBDOA",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-deepmind",
+          "name": "DeepMind (YouTube)",
+          "kind": "youtube",
+          "channelId": "UCP7jMXSY2xbc3KCAE0MHQ-A",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-aiexplained",
+          "name": "AI Explained",
+          "kind": "youtube",
+          "channelId": "UCNJ1Ymd5yFuUPtn21xtRbbw",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-2min",
+          "name": "Two Minute Papers",
+          "kind": "youtube",
+          "channelId": "UCbfYPyITQ-7l4upoX8nvctg",
+          "tier": 3,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-mberman",
+          "name": "Matthew Berman",
+          "kind": "youtube",
+          "channelId": "UCawZsQWqfGSbCI5yjkdVkTA",
+          "tier": 3,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-dwarkesh",
+          "name": "Dwarkesh Patel",
+          "kind": "youtube",
+          "channelId": "UCZa18YV7qayTh-MRIrBhDpA",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-lex",
+          "name": "Lex Fridman",
+          "kind": "youtube",
+          "channelId": "UCJIfeSCssxSC_Dhc5s7woww",
+          "tier": 3,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-no-priors",
+          "name": "No Priors",
+          "kind": "youtube",
+          "channelId": "UCSI7h9hydQ40K5MJHnCrQvw",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-latent-space",
+          "name": "Latent Space",
+          "kind": "youtube",
+          "channelId": "UCxBcwypKK-W3GHd_RZ9FZrQ",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-cognitive-revolution",
+          "name": "Cognitive Revolution",
+          "kind": "youtube",
+          "channelId": "UCjNRVMBVI30Sak_p6HRWhIA",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-twiml",
+          "name": "The TWIML AI Podcast",
+          "kind": "youtube",
+          "channelId": "UC7kjWIK1H8tfmFlzZO-wHMw",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-mlst",
+          "name": "Machine Learning Street Talk",
+          "kind": "youtube",
+          "channelId": "UCMLtBahI5DMrt0NPvDSoIRQ",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-all-in",
+          "name": "All-In Podcast",
+          "kind": "youtube",
+          "channelId": "UChJM-mF-4w_61Z6eCyl0eKQ",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-a16z",
+          "name": "a16z",
+          "kind": "youtube",
+          "channelId": "UC9cn0TuPq4dnbTY-CBsm8XA",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-yc",
+          "name": "Y Combinator",
+          "kind": "youtube",
+          "channelId": "UCcefcZRL2oaA_uBNeo5UOWg",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        },
+        {
+          "id": "yt-20vc",
+          "name": "20VC",
+          "kind": "youtube",
+          "channelId": "UCf0PBRjhf0rF8fWBIxTuoWA",
+          "tier": 2,
+          "bucketHint": "video",
+          "alwaysKeep": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "hn",
+      "name": "Hacker News",
+      "domainId": "ai",
+      "enabled": true,
+      "hour": 8,
+      "minute": 30,
+      "editorialFocus": "只保留 Hacker News 上关于 AI 模型、Agent、开发者工具和开源项目的实质讨论；忽略招聘、Show HN 自荐和纯推广。",
+      "seededKey": "topics.hnSeeded",
+      "sourceIds": [
+        "hn"
+      ],
+      "sources": [
+        {
+          "id": "hn",
+          "name": "Hacker News",
+          "kind": "hn",
+          "tier": 3,
+          "bucketHint": "community",
+          "enabled": true,
+          "windowHours": 48
+        }
+      ]
+    }
+  ]
+}
