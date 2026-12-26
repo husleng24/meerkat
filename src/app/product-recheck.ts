@@ -1,6 +1,6 @@
 import type { Disposition, Preference } from '../core/domain/recheck'
 import { PRODUCTS } from '../core/domain/product'
-import { evaluateReleases } from '../core/domain/product-release'
+import { productEvidence } from './product-watch'
 import {
   aboveVersion, assessCondition, defaultPreference, official
 } from '../core/domain/recheck'
@@ -13,20 +13,14 @@ function batchOf(update?: StoryUpdate) {
 }
 
 export function recheckEvidence(store: Store, id: string) {
-  const story = store.stories.get(id)
-  if (!story?.productId) return null
-  const product = story.productId
+  const context = productEvidence(store, id)
+  if (!context) return null
+  const { story, product, updates, gap, releases: { active, revisions } } = context
   const preference = store.rechecks.preference(id) ?? defaultPreference
   const lastAction = store.rechecks.latest(id)
-  const updates = store.stories.releaseUpdates(id)
   const last = updates.at(-1)
   const progress = updates.findLast(item => item.kind === 'progress')
   const batch = batchOf(progress)
-  const records = store.stories.releaseHistory(product)
-  const { active, uncertain, revisions } = evaluateReleases(records, updates, story.createdAt)
-  const scan = store.stories.releaseStatus(product)
-  const gap = !!story.coverageWarning || !story.check?.verifiedAt || story.status !== 'active' ||
-    uncertain || !!scan?.warning || !!scan?.historyWarning || !!(scan && scan.batchId > story.check.verifiedAt)
   // A partial history revisit can identify a new release without advancing coverage.
   const confirmed = updates.filter(item => item.kind === 'progress').reverse()
   const tagsSince = (accept: (item: StoryUpdate) => boolean) =>

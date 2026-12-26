@@ -1,0 +1,368 @@
+{
+  "sample": "合成演练，复制只写本题附件",
+  "runs": [
+    {
+      "mode": "A",
+      "task": "甲",
+      "phase": "原工具材料",
+      "cutoff": 1797467400000,
+      "tags": [
+        "v2.1.349",
+        "v2.1.350",
+        "v2.1.351"
+      ]
+    },
+    {
+      "mode": "A",
+      "task": "乙",
+      "phase": "原工具材料",
+      "cutoff": 1797553800000,
+      "tags": [
+        "rust-v0.179.0-alpha.5.2",
+        "rust-v0.180.0-alpha.3",
+        "rust-v0.179.0"
+      ]
+    },
+    {
+      "mode": "A",
+      "task": "丙",
+      "phase": "原工具材料",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ]
+    },
+    {
+      "mode": "B",
+      "task": "甲",
+      "phase": "计时流程",
+      "cutoff": 1797467400000,
+      "tags": [
+        "v2.1.349",
+        "v2.1.350",
+        "v2.1.351"
+      ],
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 events",
+          "选择 v2.1.349",
+          "复制选中依据"
+        ],
+        "text": "Claude Code · 选中的公开依据\n\nv2.1.349 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.349\n官方原文\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 2
+      },
+      "afterCopy": {
+        "preferences": 0,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "B",
+      "task": "乙",
+      "phase": "计时流程",
+      "cutoff": 1797553800000,
+      "tags": [
+        "rust-v0.179.0-alpha.5.2",
+        "rust-v0.180.0-alpha.3",
+        "rust-v0.179.0"
+      ],
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 0.179.0",
+          "选择 rust-v0.179.0",
+          "复制选中依据"
+        ],
+        "text": "Codex CLI · 选中的公开依据\n\nrust-v0.179.0 · 正式版\nhttps://github.com/openai/codex/releases/tag/rust-v0.179.0\n仅有发布记录，没有功能正文。\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 2
+      },
+      "afterCopy": {
+        "preferences": 0,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "B",
+      "task": "丙",
+      "phase": "计时流程",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 部分云环境",
+          "选择 v2.1.347",
+          "搜索 generally",
+          "选择 v2.1.353",
+          "复制对照依据",
+          "移除 v2.1.347",
+          "复制选中依据"
+        ],
+        "paired": "Claude Code · 选中的公开依据\n\nv2.1.347 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.347\n材料概述\n【概述】MCP 服务器技能测试扩展到部分云环境，设置和调用方式仍有限制。\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "text": "Claude Code · 选中的公开依据\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 3
+      },
+      "afterCopy": {
+        "preferences": 0,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "甲",
+      "phase": "计时流程",
+      "cutoff": 1797467400000,
+      "tags": [
+        "v2.1.349",
+        "v2.1.350",
+        "v2.1.351"
+      ],
+      "condition": "unknown",
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 events",
+          "选择 v2.1.349",
+          "复制选中依据"
+        ],
+        "text": "Claude Code · 选中的公开依据\n\nv2.1.349 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.349\n官方原文\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 2
+      },
+      "afterCopy": {
+        "preferences": 1,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "乙",
+      "phase": "计时流程",
+      "cutoff": 1797553800000,
+      "tags": [
+        "rust-v0.179.0-alpha.5.2",
+        "rust-v0.180.0-alpha.3",
+        "rust-v0.179.0"
+      ],
+      "condition": "manual",
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 0.179.0",
+          "选择 rust-v0.179.0",
+          "复制选中依据"
+        ],
+        "text": "Codex CLI · 选中的公开依据\n\nrust-v0.179.0 · 正式版\nhttps://github.com/openai/codex/releases/tag/rust-v0.179.0\n仅有发布记录，没有功能正文。\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 2
+      },
+      "afterCopy": {
+        "preferences": 1,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "丙",
+      "phase": "计时流程",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "condition": "unknown",
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 部分云环境",
+          "选择 v2.1.347",
+          "搜索 generally",
+          "选择 v2.1.353",
+          "复制对照依据",
+          "移除 v2.1.347",
+          "复制选中依据"
+        ],
+        "paired": "Claude Code · 选中的公开依据\n\nv2.1.347 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.347\n材料概述\n【概述】MCP 服务器技能测试扩展到部分云环境，设置和调用方式仍有限制。\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "text": "Claude Code · 选中的公开依据\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 3
+      },
+      "afterCopy": {
+        "preferences": 1,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "丙",
+      "phase": "计时中断",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "condition": "unknown",
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 部分云环境",
+          "选择 v2.1.347",
+          "搜索 generally",
+          "选择 v2.1.353",
+          "复制对照依据",
+          "移除 v2.1.347",
+          "复制选中依据"
+        ],
+        "paired": "Claude Code · 选中的公开依据\n\nv2.1.347 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.347\n材料概述\n【概述】MCP 服务器技能测试扩展到部分云环境，设置和调用方式仍有限制。\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "text": "Claude Code · 选中的公开依据\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 3
+      },
+      "afterCopy": {
+        "preferences": 1,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "丙",
+      "phase": "计时重开",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "condition": "unknown",
+      "copy": {
+        "steps": [
+          "查找与复制依据",
+          "搜索 部分云环境",
+          "选择 v2.1.347",
+          "搜索 generally",
+          "选择 v2.1.353",
+          "复制对照依据",
+          "移除 v2.1.347",
+          "复制选中依据"
+        ],
+        "paired": "Claude Code · 选中的公开依据\n\nv2.1.347 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.347\n材料概述\n【概述】MCP 服务器技能测试扩展到部分云环境，设置和调用方式仍有限制。\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "text": "Claude Code · 选中的公开依据\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+        "failedWrites": 1,
+        "localWrites": 3
+      },
+      "afterCopy": {
+        "preferences": 1,
+        "decisions": 0,
+        "pending": 1,
+        "deliveries": 0
+      },
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "甲",
+      "phase": "独立处置",
+      "cutoff": 1797467400000,
+      "tags": [
+        "v2.1.349",
+        "v2.1.350",
+        "v2.1.351"
+      ],
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "乙",
+      "phase": "独立处置",
+      "cutoff": 1797553800000,
+      "tags": [
+        "rust-v0.179.0-alpha.5.2",
+        "rust-v0.180.0-alpha.3",
+        "rust-v0.179.0"
+      ],
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "丙",
+      "phase": "独立处置",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "丙",
+      "phase": "独立处置中断",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "externalRequests": 0,
+      "reset": true
+    },
+    {
+      "mode": "C",
+      "task": "丙",
+      "phase": "独立处置重开",
+      "cutoff": 1797640200000,
+      "tags": [
+        "v2.1.347",
+        "v2.1.352",
+        "v2.1.353"
+      ],
+      "externalRequests": 0,
+      "reset": true
+    }
+  ]
+}

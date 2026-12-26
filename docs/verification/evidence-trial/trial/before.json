@@ -1,0 +1,58 @@
+[
+  {
+    "mode": "B",
+    "task": "甲",
+    "search": 0,
+    "blocker": "展开发布历史后只有原文链接，缺少公开预览和单独选取入口"
+  },
+  {
+    "mode": "B",
+    "task": "乙",
+    "search": 0,
+    "blocker": "展开发布历史后只有原文链接，缺少公开预览和单独选取入口"
+  },
+  {
+    "mode": "B",
+    "task": "丙",
+    "search": 0,
+    "blocker": "展开发布历史后只有原文链接，缺少公开预览和单独选取入口"
+  },
+  {
+    "mode": "C",
+    "task": "甲",
+    "search": 0,
+    "choices": [
+      "沿用本次核对依据",
+      "手选 · v2.1.351 · 12/17 07:15",
+      "手选 · v2.1.350 · 12/17 03:45",
+      "手选 · v2.1.349 · 12/17 02:15"
+    ],
+    "hasDecision": false,
+    "preview": "Claude Code · 官方发布记录\n\nv2.1.351 https://github.com/anthropics/claude-code/releases/tag/v2.1.351\n【概述】修复和可靠性改进。\n\nv2.1.350 https://github.com/anthropics/claude-code/releases/tag/v2.1.350\n【概述】修复和可靠性改进。\n\nv2.1.349 https://github.com/anthropics/claude-code/releases/tag/v2.1.349\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "blocker": "手选 349 后预览仍带 350 与 351"
+  },
+  {
+    "mode": "C",
+    "task": "乙",
+    "search": 0,
+    "choices": [
+      "沿用本次核对依据"
+    ],
+    "hasDecision": false,
+    "preview": "Codex CLI · 官方发布记录\n\nrust-v0.179.0 https://github.com/openai/codex/releases/tag/rust-v0.179.0\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "blocker": "无正文的正式记录不能手选，整批预览未说明缺正文"
+  },
+  {
+    "mode": "C",
+    "task": "丙",
+    "search": 0,
+    "choices": [
+      "沿用本次核对依据",
+      "手选 · v2.1.353 · 12/19 04:34",
+      "手选 · v2.1.347 · 12/15 03:55"
+    ],
+    "hasDecision": false,
+    "preview": "Claude Code · 官方发布记录\n\nv2.1.353 https://github.com/anthropics/claude-code/releases/tag/v2.1.353\n- Skills from MCP servers are now generally available\n\nv2.1.352 https://github.com/anthropics/claude-code/releases/tag/v2.1.352\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "blocker": "手选 347 后预览仍只含 352 与 353，不能同时选择 347 与 353"
+  }
+]

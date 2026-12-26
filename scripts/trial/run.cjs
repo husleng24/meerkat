@@ -78,7 +78,7 @@ async function run(mode, task) {
   }
 }
 
-module.exports = { prepare, profile }
+module.exports = { prepare, profile, developmentElectron }
 if (require.main === module) run(...process.argv.slice(2)).catch(error => {
   console.error(error.message)
   process.exitCode = 1

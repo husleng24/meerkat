@@ -5,6 +5,7 @@ import type { StoryPayload } from '../lib/ipc-types'
 import { useStories } from '../lib/useStories'
 import { PRODUCTS } from '../../../core/domain/product'
 import { DecisionEvidence } from './DecisionEvidence'
+import { PublicEvidence } from './PublicEvidence'
 import { EvidenceSource, storyTime } from './StoryUpdateView'
 
 const field = 'w-full rounded-lg border border-rule bg-white px-2.5 py-1.5 text-[12px] text-ink focus:border-accent'
@@ -14,7 +15,7 @@ function CopyEvidence({ view }: { view: Recheck }) {
   const [opened, setOpened] = useState<string>()
   return (
     <details className="mt-2" onToggle={event => setOpened(event.currentTarget.open ? view.token : undefined)}>
-      <summary className="cursor-pointer text-accent">复制公开说明</summary>
+      <summary className="cursor-pointer text-accent">复制公开说明 · 整批及相关依据</summary>
       {opened && opened !== view.token ? (
         <p role="alert" className="mt-2 rounded-md bg-amber-50 p-2 text-amber-900">
           依据已变化，旧预览已失效。
@@ -159,35 +160,21 @@ function Comparison({ view }: { view: Recheck }) {
   )
 }
 
-export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; focusRequest?: { id: string } }) {
+function useRecheck(id: string) {
   const { revision, retry } = useStories()
   const [view, setView] = useState<Recheck | null>(null)
-  const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const section = useRef<HTMLElement>(null)
   const [failed, setFailed] = useState(false)
-  const handled = useRef<typeof focusRequest>(undefined)
-  useEffect(() => {
-    if (!view || !focusRequest || handled.current === focusRequest) return
-    if (!open) { setOpen(true); return }
-    handled.current = focusRequest
-    section.current?.focus({ preventScroll: true })
-    section.current?.scrollIntoView?.({ block: 'start' })
-  }, [focusRequest, view, open])
   const api = window.meerkat?.stories
   useEffect(() => {
     if (!api?.recheck) return
     let current = true
-    void api.recheck({ id: story.id }).then(data => { if (current) { setView(data); setFailed(false) } })
+    void api.recheck({ id }).then(data => { if (current) { setView(data); setFailed(false) } })
       .catch(() => { if (current) setFailed(true) })
     return () => { current = false }
-  }, [api, story.id, revision])
+  }, [api, id, revision])
 
-  if (!api?.recheck) return null
-  if (!view || view.id !== story.id) return failed ? <button className="text-alert" onClick={retry}>无法读取复核记录 · 重试</button> : null
-  const { lastAction, assessment, preference, basis } = view
-  const current = assessment.evidence ?? basis
   async function save(command: ReviewCommand) {
     if (!api || busy || failed) return false
     setBusy(true)
@@ -199,26 +186,70 @@ export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; f
     } catch { setMessage('保存结果未知，请刷新核对'); retry(); return false }
     finally { setBusy(false) }
   }
-  async function refresh() {
+
+  async function refresh(topicId: string) {
     if (busy) return
     setBusy(true)
     try {
-      const result = await window.meerkat?.runNow?.(story.topicId)
+      const result = await window.meerkat?.runNow?.(topicId)
       setMessage(result?.ok ? '主题检查完成，请核对覆盖范围' : result?.error ?? '更新失败')
       retry()
     } catch { setMessage('更新中断，请检查来源') }
     finally { setBusy(false) }
   }
+
+  return { view: view?.id === id ? view : null, busy, failed, message, save, refresh, retry }
+}
+
+function ConditionStatus({ view }: { view: Recheck }) {
+  return <p className={view.assessment.state === 'met' ? 'text-accent' : 'text-ink-2'}>
+    <strong>规则核对</strong> · {view.assessment.reason}
+  </p>
+}
+
+/** Show only the condition input and its feedback, without recording a decision. */
+export function ProductConditions({ id }: { id: string }) {
+  const { view, busy, failed, message, save, retry } = useRecheck(id)
+  if (!view || failed) return failed ? <button className="text-alert" onClick={retry}>无法读取复核记录 · 重试</button> : null
+  const { preference, assessment } = view
+  return <section aria-label="个人条件" className="mt-3 rounded-lg border border-rule px-3 py-2">
+    <ConditionForm key={JSON.stringify(preference)} view={view} save={save} busy={busy} />
+    {message && <p role="status">{message}</p>}
+    {preference.version && <p>相对在用版本 {preference.version} · 本地可查 {view.newer.length} 个更高正式版</p>}
+    {assessment.state !== 'none' && <ConditionStatus view={view} />}
+    {assessment.evidence && <blockquote className="mt-1 border-l-2 border-accent pl-3">
+      {assessment.evidence.quote} <EvidenceSource sourceName={assessment.evidence.tag + ' 原文'} url={assessment.evidence.url} />
+    </blockquote>}
+  </section>
+}
+
+export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; focusRequest?: { id: string } }) {
+  const { view, busy, failed, message, save, refresh, retry } = useRecheck(story.id)
+  const [open, setOpen] = useState(false)
+  const section = useRef<HTMLElement>(null)
+  const handled = useRef<typeof focusRequest>(undefined)
+  useEffect(() => {
+    if (!view || !focusRequest || handled.current === focusRequest) return
+    if (!open) { setOpen(true); return }
+    handled.current = focusRequest
+    section.current?.focus({ preventScroll: true })
+    section.current?.scrollIntoView?.({ block: 'start' })
+  }, [focusRequest, view, open])
+  if (!window.meerkat?.stories?.recheck) return null
+  if (!view) return failed ? <button className="text-alert" onClick={retry}>无法读取复核记录 · 重试</button> : null
+  const { lastAction, assessment, preference, basis } = view
+  const current = assessment.evidence ?? basis
   return (
     <section ref={section} tabIndex={-1} className="mt-2 scroll-mt-3 break-words rounded-xl border border-rule bg-white px-3 py-2.5 text-[12px] leading-5" aria-label="产品复核">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="mr-auto text-ink">{PRODUCTS[view.product].name} · {preference.condition !== 'versions' && '关注条件 · '}{conditions[preference.condition]}</strong>
         {story.status === 'active' && <button className="text-ink-2 hover:text-accent" disabled={busy}
-          onClick={() => void refresh()}>{busy ? '请稍候…' : '重新检查主题'}</button>}
+          onClick={() => void refresh(story.topicId)}>{busy ? '请稍候…' : '重新检查主题'}</button>}
         <button className="font-medium text-accent" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起复核' : '复核与记录'}</button>
       </div>
       {failed && <button role="alert" className="text-alert" onClick={retry}>无法刷新复核记录，以下为历史数据 · 重试</button>}
       {open && <Comparison view={view} />}
+      {open && <PublicEvidence id={story.id} />}
       {lastAction && <div className="my-1.5">
         <p className="font-medium text-ink">上次选择 · {storyTime.format(lastAction.at)} · {dispositions[lastAction.disposition]} {lastAction.note}</p>
         {open && <>
@@ -228,9 +259,7 @@ export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; f
             lastAction.preference.requirement].filter(Boolean).join(' · ')}</p>}
         </>}
       </div>}
-      {(assessment.state !== 'none' || open) && <p className={assessment.state === 'met' ? 'text-accent' : 'text-ink-2'}>
-        <strong>规则核对</strong> · {assessment.reason}
-      </p>}
+      {(assessment.state !== 'none' || open) && <ConditionStatus view={view} />}
       {open && <>
         <p className="mt-1 text-ink-3">最近完整检查 · {view.verifiedAt ? storyTime.format(view.verifiedAt) : '尚无'}
           {view.count > 0 && view.latestAt && '　最近提醒 · ' + storyTime.format(view.latestAt) + ' · 同批 ' + view.count + ' 个正式版'}</p>

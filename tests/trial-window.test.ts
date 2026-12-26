@@ -26,6 +26,18 @@ it('B 组不读取个人匹配，原文仅在本题离线范围内打开', async
   })
   expect(recheck).not.toHaveBeenCalled()
   expect(document.body.textContent).not.toMatch(/个人条件|规则核对|参考处置/)
+  expect(document.body.textContent).toContain('查找与复制依据')
+  const answer = document.querySelector<HTMLTextAreaElement>('[aria-label="本题作答"]')!
+  const copy = document.querySelector<HTMLTextAreaElement>('[aria-label="本题已复制的依据"]')!
+  expect(answer.value).toBe('')
+  expect(copy.value).toBe('')
+  expect(copy.readOnly).toBe(true)
+  for (const name of ['cut', 'copy', 'paste', 'drop', 'dragstart']) {
+    expect(answer.dispatchEvent(new Event(name, { bubbles: true, cancelable: true }))).toBe(false)
+  }
+  await act(async () => navigator.clipboard.writeText('本题临时内容'))
+  expect(copy.value).toBe('本题临时内容')
+  expect(answer.value).toBe('')
   const beta = card.records[0]!
   const link = document.querySelector<HTMLAnchorElement>('a[href="' + beta.url + '"]')!
   const dialog = document.querySelector('dialog')!

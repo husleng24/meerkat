@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { previewProduct, startProduct } from '../src/app/product-watch'
+import { previewEvidence, searchEvidence } from '../src/app/public-evidence'
 import { defaultPreference } from '../src/core/domain/recheck'
 import { redact } from '../src/app/diagnostic'
 import { exportDiagnostic } from '../src/main/diagnostic'
@@ -54,6 +55,7 @@ it('实际日志、诊断包与反馈文件均保留阶段，排除请求凭据�
   expect(logged).toContain('推送阶段')
   expect(logged + JSON.stringify(stderr.mock.calls)).not.toContain('_MARKER')
   appendFileSync(file, '2026-01-01T00:00:00.000Z [warn] 时间线输出无法校验（第 1 次）：BODY_MARKER\nCONTINUATION_MARKER\n')
+  const withLegacyInput = readFileSync(file, 'utf8')
   store.sources.upsert({
     id: 's', name: '来源', kind: 'rss', tier: 1, bucketHint: 'product', enabled: true,
     failStreak: 3, lastError: 'HTTP 503：RAW_MARKER'
@@ -69,6 +71,18 @@ it('实际日志、诊断包与反馈文件均保留阶段，排除请求凭据�
   store.rechecks.record({ storyId: result.storyId, productId: target.productId, at: Date.now(),
     preference, note: 'DECISION_MARKER', disposition: 'wait', assessment: { state: 'unknown', reason: '' },
     sources: [{ tag: 'TAG_MARKER', url: 'https://example.org/CHOICE_MARKER' }] })
+  const tag = 'v1.2.3'
+  store.stories.recordReleases(target.productId, { records: [{
+    releaseId: '11', tag, phase: 'stable', title: tag, summary: 'Public release notes.',
+    publishedAt: 12, url: 'https://github.com/anthropics/claude-code/releases/tag/' + tag
+  }] }, 14, 14)
+  const query = (query: string) => searchEvidence(store, { id: result.storyId, query, offset: 0 })!
+  expect(query('SEARCH_MARKER').rows).toEqual([])
+  const row = query('release').rows[0]!
+  const selected = previewEvidence(store, { id: result.storyId, items: [row.ref!] })
+  expect(selected).toMatchObject({ ok: true, text: expect.stringContaining('Public release notes.') })
+  expect(JSON.stringify([row, selected])).not.toContain('_MARKER')
+  expect(readFileSync(file, 'utf8')).toBe(withLegacyInput)
   const diag = exportDiagnostic(store)
   if (!diag.path) throw new Error(diag.error)
   const report = readFileSync(diag.path, 'utf8')

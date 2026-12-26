@@ -4,6 +4,8 @@ const { mkdirSync } = require('node:fs')
 const { join, basename } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { TRIAL_HOME: home, TRIAL_MODE: mode, TRIAL_TASK: task } = process.env
+// Only a separate host-side regression run can exercise the old decision form.
+const verifyReview = mode === 'C' && process.env.TRIAL_VERIFY_REVIEW === '1'
 
 if (!home || !basename(home).startsWith('meerkat-trial-') || home !== process.env.HOME ||
     home !== app.commandLine.getSwitchValue('user-data-dir') || !['B', 'C'].includes(mode)) {
@@ -14,14 +16,21 @@ app.setAppPath(process.cwd())
 
 // Filter at registration so a newly added production handler defaults to unavailable.
 function trialIpc(registerIpc) {
-  const allowed = new Set(['stories:list', 'stories:history', 'stories:pendingPage', 'stories:markRead', 'stories:productHistory'])
+  const allowed = new Set(['stories:list', 'stories:history', 'stories:pendingPage', 'stories:markRead',
+    'stories:productHistory', 'stories:searchEvidence', 'stories:previewEvidence'])
   if (mode === 'C') {
     allowed.add('stories:recheck')
     allowed.add('stories:reviewProduct')
   }
   const handle = ipcMain.handle
   try {
-    ipcMain.handle = (channel, fn) => { if (allowed.has(channel)) handle.call(ipcMain, channel, fn) }
+    ipcMain.handle = (channel, fn) => {
+      if (!allowed.has(channel)) return
+      if (channel === 'stories:reviewProduct' && !verifyReview) {
+        handle.call(ipcMain, channel, (event, input) => input?.preference
+          ? fn(event, input) : { ok: false, error: '作答期间只能设置条件' })
+      } else handle.call(ipcMain, channel, fn)
+    }
     registerIpc()
   } finally {
     ipcMain.handle = handle
@@ -60,8 +69,12 @@ app.whenReady().then(async () => {
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', event => event.preventDefault())
+  win.webContents.on('before-input-event', (event, input) => {
+    if (((input.control || input.meta) && ['KeyC', 'KeyX', 'KeyV', 'Insert'].includes(input.code)) ||
+      (input.shift && ['Insert', 'Delete'].includes(input.code))) event.preventDefault()
+  })
   win.once('closed', () => app.quit())
-  await win.loadFile(join(home, 'view/index.html'), { hash: encodeURIComponent(JSON.stringify({ mode, card })) })
+  await win.loadFile(join(home, 'view/index.html'), { hash: encodeURIComponent(JSON.stringify({ mode, card, verifyReview })) })
 }).catch(() => {
   console.error('无法准备试用。请确认已构建当前预加载脚本，并在隔离副本中为 Electron 安装原生依赖。')
   app.exit(1)

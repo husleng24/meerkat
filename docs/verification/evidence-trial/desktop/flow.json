@@ -1,0 +1,207 @@
+{
+  "fixture": "隔离演练，修订、故障、长文与历史交付均为模拟材料",
+  "commit": "c6cfa3731bddb00b9583330590e6b93f9c25182c",
+  "steps": [
+    {
+      "step": "旧库重开",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 0,
+      "clipboardCalls": 0
+    },
+    {
+      "step": "跨页、键盘、长文复制、清空",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 0,
+      "clipboardCalls": 1
+    },
+    {
+      "step": "跨批选择、清空、剪贴板拒绝后重试",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 0,
+      "clipboardCalls": 3
+    },
+    {
+      "step": "模拟 503",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 1,
+      "clipboardCalls": 3
+    },
+    {
+      "step": "缺口状态复制历史记录",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 1,
+      "clipboardCalls": 4
+    },
+    {
+      "step": "补写后原选择失效",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 3,
+      "clipboardCalls": 4
+    },
+    {
+      "step": "重新选择已补写说明",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 4,
+      "corrections": 0,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 3,
+      "clipboardCalls": 4
+    },
+    {
+      "step": "更正后旧预览失效",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 5,
+      "corrections": 1,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 1,
+      "scans": 4,
+      "clipboardCalls": 4
+    },
+    {
+      "step": "重新核对并复制 353",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 5,
+      "corrections": 1,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 1,
+      "scans": 4,
+      "clipboardCalls": 5
+    },
+    {
+      "step": "撤回后不可重新选择",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 6,
+      "corrections": 2,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 2,
+      "scans": 5,
+      "clipboardCalls": 5
+    },
+    {
+      "step": "重复采集",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 6,
+      "corrections": 2,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 2,
+      "scans": 6,
+      "clipboardCalls": 5
+    },
+    {
+      "step": "重启回查，选择已清空",
+      "preferences": 1,
+      "actions": 2,
+      "pending": 6,
+      "corrections": 2,
+      "deliveries": [
+        "failed",
+        "accepted"
+      ],
+      "notifications": 0,
+      "inApp": 0,
+      "scans": 0,
+      "clipboardCalls": 0
+    }
+  ],
+  "effects": {
+    "notifications": 0,
+    "links": 0,
+    "scans": [
+      "gap",
+      "recovery",
+      "edit",
+      "correction",
+      "withdrawal",
+      "repeat"
+    ],
+    "blocked": 1,
+    "inApp": 2
+  },
+  "clipboard": [
+    "Claude Code · 选中的公开依据\n\nv2.0.100 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.0.100\n官方原文节选 · 上下文不完整，请回查原文核对限制\n…合成示例 31 · 例行检查已记录，详情见测试日志。\n合成示例 32 · 例行检查已记录，详情见测试日志。\n仅限测试环境。\n离线同步尚未开放。\n请勿用于生产。\n合成示例 1 · 例行检查已记录，详情见测试日志。\n合成示例 2 · 例行检查已记录，详情见测试日志。\n合成示例 3 · 例行检查已记录，详情见测试日志。…\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "Claude Code · 选中的公开依据\n\nv2.1.349 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.349\n官方原文\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "Claude Code · 选中的公开依据\n\nv2.1.349 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.349\n官方原文\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。",
+    "Claude Code · 选中的公开依据\n\nv2.1.349 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.349\n官方原文\n- Added subscribing to events from MCP servers (opt-in beta on Pro, Max and Ultra).\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。\n\n检查存在缺口，以上为历史记录。",
+    "Claude Code · 选中的公开依据\n\nv2.1.353 · 正式版\nhttps://github.com/anthropics/claude-code/releases/tag/v2.1.353\n官方原文\n- Skills from MCP servers are now generally available\n\n适用范围仍需核对，请按具体部署环境验证。"
+  ]
+}

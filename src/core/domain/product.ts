@@ -40,6 +40,11 @@ export interface ReleaseObservation extends ReleaseRecord {
   lastObservedAt: number
 }
 
+export function officialSource(product: ProductId, row: ReleaseRecord): boolean {
+  return isProductTag(product, row.tag) &&
+    row.url === 'https://github.com/' + PRODUCTS[product].repo + '/releases/tag/' + row.tag
+}
+
 /** A partial page can establish a correction without proving which release is latest. */
 export interface ReleaseScan {
   records: ReleaseRecord[]
@@ -66,4 +71,28 @@ export interface ProductPreview {
   storyId?: string
   sample?: ProductHistoryEntry
   token: string
+}
+
+/** A public selection points at a location in one observed revision, never user-supplied text. */
+export interface EvidenceRef { releaseId: string; anchor: number; stamp: string }
+export interface EvidenceSearch { id: string; query: string; offset: number }
+export interface EvidenceSelection { id: string; items: EvidenceRef[] }
+export type EvidencePreview = { ok: true; text: string } | { ok: false; error: string }
+
+export interface EvidencePage {
+  gap: boolean
+  verifiedAt?: number
+  hasMore: boolean
+  rows: Array<{
+    tag: string
+    url: string
+    stage: string
+    observedAt: number
+    publishedAt?: number
+    note: string
+    match?: { index: number; length: number }
+    previous?: string
+    previousMatch?: { index: number; length: number }
+    ref?: EvidenceRef
+  }>
 }

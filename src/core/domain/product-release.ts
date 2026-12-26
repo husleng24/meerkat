@@ -221,6 +221,11 @@ export function evaluateReleases(
   active.sort((a, b) => b.publishedAt! - a.publishedAt!)
   const history = Array.from(groups, group => historyEntry(group, since))
     .sort((a, b) => (b.publishedAt ?? b.observedAt) - (a.publishedAt ?? a.observedAt))
-  return { latest, batch, active, promoted: first?.group.lastPreview !== undefined,
+  // Keep the original observations in the application. IPC clients receive only bounded excerpts.
+  const current = Array.from(groups, group => ({
+    row: group.current, revision: group.revision,
+    publishedAt: group.current.phase === 'prerelease' ? group.current.publishedAt : releaseTime(group)?.publishedAt
+  }))
+  return { latest, batch, active, current, promoted: first?.group.lastPreview !== undefined,
     publishedAt: first?.publishedAt, uncertain, corrections, revisions, history }
 }

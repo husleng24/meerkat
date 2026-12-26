@@ -116,6 +116,8 @@ const api = {
 
   stories: {
     recheck: input => ipcRenderer.invoke('stories:recheck', input),
+    searchEvidence: input => ipcRenderer.invoke('stories:searchEvidence', input),
+    previewEvidence: input => ipcRenderer.invoke('stories:previewEvidence', input),
     reviewProduct: input => ipcRenderer.invoke('stories:reviewProduct', input),
     productPreview: (input) => ipcRenderer.invoke('stories:productPreview', input),
     startProduct: (input) => ipcRenderer.invoke('stories:startProduct', input),

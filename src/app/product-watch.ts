@@ -75,11 +75,22 @@ export function startProduct(store: Store, input: ProductTarget & { token: strin
   }
 }
 
-export function productHistory(store: Store, id: string, offset: number) {
+/** Coverage and release identity are independent of personal criteria and decisions. */
+export function productEvidence(store: Store, id: string) {
   const story = store.stories.get(id)
-  if (!story?.productId) return { entries: [], hasMore: false }
-  const records = store.stories.releaseHistory(story.productId)
-  const { history } = evaluateReleases(records, store.stories.releaseUpdates(id), story.createdAt)
+  if (!story?.productId) return null
+  const product = story.productId
+  const records = store.stories.releaseHistory(product)
+  const updates = store.stories.releaseUpdates(id)
+  const releases = evaluateReleases(records, updates, story.createdAt)
+  const scan = store.stories.releaseStatus(product)
+  const gap = !!story.coverageWarning || !story.check?.verifiedAt || story.status !== 'active' ||
+    releases.uncertain || !!scan?.warning || !!scan?.historyWarning || !!(scan && scan.batchId > story.check.verifiedAt)
+  return { story, product, records, updates, releases, gap }
+}
+
+export function productHistory(store: Store, id: string, offset: number) {
+  const history = productEvidence(store, id)?.releases.history ?? []
   const end = offset + 10
   return { entries: history.slice(offset, end), hasMore: end < history.length }
 }

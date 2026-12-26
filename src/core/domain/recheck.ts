@@ -1,4 +1,4 @@
-import { isProductTag, PRODUCTS, type ProductId, type ReleaseObservation } from './product'
+import { officialSource, type ProductId, type ReleaseObservation } from './product'
 
 export const conditions = {
   versions: '仅合并版本',
@@ -59,8 +59,7 @@ export interface RecheckStore {
 }
 
 export function official(product: ProductId, row: ReleaseObservation): boolean {
-  return row.phase === 'stable' && isProductTag(product, row.tag) &&
-    row.url === 'https://github.com/' + PRODUCTS[product].repo + '/releases/tag/' + row.tag
+  return row.phase === 'stable' && officialSource(product, row)
 }
 
 const skills = /\b(?:skills? from MCP servers?|MCP server skills?)\b|(?:(?:来自|由)\s*)?MCP\s*服务器(?:提供的|的)?技能/i

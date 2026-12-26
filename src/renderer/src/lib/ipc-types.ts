@@ -12,7 +12,7 @@ import type { AddSourceResult, NewSourceInput } from '../../../app/source-edit'
 import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
 import type { StorySummary } from '../../../core/ports/store'
 import type { PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../../../core/domain/story'
-import type { ProductHistoryEntry, ProductPreview } from '../../../core/domain/product'
+import type { EvidencePage, EvidenceSearch, EvidencePreview, EvidenceSelection, ProductHistoryEntry, ProductPreview } from '../../../core/domain/product'
 import type { ProductTarget } from '../../../app/product-watch'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
 export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
@@ -180,6 +180,8 @@ export interface WatchCoverage {
 export type WatchTarget = { topicId: string; itemId: string } | { topicId: string; key: string; entityId?: string }
 
 export interface StoriesBridge {
+  searchEvidence(input: EvidenceSearch): Promise<EvidencePage | null>
+  previewEvidence(input: EvidenceSelection): Promise<EvidencePreview>
   recheck(input: { id: string }): Promise<import('../../../app/product-recheck').Recheck | null>
   reviewProduct(input: import('../../../app/product-recheck').ReviewCommand): Promise<{ ok: boolean; error?: string }>
   productPreview: (input: ProductTarget) => Promise<ProductPreview>

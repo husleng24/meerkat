@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { productRecheck, reviewProduct } from '../app/review-product'
+import { previewEvidence, searchEvidence } from '../app/public-evidence'
 import { dispatchDelivery } from './delivery'
 import { createStore } from '../adapters/store-sqlite/store'
 import { fetchSource } from '../adapters/sources'
@@ -1159,6 +1160,21 @@ export function registerIpc(): void {
     return storyResult(result)
   })
   const reviewKey = z.object({ id: z.string().min(1).max(80), token: z.string().length(64) })
+  const evidenceQuery = productPageSchema.extend({ query: z.string().max(120) }).strict()
+  const evidenceItems = reviewKey.pick({ id: true }).extend({
+    items: z.array(z.strictObject({
+      releaseId: z.string().regex(/^\d{1,20}$/), stamp: z.string().regex(/^[a-f0-9]{64}$/),
+      anchor: z.number().int().nonnegative()
+    })).min(1).max(2)
+  }).strict()
+  ipcMain.handle('stories:searchEvidence', (_event, raw: unknown) => {
+    const input = evidenceQuery.safeParse(raw)
+    return input.success ? searchEvidence(requireStore(), input.data) : null
+  })
+  ipcMain.handle('stories:previewEvidence', (_event, raw: unknown) => {
+    const input = evidenceItems.safeParse(raw)
+    return input.success ? previewEvidence(requireStore(), input.data) : { ok: false, error: '请重新选择公开依据。' }
+  })
   const reviewCommand = z.union([
     reviewKey.extend({
       preference: z.object({

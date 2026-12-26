@@ -1089,6 +1089,31 @@ describe('IPC：产品跟踪', () => {
     }
   })
 
+  it('公开检索与预览仅接受限定范围内的引用，拒绝附带私文、伪造链接和重复选择', () => {
+    const { stories } = getStore()!
+    const tag = 'rust-v1.2.3'
+    const url = 'https://github.com/openai/codex/releases/tag/' + tag
+    stories.recordReleases(target.productId, { records: [{
+      tag, url, releaseId: '80', title: tag, summary: 'Public notes', phase: 'stable', publishedAt: 1
+    }] }, 2, 3)
+    const { storyId: id } = start(preview().token)
+    const input = { id, query: 'notes', offset: 0 }
+    const lookup = (data: unknown) => call('stories:searchEvidence', data)
+    for (const fields of [{ offset: -1 }, { offset: 0.2 }, { query: 'a'.repeat(121) }, { url }]) {
+      expect(lookup({ ...input, ...fields })).toBeNull()
+    }
+    const item = lookup(input).rows[0].ref
+    const copy = (items: unknown[]) => call('stories:previewEvidence', { id, items })
+    expect(copy([item])).toMatchObject({ ok: true, text: expect.stringContaining(url) })
+    for (const items of [[], [item, item], [item, item, item], [{ ...item, anchor: -1 }],
+      [{ ...item, quote: 'PRIVATE_MARKER' }], [{ ...item, url: 'https://example.invalid' }]]) {
+      const result = copy(items)
+      expect(result.ok).toBe(false)
+      expect(JSON.stringify(result)).not.toMatch(/PRIVATE_MARKER|example.invalid/)
+    }
+    expect(stories.updates(id)).toEqual([])
+  })
+
   it('按发布时间分页查阅产品历史，旧版可预览但不会补发，非法分页不返回记录', () => {
     const { stories } = getStore()!
     const records = Array.from({ length: 11 }, (_, index): ReleaseRecord => {

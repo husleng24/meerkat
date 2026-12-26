@@ -1,5 +1,13 @@
 # Meerkat 桌面版验收记录
 
+## 2026-12-26　跨版本公开取证与对照试用 · 本地未发布
+
+[D0–D4、E1–E3、F1–F3 逐项验收](verification/evidence-trial/README.md)全部通过。147 个文件共 1,714 项测试通过，类型检查、构建、Node、SQLite、Electron 和旧库重开通过。数据库仍为 v37。macOS arm64 完成[连续桌面操作](verification/evidence-trial/desktop/README.md)，取证前后条件、处置、待看、交付四表逐行相同。来源故障、公告修订与系统接口使用替身。
+
+[九种试用组合](verification/evidence-trial/trial/README.md)核验了三份原始材料和六个对照窗口。B、C 共用取证与作答路径，只有 C 增加个人条件和反馈。[离线评分](verification/evidence-trial/score/README.md)按手算合成数据验证第 15 天和第 90 天的门槛。**用户价值待验证。** 尚无真人计时、独立增益、复用和漏报观察。
+
+56 例采集的提醒命中 50/50，误报 0/6，重复 0/56。[B3](verification/next/b3/README.md)复算重现候选失败，生产默认 40 例完整输出不变。x64 自检使用 Rosetta，原生 Intel、Windows 两类安装形态、真实通知送达及系统剪贴板粘贴未验证。
+
 ## 2026-12-26　五分钟决策复核 · 本地未发布
 
 [逐项验收与截图](verification/next/README.md)覆盖 A1–A5、B1–B4、C1–C3、兼容性与平台。以正式版 v0.2.2 的 v37 库为基线，完成连续复核、手选原文、周回顾、过期保护及九种隔离试用。143 个文件共 1,684 项测试通过。类型检查、构建、Node、Electron 与两个 macOS 架构的本地 DMG 自检通过。
