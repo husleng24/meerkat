@@ -4,6 +4,7 @@
  * 只能有一处 `declare global`：多处声明同名属性时 TypeScript 要求类型完全一致，
  * 实际开发中几乎必然漂移（P1-4 与 P1-5 就撞过一次）。
  */
+import type { CheckHistory, WeekRequest } from '../../../core/domain/check-history'
 import type { EventTimeline } from '../../../app/event-timeline'
 import type { StoryNotice } from '../../../app/story-reminder'
 import type { WeeklyReview } from '../../../app/weekly-review'
@@ -180,6 +181,7 @@ export interface WatchCoverage {
 export type WatchTarget = { topicId: string; itemId: string } | { topicId: string; key: string; entityId?: string }
 
 export interface StoriesBridge {
+  checkHistory(input: WeekRequest): Promise<CheckHistory | null>
   searchEvidence(input: EvidenceSearch): Promise<EvidencePage | null>
   previewEvidence(input: EvidenceSelection): Promise<EvidencePreview>
   recheck(input: { id: string }): Promise<import('../../../app/product-recheck').Recheck | null>

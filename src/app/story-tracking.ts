@@ -145,13 +145,15 @@ export function refreshStories(store: Store, batch: StoryBatch): StoryRefresh[] 
   const checked = !sourceStats || sourceStats.some((s) => s.ok)
   const active = store.stories.list('active').filter((s) =>
     s.topicId === topicId && s.createdAt <= observedAt && (s.lastMatchAt === undefined || s.lastMatchAt < now) &&
+    // For product watches lastPromptAt is set only on resume. Do not apply a paused interval retroactively.
+    (!s.productId || Math.max(s.check?.at ?? 0, s.lastPromptAt ?? 0) <= observedAt) &&
     (checked || s.watch)
   )
   if (!active.length) return []
   const recordMatches = prepareStoryBatch(store, batch)
 
   function save(story: Story): StoryRefresh {
-    const { added, updates, ...result } = recordMatches(story)
+    const { added, updates, history, ...result } = recordMatches(story)
     for (const update of updates) {
       update.basis = result.check?.basis
       store.stories.addUpdate(update)
@@ -160,7 +162,9 @@ export function refreshStories(store: Store, batch: StoryBatch): StoryRefresh[] 
     const patch = { missCount, lastMatchAt: now, updatedAt: observedAt, ...result }
     store.stories.update(story.id, patch)
     const refreshed = { story: { ...story, ...patch }, added, updates, missCount }
-    return { ...refreshed, reminder: recordReminder(store, refreshed, now) }
+    const reminder = recordReminder(store, refreshed, now)
+    if (history) store.checks.record(story.id, { ...history, reminded: !!reminder })
+    return { ...refreshed, reminder }
   }
 
   const committed: StoryRefresh[] = []

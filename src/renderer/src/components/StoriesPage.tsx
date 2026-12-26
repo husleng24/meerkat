@@ -285,7 +285,7 @@ export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], act
               <PendingUpdates story={s} />
               {recent && !pendingKeys.has(storyUpdateKey(recent)) && <StoryUpdateView update={recent} />}
               {s.hasEarlier && <EarlierUpdates id={s.id} pendingKeys={pendingKeys} />}
-              {product && <ProductRecheck story={s} focusRequest={focusStory?.id === s.id ? focusStory : undefined} />}
+              {product && <ProductRecheck story={s} readChecks={api?.checkHistory} focusRequest={focusStory?.id === s.id ? focusStory : undefined} />}
               {product && expanded && <ProductHistory id={s.id} />}
             </div>
           </li>

@@ -4,6 +4,7 @@ import { useStories } from '../lib/useStories'
 import { EvidenceSource } from './StoryUpdateView'
 
 type Props = { id: string }
+type FocusRequest = { tag: string }
 type Choice = { tag: string; ref: EvidenceRef }
 type Row = EvidencePage['rows'][number]
 const when = new Intl.DateTimeFormat('zh-CN', {
@@ -66,8 +67,9 @@ function Preview({ id, selected }: Props & { selected: Choice[] }) {
     <textarea readOnly rows={Math.min(14, preview.text.split('\n').length + 2)} aria-label="选中依据预览" value={preview.text}
       className="mt-2 block max-h-[32vh] w-full rounded-lg border border-rule bg-white px-3 py-2 text-ink" />
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <button className="rounded-lg bg-ink px-3 py-1.5 font-medium text-white disabled:opacity-50"
-        onClick={() => void copy()} disabled={busy}>复制选中依据</button>
+      {/* Keep Escape in this region while writing. Native disabled blurs a focused button. */}
+      <button className="rounded-lg bg-ink px-3 py-1.5 font-medium text-white aria-disabled:opacity-50"
+        onClick={() => void copy()} aria-disabled={busy}>复制选中依据</button>
       <span role="status" className="text-ink-2">{notice}</span>
     </div>
   </>
@@ -117,16 +119,25 @@ function SearchHit({ row, chosen, full, toggle }: {
   )
 }
 
-function Picker({ id, close }: Props & { close: () => void }) {
+function Picker({ id, target, close }: Props & { target: FocusRequest; close: () => void }) {
   const { revision } = useStories()
   const api = window.meerkat!.stories!
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(target.tag)
+  const exactTag = !!target.tag && query === target.tag
   const [offsets, setOffsets] = useState([0])
   const offset = offsets.at(-1)!
   const [page, setPage] = useState<EvidencePage | null>()
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState<Choice[]>([])
   const results = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+
+  useLayoutEffect(() => {
+    setQuery(target.tag)
+    setOffsets([0])
+    input.current?.focus()
+    if (target.tag) input.current?.scrollIntoView?.({ block: 'center' })
+  }, [target])
 
   useEffect(() => {
     let current = true
@@ -134,14 +145,14 @@ function Picker({ id, close }: Props & { close: () => void }) {
     if (results.current) results.current.scrollTop = 0
     const load = async () => {
       try {
-        const value = await api.searchEvidence({ id, query, offset })
+        const value = await api.searchEvidence({ id, query, offset, ...(exactTag && { exactTag: true }) })
         if (current) setPage(value)
       } catch { if (current) setPage(null) }
     }
     const timer = query ? setTimeout(load, 140) : undefined
     if (!query) void load()
     return () => { current = false; clearTimeout(timer) }
-  }, [api, id, query, offset, revision, attempt])
+  }, [api, id, query, exactTag, offset, revision, attempt])
 
   function toggle(choice: Choice) {
     const prior = selected.find(c => c.ref.releaseId === choice.ref.releaseId)
@@ -160,10 +171,11 @@ function Picker({ id, close }: Props & { close: () => void }) {
         }
       }}>
       <label className="block font-medium text-ink">查找版本或原文
-        <input autoFocus type="search" maxLength={120} value={query} placeholder="输入版本号或关键词，查找本地发布历史"
+        <input ref={input} type="search" maxLength={120} value={query} placeholder="输入版本号或关键词，查找本地发布历史"
           className="mt-1 w-full rounded-md border border-rule bg-white px-2.5 py-1.5 font-normal"
           onChange={e => { setQuery(e.target.value); setOffsets([0]) }} />
       </label>
+      {exactTag && <p className="mt-1 text-ink-2">当前仅查该版本的最新记录，修改搜索词可查其他版本。</p>}
       <p className="mt-1 text-ink-3">最多选两条，可跨版本对照。只复制所选公开材料，不保存决定或标为已看。</p>
       {page?.gap && <p className="mt-1 font-medium text-amber-800">检查有缺口 · {page.verifiedAt
         ? '最近完整检查 ' + when.format(page.verifiedAt) : '尚无完整检查'}，只显示已知记录。</p>}
@@ -171,7 +183,8 @@ function Picker({ id, close }: Props & { close: () => void }) {
         {page === undefined ? <p role="status">正在查找…</p>
           : page === null ? <p role="alert">无法读取发布记录。<button className={link}
             onClick={() => setAttempt(attempt + 1)}>重试查找</button></p>
-          : !page.rows.length ? <p role="status" className="py-3">本地未找到对应记录，无法据此判断是否支持。</p>
+          : !page.rows.length ? <p role="status" className="py-3">{exactTag
+            ? '本地缺少该版本的可用记录，请回到检查记录核对官方出处。' : '本地未找到对应记录，无法据此判断是否支持。'}</p>
           : page.rows.map(row => <SearchHit key={row.tag} row={row} full={selected.length >= 2}
             chosen={selected.find(s => s.ref.releaseId === row.ref?.releaseId)} toggle={toggle} />)}
       </div>
@@ -192,19 +205,20 @@ function Picker({ id, close }: Props & { close: () => void }) {
   )
 }
 
-function Disclosure({ id }: Props) {
-  const [open, setOpen] = useState(false)
+function Disclosure({ id, focusRequest }: Props & { focusRequest?: FocusRequest }) {
+  const [target, setTarget] = useState(focusRequest)
   const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (focusRequest) setTarget(focusRequest) }, [focusRequest])
   return (
     <div className="my-2 text-xs leading-5">
-      <button ref={trigger} aria-expanded={open} className={link + ' rounded-lg border border-accent/30 bg-white px-3 py-1'}
-        onClick={() => setOpen(!open)}>{open ? '收起查找' : '查找与复制依据'}</button>
-      {open && <Picker id={id} close={() => { setOpen(false); trigger.current?.focus() }} />}
+      <button ref={trigger} aria-expanded={!!target} className={link + ' rounded-lg border border-accent/30 bg-white px-3 py-1'}
+        onClick={() => setTarget(target ? undefined : { tag: '' })}>{target ? '收起查找' : '查找与复制依据'}</button>
+      {target && <Picker id={id} target={target} close={() => { setTarget(undefined); trigger.current?.focus() }} />}
     </div>
   )
 }
 
 /** An independent read-only path, also used by both trial groups. */
-export function PublicEvidence(props: Props) {
+export function PublicEvidence(props: Props & { focusRequest?: FocusRequest }) {
   return <Disclosure key={props.id} {...props} />
 }

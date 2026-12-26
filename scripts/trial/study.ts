@@ -26,7 +26,7 @@ const pilot = participant.extend({
     })
   ])
 })
-const audit = z.strictObject({
+export const audit = z.strictObject({
   sample: sampleKind, day: date, scope: code, population: z.int().positive(), proof: code,
   period: z.enum(['前期', '后期']), result: z.enum(['无进展', '漏报', '源缺失']),
   independent: z.boolean(), manual: z.boolean().nullable()
@@ -128,7 +128,7 @@ function earlyDecision(people: Pilot[]) {
   }
 }
 
-function noAlertChecks(rows: Audit[], opportunities: number) {
+function noAlertChecks(rows: Audit[], opportunities: number, expectedWeeks = rows.length) {
   function period(data: Audit[]) {
     return {
       样本: data.length, 抽样范围项次: data.reduce((n, a) => n + a.population, 0),
@@ -141,7 +141,7 @@ function noAlertChecks(rows: Audit[], opportunities: number) {
   const sorted = rows.toSorted((a, b) => a.day.localeCompare(b.day))
   const a = period(sorted.filter(row => row.period === '前期'))
   const b = period(sorted.filter(row => row.period === '后期'))
-  const comparable = a.样本 && b.样本 && opportunities >= 8 && sorted.every((row, i) =>
+  const comparable = rows.length === expectedWeeks && a.样本 && b.样本 && opportunities >= 8 && sorted.every((row, i) =>
     row.independent && row.manual !== null && row.result !== '源缺失' && row.scope === sorted[0]!.scope &&
     (i < a.样本 ? row.period === '前期' : row.period === '后期') &&
     (i === 0 || monday(row.day) === monday(sorted[i - 1]!.day) + 1))
@@ -178,7 +178,7 @@ function groupReport(people: Participant[], assigned: Comparison[], asOf: string
 }
 
 /** Only anonymous counts and decision checks cross the scoring boundary. */
-export function scoreStudy(input: unknown) {
+export function scoreStudy(input: unknown, expectedWeeks?: number) {
   const result = study.safeParse(input)
   if (!result.success) throw new Error('请检查试用记录的字段和格式')
   const { start, asOf, sample, pilot, followup, audits } = result.data
@@ -200,7 +200,7 @@ export function scoreStudy(input: unknown) {
       效率: core.savedEnough === null ? '待验证' :
         core.savedEnough && pairs.后者全对 >= pairs.前者全对 ? '过线' : '未过线',
       复用: use.满四周 < 20 || use.有事件 < 8 ? '待验证' : use.两周复用 >= 8 ? '过线' : '未过线',
-      ...noAlertChecks(audits, use.有事件)
+      ...noAlertChecks(audits, use.有事件, expectedWeeks)
     }
   }
   const missing: string[] = []

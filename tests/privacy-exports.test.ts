@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { previewProduct, startProduct } from '../src/app/product-watch'
+import { checkHistory } from '../src/app/check-history'
+import { refreshStories } from '../src/app/story-tracking'
 import { previewEvidence, searchEvidence } from '../src/app/public-evidence'
 import { defaultPreference } from '../src/core/domain/recheck'
 import { redact } from '../src/app/diagnostic'
@@ -76,6 +78,15 @@ it('实际日志、诊断包与反馈文件均保留阶段，排除请求凭据�
     releaseId: '11', tag, phase: 'stable', title: tag, summary: 'Public release notes.',
     publishedAt: 12, url: 'https://github.com/anthropics/claude-code/releases/tag/' + tag
   }] }, 14, 14)
+  const sourceId = store.topics.sourceIds('ai').find(id => id !== 's')!
+  refreshStories(store, { topicId: 'ai', itemIds: [], now: 14,
+    sourceStats: [{ sourceId, name: 'IGNORED_MARKER', ok: true }] })
+  refreshStories(store, { topicId: 'ai', itemIds: [], now: 15,
+    sourceStats: [{ sourceId, name: 'IGNORED_MARKER', ok: false, note: 'HTTP 503 ' + raw }] })
+  const history = checkHistory(store, { id: result.storyId, day: '1970-01-01', zone: 'UTC' }, 16)!
+  expect(history.checks[0]?.gap).toContain('503')
+  expect(history.checks[1]?.releases[0]?.quote).toBe('Public release notes.')
+  expect(JSON.stringify([history, store.checks.events(result.storyId)])).not.toContain('_MARKER')
   const query = (query: string) => searchEvidence(store, { id: result.storyId, query, offset: 0 })!
   expect(query('SEARCH_MARKER').rows).toEqual([])
   const row = query('release').rows[0]!

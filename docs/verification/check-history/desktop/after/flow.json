@@ -1,0 +1,1155 @@
+{
+  "sample": "合成材料，真实桌面操作，来源、时钟和系统接口为替身",
+  "zone": "Asia/Shanghai",
+  "schema": 38,
+  "node": "v24.21.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "steps": [
+    {
+      "product": "claude-code",
+      "name": "开启 · ai",
+      "views": [
+        {
+          "topic": "ai",
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "subscriptions": 1,
+      "observations": 0,
+      "events": 1,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 0,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "claude-code",
+      "name": "开启 · control",
+      "views": [
+        {
+          "topic": "ai",
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "subscriptions": 2,
+      "observations": 0,
+      "events": 2,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 0,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "claude-code",
+      "name": "另一主题已检查",
+      "views": [
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "ai",
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799026200000,
+      "subscriptions": 2,
+      "observations": 1,
+      "events": 3,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 1,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "claude-code",
+      "name": "首次 503",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799029800000,
+          "outcome": "unverified",
+          "covered": 0,
+          "gap": true,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799026200000,
+      "subscriptions": 2,
+      "observations": 1,
+      "events": 4,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 2,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "claude-code",
+      "name": "恢复 · 开启前旧版",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799033400000,
+          "verified": 1799033400000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799033400000,
+      "subscriptions": 2,
+      "observations": 1,
+      "events": 5,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 3,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "claude-code",
+      "name": "回查、打开官方原文并复制",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799033400000,
+          "verified": 1799033400000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799033400000,
+      "subscriptions": 2,
+      "observations": 1,
+      "events": 5,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 3,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "再次 503",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799109000000,
+          "verified": 1799033400000,
+          "outcome": "unverified",
+          "covered": 0,
+          "gap": true,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799033400000,
+      "subscriptions": 2,
+      "observations": 1,
+      "events": 6,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 4,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "恢复 · 三个正式版",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799195400000,
+          "verified": 1799195400000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 1
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799195400000,
+      "subscriptions": 2,
+      "observations": 4,
+      "events": 7,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 5,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "已看 · 1 条",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799195400000,
+          "verified": 1799195400000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799195400000,
+      "subscriptions": 2,
+      "observations": 4,
+      "events": 7,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 5,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "低版本晚发补丁",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799281800000,
+          "verified": 1799281800000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 1
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799281800000,
+      "subscriptions": 2,
+      "observations": 5,
+      "events": 8,
+      "updates": 2,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 6,
+      "inApp": 2,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "已看 · 1 条",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799281800000,
+          "verified": 1799281800000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799281800000,
+      "subscriptions": 2,
+      "observations": 5,
+      "events": 8,
+      "updates": 2,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 6,
+      "inApp": 2,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "新正式版与历史回查 503",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799368200000,
+          "verified": 1799281800000,
+          "outcome": "progress",
+          "covered": 0,
+          "gap": true,
+          "pending": 1
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799368200000,
+      "subscriptions": 2,
+      "observations": 6,
+      "events": 9,
+      "updates": 3,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 8,
+      "inApp": 3,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "已看 · 1 条",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799368200000,
+          "verified": 1799281800000,
+          "outcome": "progress",
+          "covered": 0,
+          "gap": true,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799368200000,
+      "subscriptions": 2,
+      "observations": 6,
+      "events": 9,
+      "updates": 3,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 8,
+      "inApp": 3,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "历史恢复",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799454600000,
+          "verified": 1799454600000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799454600000,
+      "subscriptions": 2,
+      "observations": 6,
+      "events": 10,
+      "updates": 3,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 9,
+      "inApp": 3,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "同批撤回与新增",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799596200000,
+          "verified": 1799596200000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 2
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799596200000,
+      "subscriptions": 2,
+      "observations": 8,
+      "events": 11,
+      "updates": 5,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 10,
+      "inApp": 4,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "已看 · 2 条",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799596200000,
+          "verified": 1799596200000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799596200000,
+      "subscriptions": 2,
+      "observations": 8,
+      "events": 11,
+      "updates": 5,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 10,
+      "inApp": 4,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "claude-code",
+      "name": "下周重启",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799596200000,
+          "verified": 1799596200000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799596200000,
+      "subscriptions": 2,
+      "observations": 8,
+      "events": 11,
+      "updates": 5,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 0,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "claude-code",
+      "name": "跨周复查两个主题和已撤回原文",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799596200000,
+          "verified": 1799596200000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        },
+        {
+          "topic": "control",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799596200000,
+      "subscriptions": 2,
+      "observations": 8,
+      "events": 11,
+      "updates": 5,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 0,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "codex-cli",
+      "name": "开启 · ai",
+      "views": [
+        {
+          "topic": "ai",
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "subscriptions": 1,
+      "observations": 0,
+      "events": 1,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 0,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "codex-cli",
+      "name": "合法空列表",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799026200000,
+          "verified": 1799026200000,
+          "outcome": "noReport",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799026200000,
+      "subscriptions": 1,
+      "observations": 0,
+      "events": 2,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 1,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "codex-cli",
+      "name": "只有预发布",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799109000000,
+          "verified": 1799109000000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 0
+        }
+      ],
+      "observed": 1799109000000,
+      "subscriptions": 1,
+      "observations": 2,
+      "events": 3,
+      "updates": 0,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 2,
+      "inApp": 0,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "codex-cli",
+      "name": "无正文正式版",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799195400000,
+          "verified": 1799195400000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 1
+        }
+      ],
+      "observed": 1799195400000,
+      "subscriptions": 1,
+      "observations": 3,
+      "events": 4,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 3,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 0
+    },
+    {
+      "product": "codex-cli",
+      "name": "回查、打开官方原文并复制",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799195400000,
+          "verified": 1799195400000,
+          "outcome": "progress",
+          "covered": 1,
+          "gap": false,
+          "pending": 1
+        }
+      ],
+      "observed": 1799195400000,
+      "subscriptions": 1,
+      "observations": 3,
+      "events": 4,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 3,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "codex-cli",
+      "name": "第二页 503",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799281800000,
+          "verified": 1799195400000,
+          "outcome": "unverified",
+          "covered": 0,
+          "gap": true,
+          "pending": 1
+        }
+      ],
+      "observed": 1799281800000,
+      "subscriptions": 1,
+      "observations": 3,
+      "events": 5,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 5,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "codex-cli",
+      "name": "恢复 · 新预发布",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799368200000,
+          "verified": 1799368200000,
+          "outcome": "unchanged",
+          "covered": 1,
+          "gap": false,
+          "pending": 1
+        }
+      ],
+      "observed": 1799368200000,
+      "subscriptions": 1,
+      "observations": 4,
+      "events": 6,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 6,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "codex-cli",
+      "name": "转正先后待核",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799454600000,
+          "verified": 1799368200000,
+          "outcome": "insufficient",
+          "covered": 1,
+          "gap": true,
+          "pending": 1
+        }
+      ],
+      "observed": 1799454600000,
+      "subscriptions": 1,
+      "observations": 6,
+      "events": 7,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 7,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    },
+    {
+      "product": "codex-cli",
+      "name": "从主题移除官方源",
+      "views": [
+        {
+          "topic": "ai",
+          "attempted": 1799541000000,
+          "verified": 1799368200000,
+          "outcome": "unverified",
+          "covered": 0,
+          "gap": true,
+          "pending": 1
+        }
+      ],
+      "observed": 1799454600000,
+      "subscriptions": 0,
+      "observations": 6,
+      "events": 8,
+      "updates": 1,
+      "actions": 0,
+      "preferences": 0,
+      "deliveries": 0,
+      "scans": 7,
+      "inApp": 1,
+      "notifications": 0,
+      "copies": 1
+    }
+  ],
+  "sessions": [
+    {
+      "product": "claude-code",
+      "notifications": 0,
+      "links": [
+        "https://github.com/anthropics/claude-code/releases/tag/v2.1.347"
+      ],
+      "scans": [
+        {
+          "step": "另一主题已检查",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "首次 503",
+          "source": "发布列表",
+          "status": 503
+        },
+        {
+          "step": "恢复 · 开启前旧版",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "再次 503",
+          "source": "发布列表",
+          "status": 503
+        },
+        {
+          "step": "恢复 · 三个正式版",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "低版本晚发补丁",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "新正式版与历史回查 503",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "新正式版与历史回查 503",
+          "source": "单条历史",
+          "status": 503
+        },
+        {
+          "step": "历史恢复",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "同批撤回与新增",
+          "source": "发布列表",
+          "status": 200
+        }
+      ],
+      "blocked": 1,
+      "updateChecks": 1,
+      "inApp": 4,
+      "clipboardLengths": [
+        283
+      ]
+    },
+    {
+      "product": "claude-code",
+      "notifications": 0,
+      "links": [],
+      "scans": [],
+      "blocked": 1,
+      "updateChecks": 1,
+      "inApp": 0,
+      "clipboardLengths": []
+    },
+    {
+      "product": "codex-cli",
+      "notifications": 0,
+      "links": [
+        "https://github.com/openai/codex/releases/tag/rust-v0.179.0"
+      ],
+      "scans": [
+        {
+          "step": "合法空列表",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "只有预发布",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "无正文正式版",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "第二页 503",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "第二页 503",
+          "source": "发布列表第二页",
+          "status": 503
+        },
+        {
+          "step": "恢复 · 新预发布",
+          "source": "发布列表",
+          "status": 200
+        },
+        {
+          "step": "转正先后待核",
+          "source": "发布列表",
+          "status": 200
+        }
+      ],
+      "blocked": 1,
+      "updateChecks": 1,
+      "inApp": 1,
+      "clipboardLengths": [
+        136
+      ]
+    }
+  ],
+  "electron": "44.11.3",
+  "previousWeek": [
+    {
+      "at": 1799596200000,
+      "verifiedAt": 1799596200000,
+      "reason": "发现更正或撤回、发现新正式版",
+      "progress": 1,
+      "corrections": 1,
+      "reminded": true,
+      "delivery": "inApp",
+      "pending": 0,
+      "tags": [
+        "v2.1.351",
+        "v2.1.353",
+        "v2.1.352",
+        "v2.0.99",
+        "v2.1.350",
+        "v2.1.349",
+        "v2.1.347"
+      ]
+    },
+    {
+      "at": 1799454600000,
+      "verifiedAt": 1799454600000,
+      "reason": "未发现需要新提醒的进展",
+      "progress": 0,
+      "corrections": 0,
+      "reminded": false,
+      "pending": 0,
+      "tags": [
+        "v2.1.352",
+        "v2.0.99",
+        "v2.1.351",
+        "v2.1.350",
+        "v2.1.349",
+        "v2.1.347"
+      ]
+    },
+    {
+      "at": 1799368200000,
+      "verifiedAt": 1799281800000,
+      "gap": "历史回查不完整（HTTP 503）",
+      "reason": "发现新正式版",
+      "progress": 1,
+      "corrections": 0,
+      "reminded": true,
+      "delivery": "inApp",
+      "pending": 0,
+      "tags": [
+        "v2.1.352",
+        "v2.0.99",
+        "v2.1.351",
+        "v2.1.350",
+        "v2.1.347"
+      ]
+    },
+    {
+      "at": 1799281800000,
+      "verifiedAt": 1799281800000,
+      "reason": "发现新正式版",
+      "progress": 1,
+      "corrections": 0,
+      "reminded": true,
+      "delivery": "inApp",
+      "pending": 0,
+      "tags": [
+        "v2.0.99",
+        "v2.1.351",
+        "v2.1.350",
+        "v2.1.349",
+        "v2.1.347"
+      ]
+    },
+    {
+      "at": 1799195400000,
+      "verifiedAt": 1799195400000,
+      "reason": "发现新正式版",
+      "progress": 1,
+      "corrections": 0,
+      "reminded": true,
+      "delivery": "inApp",
+      "pending": 0,
+      "tags": [
+        "v2.1.351",
+        "v2.1.350",
+        "v2.1.349",
+        "v2.1.347"
+      ]
+    },
+    {
+      "at": 1799109000000,
+      "verifiedAt": 1799033400000,
+      "gap": "Claude Code 官方发布源采集失败（HTTP 503），请重新检查主题",
+      "reason": "本次未能完整核实",
+      "progress": 0,
+      "corrections": 0,
+      "reminded": false,
+      "pending": 0,
+      "tags": []
+    },
+    {
+      "at": 1799033400000,
+      "verifiedAt": 1799033400000,
+      "reason": "本次仅见开启前的发布",
+      "progress": 0,
+      "corrections": 0,
+      "reminded": false,
+      "pending": 0,
+      "tags": [
+        "v2.1.347"
+      ]
+    },
+    {
+      "at": 1799029800000,
+      "gap": "Claude Code 官方发布源采集失败（HTTP 503），请重新检查主题",
+      "reason": "本次未能完整核实",
+      "progress": 0,
+      "corrections": 0,
+      "reminded": false,
+      "pending": 0,
+      "tags": []
+    }
+  ],
+  "draw": {
+    "candidates": [
+      "02"
+    ],
+    "reminded": [
+      "01"
+    ],
+    "inactive": [],
+    "unknown": [],
+    "selected": "02",
+    "population": 1,
+    "rows": [
+      {
+        "code": "01",
+        "known": true,
+        "checks": 8,
+        "gaps": 3,
+        "reminders": 4,
+        "progress": 4,
+        "corrections": 1,
+        "deliveryFailed": 0
+      },
+      {
+        "code": "02",
+        "known": true,
+        "checks": 1,
+        "gaps": 0,
+        "reminders": 0,
+        "progress": 0,
+        "corrections": 0,
+        "deliveryFailed": 0
+      }
+    ],
+    "independent": null,
+    "manual": null,
+    "result": null
+  }
+}

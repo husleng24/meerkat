@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { productRecheck, reviewProduct } from '../app/review-product'
+import { checkHistory } from '../app/check-history'
 import { previewEvidence, searchEvidence } from '../app/public-evidence'
 import { dispatchDelivery } from './delivery'
 import { createStore } from '../adapters/store-sqlite/store'
@@ -1160,7 +1161,15 @@ export function registerIpc(): void {
     return storyResult(result)
   })
   const reviewKey = z.object({ id: z.string().min(1).max(80), token: z.string().length(64) })
-  const evidenceQuery = productPageSchema.extend({ query: z.string().max(120) }).strict()
+  const evidenceQuery = z.union([
+    productPageSchema.extend({ query: z.string().max(120) }).strict(),
+    productPageSchema.extend({ query: z.string().min(1).max(160), exactTag: z.literal(true) }).strict()
+  ])
+  const checkWeek = z.strictObject({ id: z.string().min(1).max(80), day: z.iso.date(), zone: z.string().min(1).max(80) })
+  ipcMain.handle('stories:checkHistory', (_event, raw: unknown) => {
+    const input = checkWeek.safeParse(raw)
+    return input.success ? checkHistory(requireStore(), input.data) : null
+  })
   const evidenceItems = reviewKey.pick({ id: true }).extend({
     items: z.array(z.strictObject({
       releaseId: z.string().regex(/^\d{1,20}$/), stamp: z.string().regex(/^[a-f0-9]{64}$/),

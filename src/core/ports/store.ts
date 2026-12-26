@@ -188,7 +188,7 @@ export interface StoryStore {
   /** The latest accepted scan, including outstanding gaps even when it delivered no records. */
   releaseStatus(productId: ProductId): ReleaseStatus | undefined
   /** One observation interval per consecutive release state, oldest first, shared across topics. */
-  releaseHistory(productId: ProductId): ReleaseObservation[]
+  releaseHistory(productId: ProductId, limit?: number): ReleaseObservation[]
   /** Immediate releases and corrections in commit order. Acknowledging an update retains it here. */
   releaseUpdates(storyId: string): StoryUpdate[]
   /** 已经挂到这条 story 上的条目 id */
@@ -330,6 +330,7 @@ export interface ManualEventStore {
 }
 
 export interface Store {
+  checks: import('../domain/check-history').CheckStore
   rechecks: import('../domain/recheck').RecheckStore
   deliveries: import('../domain/delivery').DeliveryStore
   sources: SourceStore

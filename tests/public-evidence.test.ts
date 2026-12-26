@@ -51,6 +51,15 @@ it('空正文可追溯，预发布仍可查，阶段跟随官方记录', () => {
   expect(search('alpha').rows.map(r => r.stage)).toEqual(['预发布', '预发布'])
 })
 
+it('检查定位只返回该版本，不误用同前缀的预发布或正文提及，普通检索仍可模糊查找', () => {
+  const { store, id, search } = setup('乙')
+  const locate = (query: string) => searchEvidence(store, { id, query, offset: 0, exactTag: true })!
+  expect(search('rust-v0.179.0').rows).toHaveLength(2)
+  expect(locate('rust-v0.179.0').rows.map(r => r.tag)).toEqual(['rust-v0.179.0'])
+  expect(locate('rust-v0.180.0').rows).toEqual([])
+  expect(locate('rust-v0.179.0-alpha.5.2').rows.map(r => r.stage)).toEqual(['预发布'])
+})
+
 it('选基线和新声明，取消和清空均不混入同批发布或个人推断', () => {
   const { search, text, preview } = setup('丙')
   const [a, b] = ['部分云环境', 'generally'].map(q => search(q).rows[0]!.ref!) as [EvidenceRef, EvidenceRef]

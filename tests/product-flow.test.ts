@@ -14,12 +14,14 @@ import { runDaily } from '../src/main/daily'
 import { runStoriesAfterCollect } from '../src/main/story-runner'
 
 const show = vi.hoisted(() => vi.fn())
+const failures = vi.hoisted(() => [] as Array<() => void>)
+const supported = vi.hoisted(() => vi.fn(() => true))
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
   Notification: class {
-    static isSupported() { return true }
+    static isSupported = supported
     constructor(private options: { body: string }) {}
-    on() {}
+    on(event: string, fn: () => void) { if (event === 'failed') failures.push(fn) }
     show() { show(this.options.body) }
   }
 }))
@@ -62,6 +64,7 @@ beforeEach(() => {
   store = createMemoryStore()
   http.mockReset()
   show.mockClear()
+  failures.length = 0
 })
 afterEach(() => {
   vi.restoreAllMocks()
@@ -172,10 +175,13 @@ it('采集提交后中断，保留原证据并从完整检查边界继续，暂�
   store.close()
   store = createStore(file)
   expect(store.stories.get(id)?.check).toBeUndefined()
+  vi.spyOn(Date, 'now').mockReturnValue(time(3))
   setStoryStatus(store, id, 'paused')
   refreshStories(store, { topicId: 'ai', now: time(3), itemIds: [] })
   expect(store.stories.get(id)?.check).toBeUndefined()
+  vi.mocked(Date.now).mockReturnValue(time(3) + 1)
   setStoryStatus(store, id, 'active')
+  vi.mocked(Date.now).mockRestore()
   await run(4, official(9, -1))
   expect(store.stories.releaseUpdates(id)).toMatchObject([{ evidence: { release: { releaseId: '1' } } }])
   store.close()
@@ -220,4 +226,100 @@ it('补查起点保留请求开始边界，不受批次稍后结束的影响，�
   expect(store.stories.releaseHistory('claude-code')).toHaveLength(1)
   await run(7, official(2, 3), official(1, 1))
   expect(store.stories.pendingPage(id, 0)).toHaveLength(2)
+})
+
+it('投递抛错仍保留一条已产生的提醒，标为已看与重播不改写状态', async () => {
+  const id = start()
+  show.mockImplementationOnce(() => { throw Error('PRIVATE_FIXTURE') })
+  await run(3, official(1, 2))
+  const [progress] = store.stories.pendingPage(id, 0)
+  expect(progress).toBeTruthy()
+  store.stories.markUpdateRead(progress!)
+  runStoriesAfterCollect(store, { topicId: 'ai', now: time(3), itemIds: [], sourceStats: [] })
+  const events = store.checks.events(id)
+  expect(events).toHaveLength(2)
+  expect(events[1]?.check).toMatchObject({ pending: 0, reminded: true, delivery: 'failed' })
+  expect(JSON.stringify(events)).not.toContain('PRIVATE_FIXTURE')
+  await run(4, official(2, 4))
+  expect(store.checks.events(id).at(-1)?.check?.delivery).toBe('system')
+  expect(show).toHaveBeenCalledTimes(2)
+})
+
+it('跟踪已提交后简报失败，重启保留该批观察、提醒和待看，补查不会再提醒', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'meerkat-committed-'))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'meerkat.db')
+  store.close()
+  store = createStore(file)
+  const id = start()
+  vi.spyOn(store.items, 'briefedIds').mockImplementationOnce(() => { throw Error('简报选材失败') })
+  await expect(run(2, official(1, 1))).rejects.toThrow('简报选材失败')
+  store.close()
+  store = createStore(file)
+  expect(store.checks.events(id).at(-1)?.check).toMatchObject({
+    complete: true, verifiedAt: time(2), progress: 1, reminded: true, pending: 1, delivery: 'system'
+  })
+  expect(store.stories.releaseHistory('claude-code')).toHaveLength(1)
+  await run(3, official(1, 1))
+  expect(store.checks.events(id).at(-1)?.check).toMatchObject({ progress: 0, reminded: false })
+  expect(store.stories.pendingPage(id, 0)).toHaveLength(1)
+  expect(show).toHaveBeenCalledOnce()
+})
+
+it('覆盖 1/1 仍可能转正待核，来源移除后继续保留旧边界和当时材料', async () => {
+  const id = start()
+  const row = official(1, -3)
+  await run(1, { ...row, prerelease: true })
+  await run(3, row, official(2, 2))
+  expect(store.stories.get(id)?.check).toMatchObject({ covered: 1, total: 1, outcome: 'insufficient' })
+  const uncertain = store.checks.events(id).at(-1)?.check
+  expect(uncertain).toMatchObject({ complete: false, verifiedAt: time(1), gap: expect.stringContaining('待核') })
+  expect(uncertain?.references).toHaveLength(2)
+  store.topics.setSources('ai', [])
+  await expect(run(4)).rejects.toThrow('没有启用的信息源')
+  expect(store.checks.events(id).at(-1)?.check).toMatchObject({
+    complete: false, verifiedAt: time(1), gap: expect.stringContaining('移出主题'), references: []
+  })
+  expect(store.stories.releaseHistory('claude-code')).toHaveLength(3)
+  expect(show).not.toHaveBeenCalled()
+})
+
+it('低版本的晚发补丁按发布时间提醒，写入投递状态失败不重复请求', async () => {
+  const id = start()
+  await run(3, official(11, 1), official(12, 2))
+  expect(store.checks.events(id).at(-1)?.check?.references.map(r => r.tag)).toEqual(['v2.0.12', 'v2.0.11'])
+  vi.spyOn(store.checks, 'reportDelivery').mockImplementationOnce(() => { throw Error('投递状态失败') })
+  await run(5, official(10, 4))
+  expect(store.stories.releaseUpdates(id).at(-1)?.targetId).toBe('10')
+  const check = store.checks.events(id).at(-1)?.check
+  expect(check?.reminded).toBe(true)
+  expect(check?.delivery).toBeUndefined()
+  expect(show).toHaveBeenCalledTimes(2)
+  await run(6, official(10, 4))
+  expect(show).toHaveBeenCalledTimes(2)
+})
+
+it.each(['unavailable', 'throws'])('没有可用投递渠道时保留已生成提醒和请求失败 · %s', async mode => {
+  const id = start()
+  supported.mockImplementationOnce(() => {
+    if (mode === 'throws') throw Error('系统接口不可用')
+    return false
+  })
+  await run(3, official(1, 2))
+  expect(store.checks.events(id).at(-1)?.check).toMatchObject({ progress: 1, reminded: true, delivery: 'failed' })
+  expect(show).not.toHaveBeenCalled()
+})
+
+it('系统晚报显示失败仅更正原批次的渠道状态，不触发第二次通知或影响下一批', async () => {
+  const id = start()
+  await run(3, official(1, 2))
+  await run(5, official(2, 4))
+  expect(failures).toHaveLength(2)
+  const channels = () => store.checks.events(id).flatMap(e => e.check ? [e.check.delivery] : [])
+  expect(channels()).toEqual(['system', 'system'])
+  failures[0]!()
+  failures[0]!()
+  expect(channels()).toEqual(['failed', 'system'])
+  expect(store.checks.events(id).filter(e => e.check?.reminded)).toHaveLength(2)
+  expect(show).toHaveBeenCalledTimes(2)
 })

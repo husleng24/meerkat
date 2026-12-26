@@ -1,5 +1,13 @@
 # Meerkat 桌面版验收记录
 
+## 2026-12-26　首次检查、检查历史与无提醒抽查 · 本地未发布
+
+[G0–G3、H1–H4、I1–I3 逐项验收](verification/check-history/README.md)通过。150 个文件共 1,752 项测试通过，类型检查、构建、Node、SQLite、Electron 和应用自检通过。用 v0.2.2 和 `1a2c7b3` 分别生成 v37 旧库，核验备份、迁移至 v38、旧数据、两次重开和新增检查。
+
+[真实窗口](verification/check-history/desktop/README.md)用合成材料复核了 24 个共同检查点和 3 个新增操作。Claude Code 一周 8 次检查、3 次缺口、4 次提醒，5 条进展读完后仍排除出无提醒抽样。[离线演练](verification/check-history/audit/README.md)首周 7 项中 4 项候选，四周合成复算报告「漏报增加」。既有采集 50/50 命中、误报 0/6、重复 0/56。九组试用及旧评分一致，B3 候选仍未过线且保持隔离。
+
+**用户价值待验证。** macOS arm64 开发版完成连续操作，x64 经 Rosetta 自检。原生 Intel、Windows、真实系统送达、真人首查、独立核对、手查、漏报和实际复用仍待验证。
+
 ## 2026-12-26　跨版本公开取证与对照试用 · 本地未发布
 
 [D0–D4、E1–E3、F1–F3 逐项验收](verification/evidence-trial/README.md)全部通过。147 个文件共 1,714 项测试通过，类型检查、构建、Node、SQLite、Electron 和旧库重开通过。数据库仍为 v37。macOS arm64 完成[连续桌面操作](verification/evidence-trial/desktop/README.md)，取证前后条件、处置、待看、交付四表逐行相同。来源故障、公告修订与系统接口使用替身。

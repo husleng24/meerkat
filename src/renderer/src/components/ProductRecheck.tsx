@@ -5,6 +5,7 @@ import type { StoryPayload } from '../lib/ipc-types'
 import { useStories } from '../lib/useStories'
 import { PRODUCTS } from '../../../core/domain/product'
 import { DecisionEvidence } from './DecisionEvidence'
+import { ProductChecks, type ReadChecks } from './ProductChecks'
 import { PublicEvidence } from './PublicEvidence'
 import { EvidenceSource, storyTime } from './StoryUpdateView'
 
@@ -135,11 +136,11 @@ function ActionForm({ view, save, busy }: { view: Recheck; save: (input: ReviewC
   )
 }
 
-function Comparison({ view }: { view: Recheck }) {
+function Comparison({ view, showGap }: { view: Recheck; showGap: boolean }) {
   const { sinceCheck, sinceAction, preference, newer } = view
   return (
     <div className="my-2 rounded-lg bg-cream/60 px-3 py-2 text-ink">
-      {view.gap && <p className="text-amber-800">检查有缺口 · {view.verifiedAt ? '最近完整检查 ' + storyTime.format(view.verifiedAt) : '尚无完整检查'}，仅列已知记录。</p>}
+      {showGap && view.gap && <p className="text-amber-800">检查有缺口 · {view.verifiedAt ? '最近完整检查 ' + storyTime.format(view.verifiedAt) : '尚无完整检查'}，仅列已知记录。</p>}
       <p>上次检查后 · {sinceCheck ? sinceCheck.length + ' 版' : '待核对'} {sinceCheck?.join('、')}</p>
       {sinceAction ? <details>
         <summary className="cursor-pointer">上次处置后 · {sinceAction.length} 版</summary>
@@ -192,10 +193,9 @@ function useRecheck(id: string) {
     setBusy(true)
     try {
       const result = await window.meerkat?.runNow?.(topicId)
-      setMessage(result?.ok ? '主题检查完成，请核对覆盖范围' : result?.error ?? '更新失败')
-      retry()
-    } catch { setMessage('更新中断，请检查来源') }
-    finally { setBusy(false) }
+      setMessage(result?.ok ? '主题运行结束，请核对检查范围和时间。' : '主题运行未完成，请核对已保存的检查记录。')
+    } catch { setMessage('主题运行结果未知，请核对检查记录。') }
+    finally { retry(); setBusy(false) }
   }
 
   return { view: view?.id === id ? view : null, busy, failed, message, save, refresh, retry }
@@ -223,9 +223,14 @@ export function ProductConditions({ id }: { id: string }) {
   </section>
 }
 
-export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; focusRequest?: { id: string } }) {
+export function ProductRecheck({ story, focusRequest, readChecks }: {
+  story: StoryPayload; focusRequest?: { id: string }; readChecks?: ReadChecks
+}) {
   const { view, busy, failed, message, save, refresh, retry } = useRecheck(story.id)
   const [open, setOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [locate, setLocate] = useState<{ tag: string }>()
+  const historyTrigger = useRef<HTMLButtonElement>(null)
   const section = useRef<HTMLElement>(null)
   const handled = useRef<typeof focusRequest>(undefined)
   useEffect(() => {
@@ -239,17 +244,29 @@ export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; f
   if (!view) return failed ? <button className="text-alert" onClick={retry}>无法读取复核记录 · 重试</button> : null
   const { lastAction, assessment, preference, basis } = view
   const current = assessment.evidence ?? basis
+  const waiting = readChecks && !story.check && !story.lastMatchAt && !lastAction && !view.sources.length && !view.choices.length
+  const showCoverage = !readChecks || historyOpen
   return (
     <section ref={section} tabIndex={-1} className="mt-2 scroll-mt-3 break-words rounded-xl border border-rule bg-white px-3 py-2.5 text-[12px] leading-5" aria-label="产品复核">
       <div className="flex flex-wrap items-center gap-2">
         <strong className="mr-auto text-ink">{PRODUCTS[view.product].name} · {preference.condition !== 'versions' && '关注条件 · '}{conditions[preference.condition]}</strong>
         {story.status === 'active' && <button className="text-ink-2 hover:text-accent" disabled={busy}
-          onClick={() => void refresh(story.topicId)}>{busy ? '请稍候…' : '重新检查主题'}</button>}
-        <button className="font-medium text-accent" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起复核' : '复核与记录'}</button>
+          onClick={() => {
+            if (readChecks) { setOpen(true); setHistoryOpen(false) }
+            void refresh(story.topicId)
+          }}>{busy ? '请稍候…' : '重新检查主题'}</button>}
+        {readChecks && <button ref={historyTrigger} className="font-medium text-accent" aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen(!historyOpen)}>{historyOpen ? '收起检查历史' : '检查历史'}</button>}
+        <button className="font-medium text-accent" aria-expanded={open}
+          onClick={() => { setLocate(undefined); setOpen(!open) }}>{open ? '收起复核' : '复核与记录'}</button>
       </div>
       {failed && <button role="alert" className="text-alert" onClick={retry}>无法刷新复核记录，以下为历史数据 · 重试</button>}
-      {open && <Comparison view={view} />}
-      {open && <PublicEvidence id={story.id} />}
+      {message && <p role="status" className="mt-2 text-ink">{message}</p>}
+      {readChecks && (open || historyOpen) && <ProductChecks story={story} read={readChecks}
+        historyOpen={historyOpen} close={() => { setHistoryOpen(false); historyTrigger.current?.focus() }}
+        inspect={tag => { setOpen(true); setLocate({ tag }) }} />}
+      {open && (!waiting || preference.version) && <Comparison view={view} showGap={showCoverage && !waiting} />}
+      {open && <PublicEvidence id={story.id} focusRequest={locate} />}
       {lastAction && <div className="my-1.5">
         <p className="font-medium text-ink">上次选择 · {storyTime.format(lastAction.at)} · {dispositions[lastAction.disposition]} {lastAction.note}</p>
         {open && <>
@@ -261,8 +278,8 @@ export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; f
       </div>}
       {(assessment.state !== 'none' || open) && <ConditionStatus view={view} />}
       {open && <>
-        <p className="mt-1 text-ink-3">最近完整检查 · {view.verifiedAt ? storyTime.format(view.verifiedAt) : '尚无'}
-          {view.count > 0 && view.latestAt && '　最近提醒 · ' + storyTime.format(view.latestAt) + ' · 同批 ' + view.count + ' 个正式版'}</p>
+        {showCoverage && !waiting && <p className="mt-1 text-ink-3">最近完整检查 · {view.verifiedAt ? storyTime.format(view.verifiedAt) : '尚无'}</p>}
+        {view.count > 0 && view.latestAt && <p className="mt-1 text-ink-3">最近提醒 · {storyTime.format(view.latestAt)} · 同批 {view.count} 个正式版</p>}
         {current && <blockquote className="my-1.5 border-l-2 border-accent pl-3">
           {basis && <span>{basis.publishedAt ? '发布于 ' : '发现于 '}{storyTime.format(basis.publishedAt ?? basis.observedAt)} · </span>}
           {current.quote}{basis?.truncated && '…（节选）'} <span className="whitespace-nowrap"><EvidenceSource sourceName={current.tag + ' 原文'} url={current.url} /></span>
@@ -270,11 +287,10 @@ export function ProductRecheck({ story, focusRequest }: { story: StoryPayload; f
         {preference.environment && <p>部署环境 · {preference.environment}</p>}
         {preference.requirement && <p>重测条件 · {preference.requirement}</p>}
         <ConditionForm key={JSON.stringify(preference)} view={view} save={save} busy={busy || failed} />
-        <ActionForm view={view} save={save} busy={busy || failed} />
+        {!waiting && <ActionForm view={view} save={save} busy={busy || failed} />}
         {view.sources.length > 0 || view.lastAction?.basis ? <CopyEvidence view={view} />
           : <p className="mt-2 text-ink-3">获得官方依据后，可记录处置和复制说明。</p>}
       </>}
-      {message && <p role="status" className="mt-2 text-ink">{message}</p>}
     </section>
   )
 }

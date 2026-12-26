@@ -1099,6 +1099,11 @@ describe('IPC：产品跟踪', () => {
     const { storyId: id } = start(preview().token)
     const input = { id, query: 'notes', offset: 0 }
     const lookup = (data: unknown) => call('stories:searchEvidence', data)
+    expect(lookup({ ...input, query: tag, exactTag: true })?.rows).toMatchObject([{ tag }])
+    expect(lookup({ ...input, exactTag: true })?.rows).toEqual([])
+    expect(lookup({ ...input, exactTag: true, query: 'v'.repeat(160) })?.rows).toEqual([])
+    for (const query of ['', 'v'.repeat(161)]) expect(lookup({ ...input, exactTag: true, query })).toBeNull()
+    expect(lookup({ ...input, exactTag: 'yes' })).toBeNull()
     for (const fields of [{ offset: -1 }, { offset: 0.2 }, { query: 'a'.repeat(121) }, { url }]) {
       expect(lookup({ ...input, ...fields })).toBeNull()
     }
@@ -1112,6 +1117,17 @@ describe('IPC：产品跟踪', () => {
       expect(JSON.stringify(result)).not.toMatch(/PRIVATE_MARKER|example.invalid/)
     }
     expect(stories.updates(id)).toEqual([])
+  })
+
+  it('检查历史只能读取本地产品跟踪与有效自然周，拒绝附带参数', () => {
+    const { storyId: id } = start(preview().token)
+    const input = { id, day: '2027-01-04', zone: 'Asia/Shanghai' }
+    const lookup = (raw: unknown) => call('stories:checkHistory', raw)
+    for (const fields of [{ zone: 'invalid/location' }, { day: '2027-02-29' }, { zone: '' }, { id: 'no' },
+      { day: '2027-1-1' }, { topicId: 'OTHER' }, { summary: 'PRIVATE_FIXTURE' }, { url: 'https://example.invalid' }]) {
+      expect(lookup({ ...input, ...fields })).toBeNull()
+    }
+    expect(lookup(input)).toMatchObject({ id, checks: [], reminders: 0 })
   })
 
   it('按发布时间分页查阅产品历史，旧版可预览但不会补发，非法分页不返回记录', () => {

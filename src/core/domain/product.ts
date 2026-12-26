@@ -75,7 +75,13 @@ export interface ProductPreview {
 
 /** A public selection points at a location in one observed revision, never user-supplied text. */
 export interface EvidenceRef { releaseId: string; anchor: number; stamp: string }
-export interface EvidenceSearch { id: string; query: string; offset: number }
+export interface EvidenceSearch {
+  id: string
+  query: string
+  offset: number
+  /** Resolve one historical tag without also matching nearby versions or mentions. */
+  exactTag?: true
+}
 export interface EvidenceSelection { id: string; items: EvidenceRef[] }
 export type EvidencePreview = { ok: true; text: string } | { ok: false; error: string }
 

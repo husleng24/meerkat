@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
 import { officialSource, PRODUCTS, type ReleaseObservation } from '../core/domain/product'
 import type { EvidencePage, EvidencePreview, EvidenceRef, EvidenceSearch, EvidenceSelection } from '../core/domain/product'
 import type { Store } from '../core/ports/store'
+import { releaseStamp, releaseStage, trustedRelease } from './release-evidence'
 import { sameRelease } from './decision-evidence'
 import { productEvidence } from './product-watch'
 
@@ -34,25 +34,8 @@ function sourceText(row: ReleaseObservation) {
   return row.summary.replace(/\r\n?/g, '\n').trim()
 }
 
-// Pin the complete release, even when an edit falls outside the visible excerpt.
-// An unchanged observation extending the last-seen interval does not invalidate a choice.
 function reference(id: string, { row, publishedAt }: Entry, anchor: number): EvidenceRef {
-  const { releaseId, tag, title, phase, url, summary, observedAt } = row
-  const stamp = createHash('sha256').update(JSON.stringify([
-    id, releaseId, tag, title, phase, url, publishedAt, observedAt, anchor
-  ])).update(summary).digest('hex')
-  return { releaseId, anchor, stamp }
-}
-
-function stage({ row, revision, publishedAt }: Entry) {
-  if (revision) return revision.withdrawn ? '已撤回' : '已更正'
-  if (row.phase === 'prerelease') return '预发布'
-  return publishedAt === undefined ? '正式版 · 发布时间待核' : '正式版'
-}
-
-function trusted(ctx: Context, { row, revision }: Entry) {
-  return row.tag.length <= 160 && /^\d{1,20}$/.test(row.releaseId) && officialSource(ctx.product, row) &&
-    (!revision || (revision.evidence.tag.length <= 160 && officialSource(ctx.product, revision.evidence)))
+  return { releaseId: row.releaseId, anchor, stamp: releaseStamp(row, { id, publishedAt, anchor }) }
 }
 
 function matchIn(text: string, pattern: RegExp, start = 0) {
@@ -76,7 +59,7 @@ function result(ctx: Context, entry: Entry, pattern: RegExp) {
   const oldText = prior && passage(prior, Math.max(oldAnchor, 0))
   const note = revision && current.length <= excerptLength ? current : passage(current, Math.max(0, anchor))
   return {
-    tag: row.tag, url: source.url, stage: stage(entry), observedAt: source.observedAt,
+    tag: row.tag, url: source.url, stage: releaseStage(entry), observedAt: source.observedAt,
     publishedAt: revision ? undefined : publishedAt,
     note, match: matchIn(note, pattern, revision ? 0 : note.indexOf('\n') + 1),
     previous: oldText, previousMatch: oldText && anchor < 0 ? matchIn(oldText, pattern, oldText.indexOf('\n') + 1) : undefined,
@@ -85,7 +68,7 @@ function result(ctx: Context, entry: Entry, pattern: RegExp) {
 }
 
 /** Search public records only. A query is local and is never embedded in shared text. */
-export function searchEvidence(store: Store, { id, query, offset }: EvidenceSearch): EvidencePage | null {
+export function searchEvidence(store: Store, { id, query, offset, exactTag }: EvidenceSearch): EvidencePage | null {
   const ctx = productEvidence(store, id)
   if (!ctx) return null
   const term = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -95,7 +78,8 @@ export function searchEvidence(store: Store, { id, query, offset }: EvidenceSear
   const rows: EvidencePage['rows'] = []
   let found = 0
   for (const entry of entries) {
-    if (!trusted(ctx, entry)) continue
+    if (exactTag && entry.row.tag !== query) continue
+    if (!trustedRelease(ctx.product, entry)) continue
     const hit = result(ctx, entry, pattern)
     if (!hit) continue
     found++
@@ -116,12 +100,12 @@ export function previewEvidence(store: Store, { id, items }: EvidenceSelection):
   const parts = [PRODUCTS[ctx.product].name + ' · 选中的公开依据']
   for (const item of items) {
     const entry = ctx.releases.current.find(e => e.row.releaseId === item.releaseId)
-    if (!entry || entry.revision || !trusted(ctx, entry) ||
+    if (!entry || entry.revision || !trustedRelease(ctx.product, entry) ||
         reference(id, entry, item.anchor).stamp !== item.stamp) {
       return { ok: false, error: '所选原文已变化，请移除失效项并重新核对。' }
     }
     const { row } = entry
-    parts.push(row.tag + ' · ' + stage(entry) + '\n' + row.url + '\n' + passage(sourceText(row), item.anchor))
+    parts.push(row.tag + ' · ' + releaseStage(entry) + '\n' + row.url + '\n' + passage(sourceText(row), item.anchor))
   }
   parts.push('适用范围仍需核对，请按具体部署环境验证。')
   if (ctx.gap) parts.push('检查存在缺口，以上为历史记录。')

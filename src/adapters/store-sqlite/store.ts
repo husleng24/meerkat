@@ -1,3 +1,4 @@
+import { checkStore } from './checks'
 import { recheckStore } from './rechecks'
 import { deliveryStore } from './deliveries'
 import type { DB } from './db'
@@ -1393,18 +1394,23 @@ class SqliteStoryStore implements StoryStore {
         INSERT INTO release_observations(product_id, record_json, observed_at, last_observed_at) VALUES (?, ?, ?, ?)
       `)
       const extend = this.db.prepare('UPDATE release_observations SET record_json = ?, last_observed_at = ? WHERE id = ?')
+      const observed = new Set<string>()
       for (const record of records) {
         const row = latest.get(productId, record.releaseId) as { id: number; record_json: string } | undefined
         if (row) {
           const previous = JSON.parse(row.record_json) as ReleaseRecord
           if (previous.revisedAt !== undefined && record.revisedAt !== undefined && record.revisedAt < previous.revisedAt) continue
           if (sameReleaseState(previous, record)) {
+            observed.add(record.releaseId)
             extend.run(record.revisedAt === undefined ? row.record_json : JSON.stringify(record), observedAt, row.id)
             continue
           }
         }
+        observed.add(record.releaseId)
         insert.run(productId, JSON.stringify(record), observedAt, observedAt)
       }
+      this.db.prepare('UPDATE release_scans SET observed_ids=? WHERE product_id=?')
+        .run(JSON.stringify([...observed]), productId)
       return true
     })()
   }
@@ -1414,10 +1420,10 @@ class SqliteStoryStore implements StoryStore {
     `).get(productId) as { batch_id: number; observed_at: number; status_json: string } | undefined
     return row && { ...JSON.parse(row.status_json), batchId: row.batch_id, observedAt: row.observed_at }
   }
-  releaseHistory(productId: ProductId): ReleaseObservation[] {
+  releaseHistory(productId: ProductId, limit = -1): ReleaseObservation[] {
     const rows = this.db.prepare(`
-      SELECT record_json, observed_at, last_observed_at FROM release_observations WHERE product_id = ? ORDER BY id
-    `).all(productId) as { record_json: string; observed_at: number; last_observed_at: number }[]
+      SELECT record_json, observed_at, last_observed_at FROM release_observations WHERE product_id = ? ORDER BY id LIMIT ?
+    `).all(productId, limit) as { record_json: string; observed_at: number; last_observed_at: number }[]
     return rows.map(row => ({
       ...JSON.parse(row.record_json), observedAt: row.observed_at, lastObservedAt: row.last_observed_at
     }))
@@ -2057,6 +2063,7 @@ class SqliteStore implements Store {
   readonly prompts: PromptProfileStore
   readonly runs: RunStore
   readonly flags: FlagStore
+  readonly checks: Store['checks']
   readonly settings: SettingsStore
   readonly videos: VideoStore
   readonly decisions: DecisionStore
@@ -2065,6 +2072,7 @@ class SqliteStore implements Store {
   readonly manualEvents: ManualEventStore
 
   constructor(private db: DB) {
+    this.checks = checkStore(db)
     this.rechecks = recheckStore(db)
     this.deliveries = deliveryStore(db)
     this.sources = new SqliteSourceStore(db)

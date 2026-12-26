@@ -824,6 +824,45 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_product_actions_story ON product_actions(story_id);
       CREATE INDEX idx_product_actions_at ON product_actions(at);
     `
+  },
+  {
+    version: 38,
+    name: 'product_check_history',
+    up: `
+      ALTER TABLE release_scans ADD COLUMN observed_ids TEXT;
+      ALTER TABLE stories ADD COLUMN product_event_seq INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE product_check_events (
+        story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active','paused','archived')),
+        batch_id INTEGER,
+        snapshot TEXT,
+        delivery TEXT CHECK (delivery IN ('inApp','system','failed')),
+        PRIMARY KEY(story_id, seq),
+        UNIQUE(story_id, batch_id),
+        CHECK ((batch_id IS NULL) = (snapshot IS NULL))
+      );
+      -- A lost tail must leave a gap even after the next event. Keep the counter on the parent.
+      CREATE TRIGGER product_check_limit AFTER INSERT ON product_check_events BEGIN
+        UPDATE stories SET product_event_seq=NEW.seq WHERE id=NEW.story_id;
+        DELETE FROM product_check_events WHERE story_id=NEW.story_id AND seq <= NEW.seq-128;
+      END;
+      -- A migration witnesses only today's state. Never backfill a legacy watch.
+      INSERT INTO product_check_events(story_id,seq,at,status)
+        SELECT id,1,MAX(created_at,CAST(unixepoch('subsec')*1000 AS INTEGER)),status
+        FROM stories WHERE product_id IS NOT NULL;
+      CREATE TRIGGER product_check_started AFTER INSERT ON stories
+        WHEN NEW.product_id IS NOT NULL BEGIN
+        INSERT INTO product_check_events(story_id,seq,at,status)
+          VALUES(NEW.id,1,NEW.created_at,NEW.status);
+      END;
+      CREATE TRIGGER product_check_status AFTER UPDATE OF status ON stories
+        WHEN NEW.product_id IS NOT NULL AND NEW.status <> OLD.status BEGIN
+        INSERT INTO product_check_events(story_id,seq,at,status)
+          VALUES(NEW.id,NEW.product_event_seq+1,NEW.updated_at,NEW.status);
+      END;
+    `
   }
 ]
 

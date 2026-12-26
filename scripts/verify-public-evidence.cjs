@@ -14,10 +14,10 @@ const { home, env, dispose } = profile()
 const report = { fixture: '隔离演练，修订、故障、长文与历史交付均为模拟材料', commit, steps: [] }
 let app, page
 
-function snapshot() {
+function snapshot(version = 38) {
   const db = new Database(join(home, 'meerkat.db'), { readonly: true })
   try {
-    assert.equal(db.pragma('user_version', { simple: true }), 37)
+    assert.equal(db.pragma('user_version', { simple: true }), version)
     assert.equal(db.pragma('integrity_check', { simple: true }), 'ok')
     assert.deepEqual(db.pragma('foreign_key_check'), [])
     const all = table => db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all()
@@ -136,7 +136,7 @@ async function scan(phase) {
 
 async function run() {
   seed(home, resolve(process.argv[3] || '.'))
-  const original = snapshot()
+  const original = snapshot(37)
   assert.deepEqual(original.actions.map(r => JSON.parse(r.snapshot).disposition), ['wait', 'retest'])
   assert.deepEqual(original.deliveries.map(r => r.state), ['failed', 'accepted'])
   assert.equal(original.preferences.length, 1)
@@ -148,6 +148,16 @@ async function run() {
   await capture('today')
   const opened = await record('旧库重开')
   assert.deepEqual(opened.db, original)
+  const backups = join(home, 'meerkat.db.backups')
+  const files = fs.readdirSync(backups)
+  assert.equal(files.length, 1)
+  const saved = new Database(join(backups, files[0]), { readonly: true })
+  try {
+    assert.equal(saved.pragma('user_version', { simple: true }), 37)
+    assert.equal(saved.pragma('integrity_check', { simple: true }), 'ok')
+    assert.deepEqual(saved.pragma('foreign_key_check'), [])
+    assert.deepEqual(saved.prepare('SELECT * FROM product_actions ORDER BY rowid').all(), original.actions)
+  } finally { saved.close() }
   await button('查看跟踪').click()
   await button('收起复核').waitFor()
   const toggle = button('查找与复制依据')
@@ -271,6 +281,7 @@ async function run() {
   assert.equal(await preview().count(), 0)
   const restarted = await record('重启回查，选择已清空')
   assert.deepEqual(restarted.db, final.db)
+  assert.deepEqual(fs.readdirSync(backups), files)
   assert.equal(restarted.effects.notifications + restarted.effects.inApp, 0)
   await app.close()
   app = undefined

@@ -6,6 +6,10 @@ const { score } = require('./score.ts')
 const { blankStudy, scoreStudy } = require('./study.ts')
 
 function run([arg, ...params]) {
+  if (arg === '--audit') {
+    if (params.length !== 1 || !params[0]) throw new Error('参数无效')
+    return require('./audit.ts').scoreAudits(params[0])
+  }
   if (arg === '--template' && params.length === 3) return blankStudy(...params)
   if (!arg || params.length) throw new Error('参数无效')
   const file = arg === '--example' ? join(__dirname, 'example.json') :

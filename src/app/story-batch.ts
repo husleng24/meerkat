@@ -65,7 +65,7 @@ export function prepareStoryBatch(store: Store, batch: StoryBatch) {
     reports ??= prepareReports(store, batch)
     const { added, updates, outcome } = reports(story)
     const status = story.watch ? watchCheck(store, story, batch, outcome) : undefined
-    return { added, updates, ...status }
+    return { added, updates, ...status, history: undefined }
   }
 }
 
