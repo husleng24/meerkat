@@ -64,7 +64,7 @@ it('从 v34 升级保留旧跟踪及其待看，旧报道不推断成产品证�
   expect(store.stories.releaseStatus(product)).toBeUndefined()
   store.stories.create(watch)
   expect(store.stories.get(watch.id)).toMatchObject(watch)
-}, 30_000)
+})
 
 it('按主题和产品唯一跟踪，暂停保留身份，归档后允许重建，拒绝混入报道或事件', () => {
   const store = open()
