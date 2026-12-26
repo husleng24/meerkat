@@ -1,4 +1,115 @@
-# 验收结果（由我自动执行）
+# Meerkat 桌面版验收记录
+
+## 2026-12-26　v0.2.2 正式版
+
+本次沿用 0.2 系列，从 v0.2.1 升级至 v0.2.2。下方的 0.3.0-rc.1 是开发期间的本机测试编号，未作为公开版本发布。历史镜像的哈希、签名状态和当时的分发判断只适用于那次本地构建。正式安装包由标签工作流重新构建，见[发布说明](releases/v0.2.2.md)与 [GitHub Release](https://github.com/husleng24/meerkat/releases/tag/v0.2.2)。
+
+保留原有验证边界。安装包自动自检无法覆盖 Intel 与 Windows 真机上的完整升级与恢复、系统通知送达或真实渠道回执。
+
+## 2026-12-26　0.3.0-rc.1 候选版
+
+**结论**　[工程目标](MEERKAT-GOAL.md)在本机可执行的工作已完成。两份 macOS 候选镜像可用于隔离验收。**所有平台暂缓正式分发**。本轮没有真实用户试用、招募、付费、外发、打标签或发布。
+
+| 判断 | 依据 | 尚缺证据 |
+| --- | --- | --- |
+| 工程 | 从 `8f7c02c` 的 v0.2.1 出发，完成本地升级保护、交付记录、来源校验和从首期到周回顾的操作。1,657 项测试通过。未发现仍可复现的 P0 | 远程 CI、真实渠道与系统权限状态另验。升级前备份不能防止磁盘损坏 |
+| 安装与发布 | arm64 原生和 x64 转译均从 DMG 取出应用后运行。升级和恢复用合成的 v35 库实测 | 两包均为临时签名，未公证。缺少正式分发链路、Intel 和 Windows 真机结果 |
+| 产品 | 12 周回放中 93 个正式版产生 78 次产品提醒，同批 15 个早期版本可追溯。默认仅合并，用户可启用个人条件 | 最后独立抽测仅命中 4/8，漏判 4/8，误报 0/16。五分钟完成率、复用和付费均未知 |
+
+### 环境和检查结果
+
+macOS 27.3（26C62）Apple Silicon，Node 24.21.0，pnpm 11.1.2。桌面运行时为 Electron 44.11.3、Node 24.22.2、ABI 149、SQLite 3.53.4。代码基线为当前工作区，版本号选用 `0.3.0-rc.1`，数据库结构为 v37。以下均为本轮结果，文末历史数据不可替代本版验证。
+
+| 命令或检查 | 观察结果 |
+| --- | --- |
+| `pnpm test`、`pnpm typecheck` | 138 个测试文件，1,657/1,657 通过。主进程、渲染和测试类型检查通过。Vite 提示未来默认配置加载器可能不支持现有 CommonJS 下的 ESM 写法 |
+| `pnpm build` | 两个独立构建目录均通过，分别与工作区 `src` 递归比对一致。原工作区的原生依赖和历史包保持原状 |
+| `pnpm verify:node` | 临时 HOME，11/11 通过。报告仅写入隔离目录 |
+| `pnpm verify:sqlite`、`pnpm verify:electron`、应用 `--verify` | 前两项退出码 0，SQLite 结果文件为成功。应用自检 12/12，临时库迁移、中文 FTS、图标与排程通过。系统输出过 `sandbox_extension_issue_file_to_process … Operation not permitted`，未阻断自检或窗口操作，正式签名环境仍要复核 |
+| `pnpm exec tsx scripts/evaluate-evidence.ts` | 24 条跟踪中命中 5/5，漏报 0/5，误报 0/19，重复提醒 0/7。8 份模拟稿原始正文缺来源 5/13，准入后的正文缺来源 0/4 |
+| `pnpm exec tsx scripts/evaluate-rechecks.ts` | 固定集 56/56。条件命中 12/12，漏判 0/12，误判满足 0/44。产品提醒命中 50/50，误报 0/6，重复 0/56 |
+| `pnpm exec tsx scripts/evaluate-declarations.ts`、[独立抽测](verification/0.3.0-rc.1/holdout.ts) | 声明回归 18/18。最终独立样本 20/24。初测与调试后数据分别见[复核评测](RECHECK-EVALUATION.md)，保留[逐例原始输出](verification/0.3.0-rc.1/first-run.json) |
+| `hdiutil verify`、只读挂载、`ditto`、`codesign --verify --deep --strict`、`pnpm verify:packaged <app> <arch>` | 两个架构均通过。检查了包内真实资源、版本、平台、架构、原生模块及 FTS5 trigram 中文子串。完整性通过不代表发行人身份已核验 |
+| `git diff --check`、`git status --short` | 检查已跟踪与新增文件，保留原有编辑及未跟踪调研材料。镜像和校验文件留在 Git 忽略的本地发布目录 |
+
+**构建条件**　普通测试使用 Node 版 SQLite，未依赖 Electron 下载。另在隔离副本使用校验过的同版 Electron 发行文件，通过 `ELECTRON_OVERRIDE_DIST_PATH` 指定开发运行时，按目标架构先重建原生模块。副本中的 pnpm 命令附加 `--config.verify-deps-before-run=false`，避免重新链接已准备的依赖。应用自检入口将 userData 和 documents 指向临时目录。以下为本地打包参数，仅适用于已经准备好对应架构依赖的隔离构建。正式流程见[发布手册](RELEASE.md)。
+
+```sh
+CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --mac dmg --arm64 --publish never --config electron-builder.yml -c.electronDist="$ARM_DIST" -c.npmRebuild=false -c.mac.identity=- -c.mac.notarize=false
+CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --mac dmg --x64 --publish never --config electron-builder.yml -c.electronDist="$X64_DIST" -c.npmRebuild=false -c.mac.identity=- -c.mac.notarize=false
+(cd release/0.3.0-rc.1-local && shasum -a 256 -c SHA256SUMS)
+```
+
+| 本机文件，位于 `release/0.3.0-rc.1-local/` | SHA-256 |
+| --- | --- |
+| `Meerkat-0.3.0-rc.1-arm64.dmg` | `f7de5be276bedb5471db0235a2d771b38e09a140b08d847acafe4ee63abcc888` |
+| `Meerkat-0.3.0-rc.1-x64.dmg` | `c0fce150b0e61672edfe741740ae82eece84ef5e15ae6a7ffef1d61c3158efdc` |
+
+### 19 项工程验收
+
+下表对应[生产就绪目标](PRODUCTION-GOAL.md)各节原顺序。模拟验证只能证明相应的程序行为。平台和外部服务是否可用单独判定。
+
+| 项 | 触发条件与预期行为 | 本轮证据 |
+| --- | --- | --- |
+| A1 | 高于当前迁移上限的库在可写初始化前停止。只读检查不补种。遇待处理的回滚日志保留文件 | [开库测试](../tests/database-recovery.test.ts)、[启动测试](../tests/database-startup.test.ts)通过。隔离 v999 库启动被拒，提示最高 v37。未取得原生弹窗截图 |
+| A2 | 对旧库先制作包含已提交 WAL 的一致副本，校验后最多保留三份。备份失败阻止升级 | [备份实现](../src/adapters/store-sqlite/backup.ts)及异常路径通过。覆盖目录被占、外键异常、迁移中抛错和子进程中断 |
+| A3 | 新建、v34/v35 升级、同版重开及副本恢复 | 自动核对主题、源、正文与引用、检索、收藏、判断、跟踪和待看。双架构下另用旧版生成的数据实测，详见平台表 |
+| B1 | 请求前、等响应头和读正文均受取消及超时约束。单个主题超时后继续，主动取消结束整轮 | [回环 HTTP](../tests/http-limits.test.ts)、[超时补跑](../tests/scheduled-timeout.test.ts)通过。迟到响应未覆盖新稿或产生第二次交付 |
+| B2 | 常规来源每请求默认 25 秒、12 MiB，模型请求总计 180 秒、2 MiB。按解压后字节数限制 | 分块、压缩、无长度、超限断开和后续正常请求通过。[日志测试](../tests/log-retention.test.ts)在一个进程模拟跨 14 天写入，保留含当天在内 7 天及其轮转文件 |
+| B3 | 6 小时内错过排程补跑一次。全部失败、部分失败零新增、完整检查无新增显示不同结论 | [连续场景](../tests/production-journey.test.ts)及[发布测试](../tests/daily-publication.test.ts)通过。重启不重报。已提交采集与成稿分别验证 |
+| C1 | 发布时原子记录主题、简报版本、渠道和原期内容，每主题每渠道最多 90 期 | [交付测试](../tests/delivery.test.ts)通过。重启保留未发送项，发送中断转结果未知，其他主题、测试发送和旧尝试回执不覆盖当前项 |
+| C2 | 按渠道校验确认。HTTP 200 返回登录页不能算成功，SMTP 只接受目标收件人，区分明确失败和未知 | [推送](../tests/push.test.ts)与[邮件](../tests/email.test.ts)通过。Webhook 15 秒、回执 64 KiB，SMTP 45 秒并要求 TLS 或 STARTTLS。邮件未启用显示跳过 |
+| C3 | 失败后可补发原期。未知结果需先确认重复风险。目的地变化禁止补发 | [尝试与状态校验](../src/main/delivery.ts)覆盖重复点击、回执迟到、重启、凭据锁定。拒稿、旧稿、取消不新增发送。已接受不自动重发 |
+| C4 | 外发失败不能撤销本地内容、引用标记或拖累其他渠道 | 本地替身及真实窗口验证。一次失败、一次主动补发，两次请求正文一致，最终状态为渠道已接受。未验证收件人收到 |
+| D1 | 加密 Webhook 地址并验证可解密后才移除旧值，页面只见状态与指纹 | [凭据测试](../tests/webhook-privacy.test.ts)覆盖保留、替换、清除、回滚和重试。早期试包空凭据进设置触发系统授权，已修复。[回归](../tests/keystore.test.ts)与双包复测均为零次空凭据探测。真实钥匙串读写未授权验证 |
+| D2 | 不让 URL 路径、查询、凭据、错误回显和本机路径进入反馈材料 | [实际导出文件](../tests/privacy-exports.test.ts)及[异常检查](../tests/credentials-privacy.test.ts)用合成标记验证通过。分享前仍须人工检查 |
+| D3 | 说明密钥来源、可选登录、模型上下文、推送与临时分享 | 首启、设置及[中文](../README.zh-CN.md)、[英文](../README.md)说明已同步。无账号、无模型首期至周回顾通过。未访问真实用户库或真实渠道 |
+| E1 | 混入一张无来源正文卡，即使链接命中率为 1/1 也拒绝新稿直接发布 | [成稿](../tests/compose.test.ts)、[证据评测](../tests/evidence-evaluation.test.ts)通过。速览与正文分开，拒稿保留可用旧稿或本地预览。引用有效不保证语义真实 |
+| E2 | 同一 SAML 报道分别使用 May 和 June，另加表达可能性的 may | [跟踪回归](../tests/watch-claims.test.ts)通过。前两例各自一次，推测句不触发正式开放判断 |
+| E3 | 固定中英文样本覆盖转载、跨主题、错产品、转正、撤回、迟到、缺页和乱序 | [证据脚本](../scripts/evaluate-evidence.ts)、[复核脚本](../scripts/evaluate-rechecks.ts)、[生产路径回放](../tests/product-replay.test.ts)均通过。独立样本的四次漏判单列，未据此修改预期 |
+| F1 | PR 运行测试、类型检查与构建。正式 macOS 分发缺签名或公证即停止 | [工作流](../.github/workflows/release.yml)和[签名脚本测试](../tests/package-signing.test.ts)覆盖失败退出与预发布标记。前一轮实际 x64 包副本分别缺预设、缺原生模块或指定错误架构时自检失败，复原后成功。最终两包正向复测通过。未执行远程工作流 |
+| F2 | 按四种目标分别检查安装、升级、恢复等路径 | 下表给出可复核范围。Windows 与 Intel 原生验证缺失，列为对应平台发布阻塞 |
+| F3 | 首份简报、覆盖缺口、外发失败和恢复提示需在窗口出现 | 真实 Electron 窗口、预加载、IPC、主进程和 SQLite 共同运行。下方附 17 张截图。通知显示与回执通过替身隔离，未产生真实消息 |
+
+### 连续操作与可见结果
+
+在构建出的桌面程序接入隔离目录，用 Playwright 操作真实窗口。固定业务时钟，拦截网络、外部链接、系统密钥、剪贴板写入、通知显示和登录注册。时钟与示例发布记录仅用于复现顺序。不同于下方 DMG 检查，这段流程使用开发版 Electron 加载同一份构建产物。
+
+1. **第一个早晨**　展开[数据去向](verification/0.3.0-rc.1/02-disclosure.png)，选择开发者工具，在没有账号和可用密钥时生成[第一份聚合简报](verification/0.3.0-rc.1/03-first.png)。展开四个来源，写一条本地判断。查看[官方源、范围和频率](verification/0.3.0-rc.1/05-source-preview.png)后确认开启 Claude Code，设置[在用版本 2.1.347、非交互模式和技能正式开放](verification/0.3.0-rc.1/06-personal.png)。另开启 Codex CLI 并保留仅合并版本。
+2. **次日 10 点**　只启用演练主题，错过 08:30 后补跑。[今日同屏](verification/0.3.0-rc.1/08-notice.png)出现 Codex CLI 官方源 HTTP 503、Claude Code 新进展和外发问题。展开[同批说明](verification/0.3.0-rc.1/09-batch.png)，主提醒为 2.1.351，能回查 350 与 349。349 的事件订阅属于测试，不能证明服务器技能正式开放。
+3. **决定继续等**　写下理由并单独标为已看。[复制预览](verification/0.3.0-rc.1/10-copy.png)默认不附私人判断。勾选后确实出现，取消后拦截到的复制文本有 349 链接、无私密理由。[交付记录](verification/0.3.0-rc.1/11-failed.png)显示模拟飞书业务码 9001 拒绝，邮件跳过。
+4. **退出重启**　恢复来源后重新采集。新公告 2.1.353 已说明服务器技能正式可用，[非交互模式仍未证实](verification/0.3.0-rc.1/13-scope.png)。相对上次只新增一版，相对在用版本可查四版。测试者明确移除环境要求后才得到值得重测的提示，选择安排重测。这一步只检验条件切换，并未验证非交互环境兼容。
+5. **补发和回顾**　手动补发得到模拟业务码 0，[同一简报版本第二次尝试获确认](verification/0.3.0-rc.1/15-retry.png)。拦截到的两次请求体相同。[周回顾](verification/0.3.0-rc.1/16-review.png)保留两次选择、各自条件及当时的原文链接。库中 1 条原判断、2 条跟踪、2 条不同进展、2 次处置、3 期简报。Webhook 一行 `accepted/2`，邮件一行 `skipped/0`。没有实际发送或写入系统剪贴板。
+
+### 安装包与系统能力
+
+两个 DMG 均只读挂载，复制到各自临时 Applications 后卸载镜像。先用从 `8f7c02c` 构建的 v0.2.1 在隔离目录生成一份简报、一条判断和一项跟踪。完全退出后将同一份 v35 数据分别交给两个目标架构。旧版应用来自源码构建，未验证从公开下载渠道直接覆盖安装。
+
+| 验收项 | macOS arm64 原生 | macOS x64 经 Rosetta | Windows x64 安装版 | Windows x64 便携版 |
+| --- | --- | --- | --- | --- |
+| 新安装、首启、无密钥阅读 | [通过](verification/0.3.0-rc.1/21-packaged-first-arm64.png) | 转译通过 | 未验证 | 未验证 |
+| v0.2.1 升级、同库再开 | v35 → v37，只生成一份副本 | 转译通过，结果相同 | 未验证 | 未验证 |
+| 从备份恢复到新目录 | 通过，判断和跟踪保留 | [转译通过](verification/0.3.0-rc.1/26-restore-x64.png) | 未验证 | 未验证 |
+| 关窗驻留、托盘 | 进程存活、窗口隐藏、托盘 32×29 | 转译结果相同 | 未验证 | 未验证 |
+| 补跑和再次重启 | 模拟跨日，1 期变 2 期，未重发 | [转译结果相同](verification/0.3.0-rc.1/27-catchup-x64.png) | 未验证 | 未验证 |
+| 通知支持接口 | true | true | 未验证 | 未验证 |
+| 调用、可见、点击唤起 | 调用到达显示替身，模拟点击恢复窗口。系统显示与真人点击未验 | 同左 | 未验证 | 未验证 |
+| 历史中文搜索 | “离线测试”命中 1 条 | [转译通过](verification/0.3.0-rc.1/22-search-x64.png) | 未验证 | 未验证 |
+| 离线降级 | [模拟断网后保留旧稿和判断](verification/0.3.0-rc.1/26-offline-arm64.png) | 转译通过 | 未验证 | 未验证 |
+| 开机自启 | 隔离运行未注册 | 隔离运行未注册 | 未验证 | 不适用，便携版不注册自启 |
+| 签名与分发 | ad-hoc，无 Team ID，未公证，暂缓 | 同左，另缺原生 Intel，暂缓 | 未构建，签名和安装均未验，暂缓 | 未构建，签名和解压运行均未验，暂缓 |
+
+两种架构在临时用户目录首次启动、升级、重开、还原和补跑后均检查数据库。旧版与恢复副本结构为 v35，升级与恢复后的工作库为 v37。主库完整性检查均为 `ok`，外键检查无异常，原有简报、判断和跟踪均各一条。用新目录打开升级前副本后再次迁移，也只生成一份升级前副本。
+
+托盘位置在启动约 3 秒后非空。未操作实际菜单、整机睡眠、系统登录项、真实钥匙串或系统通知中心。模拟通知点击只验证唤起原窗口，查看对应主题需要自行切换。未测试联网模型质量、真实 Webhook/SMTP 送达、从互联网下载后的 Gatekeeper 或 Windows SmartScreen。
+
+### 恢复与下一步
+
+- **保护现有数据**　遇到结构过新，优先使用兼容版本。先从托盘退出并复制整个数据目录，将主库与同名 WAL、SHM、journal 一并移走，再复制已校验的 `meerkat.db.backups/*.db` 为 `meerkat.db`。先离线核对判断、跟踪、待看与外发记录。恢复会丢失副本之后的修改，旧副本可能含明文凭据。已发行的 v0.2.1 无拒写新版库的保护。见[设置提示](verification/0.3.0-rc.1/25-recovery-arm64.png)与[完整恢复步骤](RECOVERY.md)。
+- **进入发布前**　对正式签名公证的 Mac 包及 Windows 两种实际成品重跑[清单](VERIFY.md)。补齐原生 Intel、真实休眠和通知、凭据保存与迁移、受控测试收件端和远程 CI 证据。测试外发须另有授权。
+- **产品投入**　先用[三组任务和记录表](TRIAL.md)开展经授权的 10 人两周比较。六位核心参与者中，至少四人更快且判断正确才继续版本合并，至少三人能指出个人条件额外改变了哪一步才扩大条件功能。后续至少 20 人完成四周观察，至少 8 人在两个自然周有基于新证据的处置。未获得真实结果前保持自选条件，优先查漏判和手工核对成本。[后续方向](ROADMAP.md)按证据取舍。
+
+---
 
 ## 2026-12-21　产品级跟踪
 

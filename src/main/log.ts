@@ -10,6 +10,8 @@
  *  3. 崩溃时能把栈写下去，而且能读到日志尾部做诊断包
  */
 import { app } from 'electron'
+import { homedir } from 'node:os'
+import { redactPath } from '../app/diagnostic'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { expiredLogFiles, logFileName, rotatedFileName, shouldRotate } from './log-files'
@@ -29,7 +31,6 @@ const KEEP_DAYS = 7
 let logDir = ''
 /** 当前正在写的文件 */
 let logFile = ''
-let pruned = false
 
 function ensureDir(): string {
   if (logDir) return logDir
@@ -49,10 +50,7 @@ function switchToToday(): void {
   const name = logFileName(now)
   if (logFile.endsWith(name)) return
   logFile = join(logDir, name)
-  if (!pruned) {
-    pruned = true
-    pruneOld()
-  }
+  pruneOld()
 }
 
 function pruneOld(): void {
@@ -93,20 +91,22 @@ function rotateIfNeeded(): void {
 export type LogLevel = 'info' | 'warn' | 'error'
 
 export function log(level: LogLevel, message: string): void {
-  const line = `${new Date().toISOString()} [${level}] ${message}\n`
+  let safe: string
   try {
+    safe = redactPath(message, homedir())
+    const line = `${new Date().toISOString()} [${level}] ${safe}\n`
     if (!ensureDir()) return
     switchToToday()
     rotateIfNeeded()
     appendFileSync(logFile, line, 'utf8')
   } catch {
-    // 绝对不能因为写日志把应用搞崩
+    return
   }
   // 从 Finder / .command 启动时 stdout 可能是个已关闭的管道；console.error 会抛 EPIPE。
   // 写日志绝不能反过来把应用搞崩，所以这里必须吞掉。
   if (level === 'error') {
     try {
-      console.error(message)
+      console.error(safe)
     } catch {
       /* stdout 已关闭 */
     }
@@ -128,7 +128,8 @@ export function readLogTail(maxLines = 300): string[] {
     for (const name of names) {
       if (collected.length >= maxLines) break
       const text = readFileSync(join(logDir, name), 'utf8')
-      const lines = text.split('\n').filter((l) => l.length > 0)
+      // Older versions logged multi-line server responses. Export only prefixed entries.
+      const lines = text.split('\n').filter((l) => /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[(info|warn|error)\] /.test(l))
       collected.unshift(...lines)
     }
     return collected.slice(-maxLines)

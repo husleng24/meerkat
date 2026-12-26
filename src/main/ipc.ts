@@ -10,6 +10,8 @@ import { BrowserWindow, Notification, app, dialog, ipcMain, net, shell } from 'e
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { productRecheck, reviewProduct } from '../app/review-product'
+import { dispatchDelivery } from './delivery'
 import { createStore } from '../adapters/store-sqlite/store'
 import { fetchSource } from '../adapters/sources'
 import { summarizeProbe, type ProbeResult } from '../app/source-health'
@@ -54,7 +56,7 @@ import { checkForUpdate, isUpdateCheckDue, recheckUpdateForVersion, type UpdateC
 import {
   buildPushText,
   detectPlatform,
-  isValidWebhook,
+  migrateWebhook,
   readPushConfig,
   readPushState,
   savePushConfig,
@@ -66,10 +68,9 @@ import {
   readEmailState,
   saveEmailConfig,
   sendEmail,
-  validateEmailConfig,
-  type EmailConfig
+  validateEmailConfig
 } from './email'
-import { getSmtpPassword, setSmtpPassword } from './email-secret'
+import { getSmtpPassword } from './email-secret'
 import { startShare, stopShare } from './share'
 import {
   chatModels,
@@ -98,6 +99,7 @@ import { beginRun, cancelRun, currentRun, endRun } from './run-control'
 import { RunCancelledError } from '../app/run-cancel'
 import { resourcePath } from './paths'
 import { log } from './log'
+import { runStoriesAfterCollect } from './story-runner'
 import { exportDiagnostic } from './diagnostic'
 import { composeFeedback, copyFeedback, saveFeedback } from './feedback'
 import { allKeyStatuses, clearApiKey, importFromDsh, keyStatus, setApiKey } from './keystore'
@@ -418,6 +420,7 @@ export async function checkUpdatesInBackground(): Promise<void> {
 /** 手动采集与定时任务共用同一份依赖构造 */
 export function dailyDeps(): DailyDeps {
   return {
+    log, refreshWatches: runStoriesAfterCollect,
     compose: configuredComposeTarget(store), promptText: loadBuiltinPrompt(),
     onSourcesUpdated: () => broadcast('sources:updated')
   }
@@ -481,6 +484,7 @@ async function runNowForTopic(topicId: string, opts: { onStarted?: () => void } 
 
 export function initStore(dbPath: string): Store {
   store = createStore(dbPath)
+  if (!migrateWebhook(store)) log('warn', 'Webhook 凭据暂未迁移，已暂停推送，请在设置中重试')
   seedSources(store)
   // 首次运行：把 35 个源挂到默认主题上（只做一次，用户删掉的不会复活）
   seedDefaultMembership(store)
@@ -1154,6 +1158,25 @@ export function registerIpc(): void {
     if (result.ok) broadcast('sources:updated')
     return storyResult(result)
   })
+  const reviewKey = z.object({ id: z.string().min(1).max(80), token: z.string().length(64) })
+  const reviewCommand = z.union([
+    reviewKey.extend({
+      preference: z.object({
+        version: z.string().trim().max(40), environment: z.string().trim().max(120),
+        condition: z.enum(['versions', 'mcp-skills', 'mcp-events', 'custom']), requirement: z.string().trim().max(300)
+      }).strict()
+    }).strict(),
+    reviewKey.extend({ disposition: z.enum(['retest', 'wait', 'dismiss']), note: z.string().trim().max(500) }).strict()
+  ])
+  ipcMain.handle('stories:recheck', (_e, raw: unknown) => {
+    const input = reviewKey.pick({ id: true }).safeParse(raw)
+    return input.success ? productRecheck(requireStore(), input.data.id) : null
+  })
+  ipcMain.handle('stories:reviewProduct', (_e, raw: unknown) => {
+    const input = reviewCommand.safeParse(raw)
+    if (!input.success) return { ok: false, error: '请检查版本、条件和判断的格式' }
+    return storyResult(reviewProduct(requireStore(), input.data))
+  })
   ipcMain.handle('stories:productHistory', (_e, raw: unknown) => {
     const input = productPageSchema.safeParse(raw)
     if (!input.success) return { entries: [], hasMore: false }
@@ -1604,30 +1627,34 @@ export function registerIpc(): void {
   // ── 推送：每日简报 -> 飞书/Slack/Discord webhook ────────────
   const pushConfigSchema = z.object({
     enabled: z.boolean(),
-    webhookUrl: z.string().max(2000),
+    webhookUrl: z.string().max(2000).optional(),
     platform: z.enum(['feishu', 'slack', 'discord', 'generic'])
-  })
+  }).strict()
 
+  let pushTest = 0
   ipcMain.handle('push:get', () => readPushState(requireStore()))
 
   ipcMain.handle('push:set', (_e, raw: unknown) => {
     const parsed = pushConfigSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: '参数非法' }
-    if (parsed.data.enabled && !isValidWebhook(parsed.data.webhookUrl)) {
-      return { ok: false, error: '请填写 http(s) webhook 地址' }
-    }
-    savePushConfig(requireStore(), parsed.data)
-    return { ok: true }
+    const result = savePushConfig(requireStore(), parsed.data)
+    if (result.ok) pushTest++
+    return result
   })
 
   ipcMain.handle('push:test', async () => {
+    const attempt = ++pushTest
     const store = requireStore()
     const config = readPushConfig(store)
-    if (!config.webhookUrl) return { ok: false, error: '还没有配置 webhook' }
-    const text = `Meerkat 推送测试 · ${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}\n连通性正常，今天的简报会在完成后送到这里。`
+    if (!config.webhookUrl) return { ok: false, error: 'Webhook 地址缺失或不可解密，请检查设置' }
+    const text = `Meerkat 推送测试 · ${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}\n此消息仅用于测试连接。`
     const result = await sendPush(config, text)
-    store.settings.set('push.lastAt', Date.now())
-    store.settings.set('push.lastError', result.ok ? '' : (result.error ?? '推送失败'))
+    if (getStore() === store && attempt === pushTest) {
+      store.transaction(() => {
+        store.settings.set('push.testAt', Date.now())
+        store.settings.set('push.testError', result.ok ? '' : (result.error ?? '推送失败'))
+      })
+    }
     return result
   })
 
@@ -1655,6 +1682,17 @@ export function registerIpc(): void {
     to: z.string().max(255)
   })
 
+  ipcMain.handle('deliveries:list', () => requireStore().deliveries.list())
+  ipcMain.handle('deliveries:retry', async (_event, input: unknown) => {
+    const request = z.object({
+      id: z.string().regex(/^[a-f0-9]{64}\.(push|email)$/),
+      attempt: z.number().int().nonnegative(), confirmDuplicate: z.boolean()
+    }).safeParse(input)
+    if (!request.success) return { ok: false, error: '补发参数无效' }
+    return dispatchDelivery(requireStore(), request.data.id, request.data)
+  })
+
+  let emailTest = 0
   ipcMain.handle('email:get', () => readEmailState(requireStore()))
 
   ipcMain.handle('email:set', (_e, raw: unknown) => {
@@ -1662,29 +1700,32 @@ export function registerIpc(): void {
     if (!parsed.success) return { ok: false, error: '参数非法' }
     const { password, ...config } = parsed.data
     const store = requireStore()
-    const willHavePassword = Boolean(password?.trim()) || readEmailState(store).hasPassword
-    const check = validateEmailConfig(config as EmailConfig, willHavePassword)
-    if (!check.ok) return check
-    if (password?.trim()) {
-      const saved = setSmtpPassword(password)
-      if (!saved.ok) return saved
+    const prior = readEmailState(store)
+    if (prior.hasPassword && !password?.trim() && config.user.trim() &&
+        (config.host.trim() !== prior.host || config.user.trim() !== prior.user)) {
+      return { ok: false, error: '更换 SMTP 主机或用户名时，请重新输入密码。' }
     }
-    saveEmailConfig(store, config as EmailConfig)
-    return { ok: true }
+    const check = validateEmailConfig(config, Boolean(password?.trim()) || prior.hasPassword)
+    if (!check.ok) return check
+    const saved = saveEmailConfig(store, config, password)
+    if (saved.ok) emailTest++
+    return saved
   })
 
   ipcMain.handle('email:test', async () => {
+    const attempt = ++emailTest
     const store = requireStore()
     const config = readEmailConfig(store)
-    const check = validateEmailConfig(config, Boolean(getSmtpPassword()))
-    if (!check.ok) return check
-    const text = `Meerkat 邮件测试 · ${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}\n连通性正常，今天的简报会在完成后送到这里。`
-    const result = await sendEmail(config, getSmtpPassword(), {
+    const text = `Meerkat 邮件测试 · ${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}\n此消息仅用于测试连接。`
+    const result = await sendEmail(config, getSmtpPassword(store), {
       subject: 'Meerkat 邮件测试',
       text
     })
-    store.settings.set('email.lastAt', Date.now())
-    store.settings.set('email.lastError', result.ok ? '' : (result.error ?? '邮件发送失败'))
+    if (getStore() !== store || attempt !== emailTest) return { ok: false, error: '邮件配置或测试已更新，请核对最新结果。' }
+    store.transaction(() => {
+      store.settings.set('email.testAt', Date.now())
+      store.settings.set('email.testError', result.ok ? '' : (result.error ?? '邮件发送失败'))
+    })
     return result
   })
 

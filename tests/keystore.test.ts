@@ -95,3 +95,15 @@ describe('多供应商密钥', () => {
     expect(getApiKey('deepseek')).toEqual({ key: KEY_DEEPSEEK, source: 'store' })
   })
 })
+
+it('没有保存过凭据时读取设置不触发系统钥匙串授权', async () => {
+  const { safeStorage } = await import('electron')
+  const probe = vi.spyOn(safeStorage, 'isEncryptionAvailable')
+  try {
+    const { allKeyStatuses } = await import('../src/main/keystore')
+    expect(allKeyStatuses().every(status => status.canEncrypt === undefined)).toBe(true)
+    expect(probe).not.toHaveBeenCalled()
+  } finally {
+    probe.mockRestore()
+  }
+})

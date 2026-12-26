@@ -31,3 +31,12 @@ it('响应过大时取消剩余内容，不能按空页继续', async () => {
     .rejects.toThrow('响应内容超出大小限制')
   expect(cancel).toHaveBeenCalledOnce()
 })
+
+it('来源错误保留 HTTP 状态，不带回路径、正文或连接库错误', async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response('回显', { status: 401 }) as never)
+  await expect(httpGet('https://status.example.org/private?id=key', { retries: 0 }))
+    .rejects.toThrow(/^HTTP 401$/)
+  vi.mocked(fetch).mockRejectedValueOnce(new Error('https://failed.example.org/private'))
+  await expect(httpGet('https://failed.example.org/private', { retries: 0 }))
+    .rejects.toThrow(/^来源连接失败$/)
+})

@@ -110,6 +110,11 @@ describe.each([
     expect(await provider().chat(request)).toMatchObject({ ok: true, text: '部分', finishReason })
   })
 
+  it('错误响应不回显供应商返回的私有数据', async () => {
+    response = { status: 401, body: { error: { message: 'SERVER_MARKER' } } }
+    expect(await provider().chat(request)).toEqual({ ok: false, reason: 'provider-error', detail: 'HTTP 401' })
+  })
+
   it('取消仍可辨认，非字符串错误信息退回 HTTP 状态', async () => {
     response = { status: 401, body: { error: { message: {} } } }
     expect(await provider().chat(request, AbortSignal.abort())).toMatchObject({ ok: false, reason: 'aborted' })

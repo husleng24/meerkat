@@ -1,9 +1,7 @@
-/**
- * 每日摘要的外部交付：先做 webhook，不引入邮件服务器/账号体系。
- *
- * 飞书、Slack、Discord 都是「一个 URL + 一个 JSON POST」；把它放在 main ，
- * 密钥只留在本机 SQLite。这里不碰抓取/成稿，只负责把已经落库的简报送出去。
- */
+import { readBoundedText } from '../adapters/http/response'
+import type { ChannelResult } from '../core/domain/delivery'
+import { safeStorage } from 'electron'
+import { createHash } from 'node:crypto'
 import { EMPTY_BRIEF_HEADING, type BriefStatus } from '../app/no-change'
 import type { Store } from '../core/ports/store'
 
@@ -15,16 +13,22 @@ export interface PushConfig {
   platform: PushPlatform
 }
 
-export interface PushState extends PushConfig {
+export interface PushState {
+  enabled: boolean
+  platform: PushPlatform
+  hasWebhook: boolean
+  maskedWebhook?: string
+  credentialError?: string
   lastAt?: number
   lastError?: string
 }
 
 const ENABLED_KEY = 'push.enabled'
-const URL_KEY = 'push.webhookUrl'
+const LEGACY_KEY = 'push.webhookUrl'
+const ENCRYPTED_KEY = 'push.encryptedUrl'
 const PLATFORM_KEY = 'push.platform'
-const LAST_AT_KEY = 'push.lastAt'
-const LAST_ERROR_KEY = 'push.lastError'
+const LAST_AT_KEY = 'push.testAt'
+const LAST_ERROR_KEY = 'push.testError'
 
 const PLATFORMS: PushPlatform[] = ['feishu', 'slack', 'discord', 'generic']
 
@@ -36,47 +40,141 @@ export function detectPlatform(url: string): PushPlatform {
       return ''
     }
   })()
-  if (host.includes('feishu.cn') || host.includes('larksuite.com')) return 'feishu'
-  if (host === 'hooks.slack.com' || host.endsWith('.slack.com')) return 'slack'
-  if (host.includes('discord.com') || host.includes('discordapp.com')) return 'discord'
+  const matches = (name: string) => host === name || host.endsWith('.' + name)
+  if (matches('feishu.cn') || matches('larksuite.com')) return 'feishu'
+  if (matches('slack.com')) return 'slack'
+  if (matches('discord.com') || matches('discordapp.com')) return 'discord'
   return 'generic'
 }
 
-export function readPushConfig(store: Store): PushConfig {
-  const rawPlatform = store.settings.get<string>(PLATFORM_KEY)
-  const platform = PLATFORMS.includes(rawPlatform as PushPlatform)
-    ? (rawPlatform as PushPlatform)
-    : 'generic'
-  return {
-    enabled: store.settings.get<boolean>(ENABLED_KEY) === true,
-    webhookUrl: store.settings.get<string>(URL_KEY) ?? '',
-    platform
+function requireEncryption(): void {
+  if (!safeStorage.isEncryptionAvailable() ||
+    (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')) {
+    throw new Error('系统加密不可用')
   }
+}
+
+function decryptWebhook(store: Store): string {
+  requireEncryption()
+  const encrypted = store.settings.get<string>(ENCRYPTED_KEY)
+  const url = encrypted && safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
+  if (!url || !isValidWebhook(url)) throw new Error('无法读取 Webhook 地址')
+  return url
+}
+
+function clearPushTest(store: Store): void {
+  store.settings.set(LAST_AT_KEY, null)
+  store.settings.set(LAST_ERROR_KEY, '')
+}
+
+/** Called within the settings transaction. A failed read-back rolls back all writes. */
+function replaceWebhook(store: Store, url: string): void {
+  if (url) {
+    requireEncryption()
+    store.settings.set(ENCRYPTED_KEY, safeStorage.encryptString(url).toString('base64'))
+    if (decryptWebhook(store) !== url) throw new Error('Webhook 地址校验失败')
+  } else {
+    store.settings.set(ENCRYPTED_KEY, '')
+  }
+  store.settings.set(LEGACY_KEY, '')
+  // Older builds could persist a raw server response containing the entire URL.
+  if (store.settings.get('push.lastError')) store.settings.set('push.lastError', '')
+  clearPushTest(store)
+}
+
+/** Migrate on startup and retry on the next read. Never send from the plaintext fallback. */
+export function migrateWebhook(store: Store): boolean {
+  if (!store.settings.get(LEGACY_KEY) && !store.settings.get('push.lastError')) return true
+  try {
+    store.transaction(() => {
+      const legacy = store.settings.get<string>(LEGACY_KEY)
+      if (legacy) replaceWebhook(store, legacy.trim())
+      else store.settings.set('push.lastError', '')
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function loadConfig(store: Store): { config: PushConfig; credentialError?: string } {
+  const raw = store.settings.get<PushPlatform>(PLATFORM_KEY)
+  const config: PushConfig = {
+    enabled: store.settings.get<boolean>(ENABLED_KEY) === true,
+    webhookUrl: '',
+    platform: raw && PLATFORMS.includes(raw) ? raw : 'generic'
+  }
+  if (!migrateWebhook(store)) {
+    return { config, credentialError: '旧地址加密迁移失败，原值仍在本机。已暂停发送，请解锁系统密钥后重试或替换地址。' }
+  }
+  if (store.settings.get(ENCRYPTED_KEY)) {
+    try {
+      config.webhookUrl = decryptWebhook(store)
+    } catch {
+      return { config, credentialError: '地址解密失败，已暂停发送。请解锁系统密钥后重试或替换地址。' }
+    }
+  }
+  return { config }
+}
+
+/** For main-process delivery only. */
+export function readPushConfig(store: Store): PushConfig {
+  return loadConfig(store).config
+}
+
+// A locked keychain still permits identity checks on the exact saved ciphertext.
+export function lockedWebhookIdentity(store: Store, platform: PushPlatform): string {
+  const ciphertext = store.settings.get<string>(ENCRYPTED_KEY)
+  return ciphertext && !store.settings.get(LEGACY_KEY)
+    ? 'locked:' + createHash('sha256').update(JSON.stringify([platform, ciphertext])).digest('hex') : ''
 }
 
 export function readPushState(store: Store): PushState {
+  const { config: { enabled, platform, webhookUrl }, credentialError } = loadConfig(store)
+  const lastAt = store.settings.get<number>(LAST_AT_KEY)
+  const lastError = store.settings.get<string>(LAST_ERROR_KEY)
   return {
-    ...readPushConfig(store),
-    ...(store.settings.get<number>(LAST_AT_KEY) !== undefined
-      ? { lastAt: store.settings.get<number>(LAST_AT_KEY) }
-      : {}),
-    ...(store.settings.get<string>(LAST_ERROR_KEY)
-      ? { lastError: store.settings.get<string>(LAST_ERROR_KEY) }
-      : {})
+    enabled,
+    platform,
+    hasWebhook: Boolean(webhookUrl || credentialError),
+    ...(webhookUrl ? { maskedWebhook: createHash('sha256').update(webhookUrl).digest('hex').slice(0, 8) } : {}),
+    ...(credentialError ? { credentialError } : {}),
+    ...(lastAt ? { lastAt } : {}),
+    ...(lastError ? { lastError } : {})
   }
 }
 
-export function savePushConfig(store: Store, config: PushConfig): void {
-  store.settings.set(ENABLED_KEY, config.enabled)
-  store.settings.set(URL_KEY, config.webhookUrl.trim())
-  store.settings.set(PLATFORM_KEY, config.platform)
+/** Omit the URL to retain it. Clearing the credential requires an explicit empty string and disabled delivery. */
+export function savePushConfig(
+  store: Store,
+  config: { enabled: boolean; platform: PushPlatform; webhookUrl?: string }
+): { ok: boolean; error?: string } {
+  const url = config.webhookUrl?.trim()
+  if ((url && !isValidWebhook(url)) || (config.enabled && url === '')) {
+    return { ok: false, error: '请填写有效的 http(s) Webhook 地址' }
+  }
+  try {
+    return store.transaction(() => {
+      if (url !== undefined) replaceWebhook(store, url)
+      else if (config.enabled) {
+        const current = loadConfig(store)
+        if (!current.config.webhookUrl) return { ok: false, error: current.credentialError ?? '请填写 Webhook 地址' }
+      }
+      if (url === undefined && config.platform !== store.settings.get(PLATFORM_KEY)) clearPushTest(store)
+      store.settings.set(ENABLED_KEY, config.enabled)
+      store.settings.set(PLATFORM_KEY, config.platform)
+      return { ok: true }
+    })
+  } catch {
+    return { ok: false, error: '无法安全保存，原配置未变。请检查系统加密和本机存储后重试。' }
+  }
 }
 
 export function isValidWebhook(url: string): boolean {
   if (!/^https?:\/\//i.test(url.trim())) return false
   try {
-    new URL(url)
-    return true
+    const parsed = new URL(url)
+    return !parsed.username && !parsed.password
   } catch {
     return false
   }
@@ -117,45 +215,42 @@ export function buildPushPayload(platform: PushPlatform, text: string): unknown 
   return { text }
 }
 
-export async function sendPush(config: PushConfig, text: string): Promise<{ ok: boolean; error?: string }> {
+function receipt(platform: PushPlatform, status: number, body: string): ChannelResult {
+  const missing = { ok: false, unknown: true, error: '未获得可识别的渠道回执' }
+  if (/^\s*</.test(body)) return missing
+  if (platform === 'generic') return { ok: true }
+  if (platform === 'slack') return body.trim() === 'ok' ? { ok: true } : missing
+  if (platform === 'discord' && status === 204) return { ok: true }
+  try {
+    const data = JSON.parse(body)
+    if (platform === 'discord') {
+      return typeof data?.id === 'string' && /^\d+$/.test(data.id) ? { ok: true } : missing
+    }
+    const code = data?.code ?? data?.StatusCode
+    if (!Number.isInteger(code)) return missing
+    return code === 0 ? { ok: true } : { ok: false, error: `飞书拒绝请求（错误码 ${code}）` }
+  } catch {
+    return missing
+  }
+}
+
+export async function sendPush(config: PushConfig, text: string): Promise<ChannelResult> {
   if (!isValidWebhook(config.webhookUrl)) return { ok: false, error: 'Webhook 地址无效' }
   try {
     const res = await fetch(config.webhookUrl, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(buildPushPayload(config.platform, text)),
       signal: AbortSignal.timeout(15_000)
     })
-    const raw = await res.text()
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}${raw ? `：${raw.slice(0, 160)}` : ''}` }
-    if (config.platform === 'feishu') {
-      try {
-        const json = JSON.parse(raw) as { code?: number; msg?: string }
-        if (typeof json.code === 'number' && json.code !== 0) {
-          return { ok: false, error: `飞书返回 ${json.code}：${json.msg ?? ''}` }
-        }
-      } catch {
-        // 飞书正常返回 JSON；解析失败不阻断，HTTP 2xx 已说明送达
-      }
+    if (!res.ok) {
+      await res.body?.cancel()
+      const error = `渠道返回 HTTP ${res.status}`
+      return res.status >= 500 || res.status === 408 ? { ok: false, unknown: true, error } : { ok: false, error }
     }
-    return { ok: true }
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    return receipt(config.platform, res.status, await readBoundedText(res.body, 64 * 1024))
+  } catch {
+    return { ok: false, unknown: true, error: '推送中断或回执超限，无法确认渠道是否接受' }
   }
-}
-
-/** 定时任务落库后调用；失败只记录，不影响简报本身。 */
-export async function deliverBriefPush(
-  store: Store,
-  topicName: string,
-  date: string,
-  markdown: string,
-  status: BriefStatus
-): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
-  const config = readPushConfig(store)
-  if (!config.enabled || !config.webhookUrl) return { ok: false, skipped: true }
-  const result = await sendPush(config, buildPushText(topicName, date, markdown, status))
-  store.settings.set(LAST_AT_KEY, Date.now())
-  store.settings.set(LAST_ERROR_KEY, result.ok ? '' : (result.error ?? '推送失败'))
-  return result
 }

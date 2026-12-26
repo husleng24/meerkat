@@ -330,6 +330,8 @@ export interface ManualEventStore {
 }
 
 export interface Store {
+  rechecks: import('../domain/recheck').RecheckStore
+  deliveries: import('../domain/delivery').DeliveryStore
   sources: SourceStore
   domains: DomainStore
   topics: TopicStore

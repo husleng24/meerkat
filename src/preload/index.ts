@@ -9,6 +9,7 @@ import type {
   SearchResult,
   VideosBridge,
   PromptsBridge,
+  PushBridge,
   DecisionsBridge,
   EventsBridge,
   StoriesBridge,
@@ -114,6 +115,8 @@ const api = {
   },
 
   stories: {
+    recheck: input => ipcRenderer.invoke('stories:recheck', input),
+    reviewProduct: input => ipcRenderer.invoke('stories:reviewProduct', input),
     productPreview: (input) => ipcRenderer.invoke('stories:productPreview', input),
     startProduct: (input) => ipcRenderer.invoke('stories:startProduct', input),
     productHistory: (input) => ipcRenderer.invoke('stories:productHistory', input),
@@ -278,21 +281,16 @@ const api = {
   } satisfies DecisionsBridge,
 
   push: {
-    get: (): Promise<{
-      enabled: boolean
-      webhookUrl: string
-      platform: 'feishu' | 'slack' | 'discord' | 'generic'
-      lastAt?: number
-      lastError?: string
-    }> => ipcRenderer.invoke('push:get'),
-    set: (config: {
-      enabled: boolean
-      webhookUrl: string
-      platform: 'feishu' | 'slack' | 'discord' | 'generic'
-    }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('push:set', config),
-    test: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('push:test'),
-    detect: (url: string): Promise<{ platform: 'feishu' | 'slack' | 'discord' | 'generic' }> =>
-      ipcRenderer.invoke('push:detect', url)
+    get: () => ipcRenderer.invoke('push:get'),
+    set: (config) => ipcRenderer.invoke('push:set', config),
+    test: () => ipcRenderer.invoke('push:test'),
+    detect: (url) => ipcRenderer.invoke('push:detect', url)
+  } satisfies PushBridge,
+
+  deliveries: {
+    list: () => ipcRenderer.invoke('deliveries:list'),
+    retry: (input: { id: string; attempt: number; confirmDuplicate: boolean }) =>
+      ipcRenderer.invoke('deliveries:retry', input)
   },
 
   email: {
@@ -692,7 +690,7 @@ const api = {
         source: string
         sourceLabel: string
         masked: string
-        canEncrypt: boolean
+        canEncrypt?: boolean
         dshAvailable: boolean
       }>
     > => ipcRenderer.invoke('key:all'),
@@ -703,7 +701,7 @@ const api = {
       source: string
       sourceLabel: string
       masked: string
-      canEncrypt: boolean
+      canEncrypt?: boolean
       dshAvailable: boolean
     }> => ipcRenderer.invoke('key:status', provider),
     set: (input: { provider: string; value: string }): Promise<{ ok: boolean; error?: string }> =>

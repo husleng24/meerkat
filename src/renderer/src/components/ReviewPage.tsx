@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { WeeklyReview } from '../../../app/weekly-review'
 import type { EventNotePayload } from '../lib/ipc-types'
-import { StoryUpdateView } from './StoryUpdateView'
+import { dispositions, conditions } from '../../../core/domain/recheck'
+import { PRODUCTS } from '../../../core/domain/product'
+import { StoryUpdateView, storyTime, EvidenceSource } from './StoryUpdateView'
 import { storyUpdateKey } from '../../../core/domain/story'
 
 const EVENT_LABEL: Record<string, string> = {
@@ -16,7 +18,7 @@ const EVENT_LABEL: Record<string, string> = {
 }
 
 /** 一次读取全周数据，判断和统计始终来自同一个日期范围。 */
-export function ReviewPage({ onGoToday, storyRevision }: { onGoToday: () => void; storyRevision?: number }): React.JSX.Element {
+export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoToday: () => void; storyRevision?: number; onOpenProduct?: (id: string) => void }): React.JSX.Element {
   const [review, setReview] = useState<WeeklyReview | null>(null)
   const [revision, setRevision] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -54,7 +56,7 @@ export function ReviewPage({ onGoToday, storyRevision }: { onGoToday: () => void
   if (!review) {
     return <div className="px-10 py-16 text-[13px] text-ink-3">加载中…</div>
   }
-  const { decisions, eventNotes, storyUpdates = [] } = review
+  const { decisions, eventNotes, storyUpdates = [], productActions = [], productGaps = [], productUpdates = [] } = review
 
   const saveEventNote = async (note: EventNotePayload): Promise<void> => {
     const text = eventDraft.trim()
@@ -104,6 +106,42 @@ export function ReviewPage({ onGoToday, storyRevision }: { onGoToday: () => void
           </div>
         ))}
       </div>
+
+      {(productActions.length > 0 || productGaps.length > 0) && (
+        <section className="mb-5 space-y-2.5 text-[12px] leading-5 text-ink-2">
+          <h2 className="font-semibold text-ink">本周选择与待核事项</h2>
+          {productActions.map((action, index) => (
+            <article className="card break-words px-5 py-4" key={index}>
+              <div className="flex flex-wrap items-baseline gap-2">
+                <strong className="text-ink">{PRODUCTS[action.productId].name} · {dispositions[action.disposition]}</strong>
+                <span>{storyTime.format(action.at)}</span>
+                <button className="ml-auto text-accent" onClick={() => onOpenProduct?.(action.storyId)}>查看跟踪</button>
+              </div>
+              <p>当时条件 · {[conditions[action.preference.condition], action.preference.version, action.preference.environment, action.preference.requirement].filter(Boolean).join(' · ')}</p>
+              <p>当时核对 · {action.assessment.reason}</p>
+              {action.assessment.evidence && <p>原文 · {action.assessment.evidence.quote}</p>}
+              {action.note && <p className="font-medium text-ink">我的判断 · {action.note}</p>}
+              <div className="mt-1 flex flex-wrap gap-3">
+                {action.sources.map(source => <EvidenceSource key={source.url} sourceName={source.tag} url={source.url} />)}
+              </div>
+            </article>
+          ))}
+          {productGaps.map(gap => (
+            <article key={gap.id} className="card px-5 py-3">
+              <p className="text-amber-800">{gap.title} · {gap.reason}</p>
+              <p>最近完整检查 · {gap.verifiedAt ? storyTime.format(gap.verifiedAt) : '尚无'}
+                <button className="ml-3 text-accent" onClick={() => onOpenProduct?.(gap.id)}>回到复核</button>
+              </p>
+            </article>
+          ))}
+        </section>
+      )}
+      {productUpdates.length > 0 && (
+        <section className="mb-5 space-y-2.5">
+          <h2 className="text-[12px] font-semibold text-ink">官方发布与更正</h2>
+          {productUpdates.map(update => <StoryUpdateView key={storyUpdateKey(update)} update={update} />)}
+        </section>
+      )}
 
       {storyUpdates.length > 0 && (
         <section className="mb-5 space-y-2.5">
@@ -178,7 +216,7 @@ export function ReviewPage({ onGoToday, storyRevision }: { onGoToday: () => void
         </section>
       )}
 
-      {decisions.length === 0 && eventNotes.length === 0 && storyUpdates.length === 0 ? (
+      {decisions.length === 0 && eventNotes.length === 0 && storyUpdates.length + productActions.length + productGaps.length + productUpdates.length === 0 ? (
         <div className="card grid min-h-[240px] place-items-center px-6 py-10 text-center">
           <div>
             <p className="text-[13px] font-medium text-ink">最近 7 天还没有判断记录</p>

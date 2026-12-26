@@ -117,10 +117,9 @@ export function BriefView({
   const claimCoverage = useMemo(
     () =>
       auditClaimCoverage(
-        allItems.map((item) => ({ text: item.body || item.title, hasLink: item.links.length > 0 })),
-        brief.highlights
+        allItems.map((item) => ({ text: item.body || item.title, hasLink: item.links.length > 0 }))
       ),
-    [allItems, brief.highlights]
+    [allItems]
   )
   const claimCitations = useMemo(
     () =>
@@ -415,9 +414,10 @@ export function BriefView({
                 {audit.topShare >= 60 && <span className="ml-1 text-amber-700">集中</span>}
               </span>
               <span>事实 {audit.fact} · 推断 {audit.inference} · 传闻 {audit.rumor}</span>
-              <span title="条目有链接即视为整条正文有出处，三句话速览没有逐条链接">
-                引用覆盖 {claimCoverage.rate}% · {claimCoverage.cited}/{claimCoverage.claims} 句
+              <span title="正文句子沿用条目链接，仍需核对原文">
+                正文引用覆盖 {claimCoverage.rate}% · {claimCoverage.cited}/{claimCoverage.claims} 句
               </span>
+              {brief.highlights.length > 0 && <span>速览 {brief.highlights.length} 条，未逐条绑定来源</span>}
               <span title="未保存来源证据的条目数量和占比">
                 {audit.unsupported === null
                   ? '旧简报无来源证据'

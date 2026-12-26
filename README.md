@@ -4,50 +4,40 @@
 
 **See what changed in any field, effortlessly.**
 
-A local-first daily brief: it watches the fields you care about, keeps only what actually changed,
-and tells you what is different from yesterday.
+Meerkat is a local-first desktop briefing app. The morning brief is designed for a five-minute scan. Check the original sources before deciding what to do, then revisit your choices at the end of the week.
 
 ![Sidebar: topics grouped by domain](docs/assets/ui-two-level-sidebar.png)
 
-> v0.2.1 · typecheck / build green · built and run on macOS · Windows artifacts built by CI
+> See [what changed in v0.2.2](docs/releases/v0.2.2.md). [Offline evaluation](docs/RECHECK-EVALUATION.md) covers fixed examples. Real-world usefulness remains an open question for the [planned user trial](docs/TRIAL.md).
 
 ## Download
 
-Grab an installer from [Releases](https://github.com/husleng24/meerkat/releases):
+Download **v0.2.2** for your device. Other builds are listed under [Releases](https://github.com/husleng24/meerkat/releases).
 
 | Platform | File |
 |---|---|
-| macOS (Apple Silicon) | [Meerkat-0.2.1-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-arm64.dmg) |
-| macOS (Intel) | [Meerkat-0.2.1-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.dmg) |
-| Windows (installer) | [Meerkat-0.2.1-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.exe) |
-| Windows (portable) | [Meerkat-0.2.1-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-portable.exe) |
+| macOS (Apple Silicon) | [Meerkat-0.2.2-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-arm64.dmg) |
+| macOS (Intel) | [Meerkat-0.2.2-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-x64.dmg) |
+| Windows (installer) | [Meerkat-0.2.2-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-x64.exe) |
+| Windows (portable) | [Meerkat-0.2.2-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-portable.exe) |
 
-Both macOS builds are signed with a Developer ID and notarized by Apple, so they open with a
-normal double-click. Windows builds are not code-signed: SmartScreen needs **More info → Run anyway**,
-and the publisher will show as unknown.
+Both macOS builds are signed with a Developer ID and notarized by Apple. The Windows builds are unsigned. SmartScreen may show an unknown publisher. Check the download source before installing.
+
+**Upgrading from v0.2.1** creates a local backup and migrates the database from v35 to v37. To downgrade, [restore a compatible backup](docs/RECOVERY.md) before reopening v0.2.1.
 
 ## What it is
 
-- A **local-first desktop brief**: data, keys and briefs stay on your own machine; there is no server
+- A **local-first desktop brief** with a local archive. See [external data flows](#models-and-keys) before generating a brief.
 - For people with five minutes a day who want to know what *actually changed* in a field
 - Organized as **domain → topic**: a domain groups topics; each topic has its own sources, schedule and brief
 - **AI is the default example** (sources and prompts ship tuned for it); the domain/topic/source model is
   generic — fashion, chips or policy work the same way once you add sources
 
-## What it is not
+## How it works
 
-- Not a news aggregator: it aims for **few and precise**, 15–24 items per issue
-- Not an online service: no account, no cloud sync
-- Not a general reader: it keeps titles, one-line interpretations and links; no full-text extraction
-- Not a chatbot: the built-in chat only asks and summarizes today's brief
-
-## Why Meerkat
-
-- **Local by design** — no account, no telemetry; keys are encrypted on disk and your data is one SQLite file
-  you can back up or delete
-- **Only the delta** — a 48-hour window, scoring and cross-day dedupe, so an issue is 15–24 items, not a feed
-- **Domain → topic** — a domain groups topics in data; the sidebar itself is one flat topic list
-- **Never a blank page** — without a model it produces a links-only digest, and unhealthy sources are visible and replaceable
+- **Local archive**. Briefs live in SQLite. Local use needs no account. Optional sign-in provides identity only. See [Recovery](docs/RECOVERY.md) for backup and restore.
+- **Selection**. A 48-hour window, scoring and cross-day deduplication aim for 15–24 items by default. You can tune the range per topic.
+- **Evidence**. Review sources, ask about a brief, item or event, and record a judgment. With no model key, you can still use the local digest and product tracking.
 
 ## Features
 
@@ -69,9 +59,17 @@ A **Hacker News** topic (HN source only) is also pre-seeded on first launch; del
 
 ![Choosing topics when adding a source](docs/assets/ui-source-topic-picker.png)
 
-### Compared with yesterday
+### Compare two editions
 
-`New / Progressed / Not repeated again` three numbers under the header, expandable to the exact items.
+The comparison lists items absent from the previous edition, mentioned again, or absent from the current edition. It matches links and similar headlines and may miss pairs if both changed. Check the sources for substantive changes.
+
+### Decide whether to retest an upgrade
+
+1. Select **Track product** (跟踪产品) below the first brief or in Tracking. Choose Claude Code or Codex CLI and a topic. Review the official source, scope and schedule before confirming.
+2. Today highlights the most recent stable release by publication time. Expand the batch to see earlier releases and original notes. In Tracking → **Review and record** (复核与记录), enter your installed version for a separate list of higher numeric versions in the local archive.
+3. By default Meerkat groups releases. For Claude Code it can also check whether official notes explicitly announce general availability of MCP server skills or event subscriptions. Verify custom requirements and your deployment environment manually. If evidence is incomplete, check the last complete scan and run the topic again. Conditions leave the alert schedule unchanged.
+4. Once there is official evidence, record a reason and choose **Schedule a retest**, **Wait**, or **No action needed**. These choices record intent only. Marking an update as seen clears it from the reading queue independently. Explicit corrections appear separately, including for previously seen versions, earlier releases in the batch and sources used in past decisions.
+5. Preview **Copy public explanation** (复制公开说明). It includes only public evidence and verification notices by default. Tick the box to include your last choice and private note. Copying writes to the clipboard. See [Tracking](docs/WATCH.md) for more examples.
 
 ### Search, past briefs and reading state
 
@@ -102,8 +100,8 @@ a quick answer, a one-off timeline, or ongoing tracking.
 
 - **Ask**: answers from the item and its related coverage, no story created
 - **Timeline**: turns the reports it already has into one timeline
-- **[有实质进展再告诉我](docs/WATCH.md)**：从条目、事件或评论开始跟踪。可以等待明确变化、指定条件、核对反证，或将进展留到周回顾。
-- **跟踪页** 可以指定关键来源，对照上次有效检查、最近材料和未提醒的原因。即时进展在「今日」按主题保留到逐条标为已看。仅周汇总的进展不会打扰你。
+- **[Track changes](docs/WATCH.md)** from an item, event or comment. Wait for specific changes, check counterevidence or save updates for the weekly review.
+- **Tracking** shows the key sources, last successful check, recent coverage and reasons for withholding an alert. Updates stay in Today until marked as seen. Weekly-only updates appear in the review.
 
 The timeline itself: a current-state line, node/report counts and phase chips, newest first by default, then events with sources, time gaps and open questions. A full-screen view shows the whole timeline with a source summary. Without a model — or when the
 model output fails citation checks — it falls back to a plain date-grouped version.
@@ -132,9 +130,7 @@ Markdown under `Documents/Meerkat/视频解读/`.
 
 ### Decision notes and weekly review
 
-On any brief item, write a short local note: what it changes, what you plan to do, what signal would
-prove you wrong. The weekly review collects the last seven days of notes alongside brief/no-change
-counts, so the product is not only a reading surface but a decision log. Notes stay in local SQLite.
+Write down the impact of a brief item, the next step or a signal that would change your mind. Weekly review covers today and the preceding six days in Beijing time. It collects item and event notes, brief and no-change counts, tracking updates and product decisions. Revisit the original conditions, evidence and corrections, or return to Tracking to resolve open questions.
 
 ### Account and sign-in
 
@@ -143,16 +139,24 @@ the session kept in the main process and encrypted by the OS keystore. Sign-in i
 local use, and **data sync is not implemented yet**; the account currently only establishes identity.
 Setup and desktop callback flow: [docs/AUTH.md](docs/AUTH.md).
 
-The settings page can deliver each scheduled brief to a Feishu, Slack, Discord, or generic webhook:
-three highlights when something changed, one honest line when nothing did. Webhook URLs stay in the
-local SQLite database. An optional SMTP path sends the same digest by email; the SMTP password is
-encrypted with the OS keystore and never returned to the renderer.
+### Scheduled delivery
+
+When enabled, webhook and SMTP delivery send the scheduled topic name, date, highlights (possibly including source links) or a coverage notice. Use HTTPS for webhooks. Plain HTTP exposes the address and digest.
+
+Open **View delivery history** in Today or go to **Settings → Daily push → Scheduled brief delivery history** (设置 → 每日推送 → 定时简报交付记录). Each topic retains up to 90 editions per channel. Manual runs and tests are separate. A failed delivery leaves the saved brief and the other channel intact.
+
+- Filter by **Needs attention** (待处理) to send a pending edition or retry a failed attempt. Only the original summary goes to the selected channel. Disabling the channel or changing its destination blocks the retry.
+- Webhook requests have a 15-second deadline. SMTP allows up to 45 seconds per send. If a timeout or interruption leaves the result unknown, check the destination first. Confirm the risk of a duplicate before resending. An accepted request still needs confirmation at the receiving end.
+
+Webhook addresses are encrypted with the OS keystore before storage in SQLite. Settings show a fingerprint. Leave the field empty to keep the address, enter a replacement or explicitly clear it. Legacy plaintext stays in place until a replacement decrypts correctly. If migration fails, unlock the OS key store and reload the configuration. Sending stays paused meanwhile. Older backups may include plaintext. Keep them private and rotate the webhook if needed.
+
+Enter a single recipient email address without a display name. SMTP uses implicit TLS when selected and requires STARTTLS otherwise. The password is encrypted separately. Re-enter it when changing the SMTP host or username, or if a [restored backup](docs/RECOVERY.md) references a different password version.
 
 ### Phone reading
 
 The today page's **Phone reading** button starts a temporary LAN-only HTTP server with a random
 token and a mobile-friendly snapshot of the brief. Open the URL on a phone on the same Wi-Fi; it
-expires after 30 minutes or when sharing stops. Nothing is uploaded.
+expires after 30 minutes or when sharing stops. Anyone able to reach the device with this link can read the snapshot over plain HTTP. Share only on a trusted network.
 
 ### Entities
 
@@ -186,11 +190,7 @@ newer version exists, a small **download icon with a red dot** appears at the bo
 navigation rail. Clicking it opens a compact card with the version, changelog preview, and the
 installer matching this device and architecture; if no asset matches, it opens the Release page.
 
-**Download** opens the right dmg / exe directly in the system browser. The app still does not install or
-replace itself. The macOS builds are signed and notarized; the Windows builds are still unsigned. Quit
-Meerkat before installing: on macOS open the dmg and drag the app to Applications; on Windows run the
-installer and choose **More info → Run anyway** at SmartScreen. Data migrates automatically. Settings →
-About has a manual check and the full release notes.
+**Download** opens the installer in your system browser. Quit Meerkat from the tray before installing manually. Check the release notes for signing and verification details specific to that build. Settings → About offers a manual update check and the full notes.
 
 ### Export
 
@@ -200,7 +200,7 @@ Markdown / HTML / PDF / rich text, written to `Documents/Meerkat/`.
 
 ### Requirements
 
-- Node 20+, pnpm 11
+- Use Node 24 and the pnpm 11 version pinned in `package.json` to match CI
 - macOS or Windows; native modules (better-sqlite3) are compiled on first install
 
 ```bash
@@ -232,10 +232,7 @@ The CLI only reads data and does not write to the app database.
 
 ### First launch
 
-Onboarding is a single screen: pick a few directions → the first brief is generated immediately
-(about 1–2 minutes). Missing topics are created with recommended sources; a library that already has data
-skips onboarding. The run shows per-source progress, and Today offers a one-time "connect a model" prompt
-when none is configured. After that it runs on schedule; the header's **Update** button triggers a run manually.
+Choose one direction, review the source preview and key disclosure, then generate your first brief or skip. Meerkat creates missing topics with recommended sources. Existing libraries skip onboarding. The run shows progress by source. Use **Update** in Today to start a manual run.
 
 ### Three environment pitfalls
 
@@ -262,25 +259,33 @@ Full reproduction steps: [docs/HISTORY.md](docs/HISTORY.md) (Chinese).
 ### Schedule and manual runs
 
 Each topic defaults to 08:30; a missed slot is caught up within **6 hours**.
-Settings lets you change times, disable the schedule, run now or cancel. The tray menu shows the next run;
-a notification appears when it finishes.
+Settings lets you change times, disable the schedule, run now or cancel. The tray menu shows the next run.
+
+Ordinary source HTTP requests default to 25 seconds per attempt. Model requests allow 180 seconds each, including reading the response. A run may involve several requests or retries. On model timeout or a missing valid citation in a body card, Meerkat keeps the existing edition or shows a local preview if none exists for the day. The preview stays local. A topic failure lets other topics proceed. Cancelling stops the remaining topics in that run.
 
 ### Models and keys
 
 - Providers: DeepSeek, OpenAI, Anthropic (the first two use the OpenAI-compatible protocol, Anthropic uses Messages)
 - Keys are encrypted per provider under `userData` (`secret.bin` / `secret-<provider>.bin`), or come from
   `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
-- One-click import from a local DeepSeek Harness credentials file
+- For each provider the encrypted key takes priority over its environment variable. DeepSeek also automatically reads `~/.dsh/.credentials.yaml` as a fallback, even without explicit import. Removing a stored key can re-enable these fallbacks.
 - Composition prefers DeepSeek → OpenAI → Anthropic; a provider's model id can be overridden in settings
+
+Collection visits the selected sources and update checks contact GitHub. With a usable key, even the first brief can send the topic, prompt, candidate titles, summaries, links, sources, timestamps and scores to the model provider. Chat sends questions, recent conversation and relevant material. **Event chat includes the saved personal judgment for that event.** Video, timeline and citation tools may send captions, related reports or cited passages. Without credentials or sign-in you can still collect, read an aggregate, save judgments and review them locally.
+
+Feedback and diagnostic files are generated locally. Feedback includes diagnostic details only when selected. Review all text, names and logs before sharing. Pattern matching cannot recognize every private detail.
 
 ### Where the data lives
 
 | Content | Location |
 |---|---|
 | Database | `app.getPath('userData')/meerkat.db` (macOS `~/Library/Application Support/Meerkat`; Windows `%APPDATA%\Meerkat`) |
-| Keys | encrypted files in the same directory |
-| Logs | `logs/main.log` in the same directory |
+| Pre-migration backups | `meerkat.db.backups/` alongside the database |
+| Credentials | model keys and SMTP passwords in encrypted files, webhook addresses encrypted in SQLite |
+| Logs | `logs/main-YYYY-MM-DD.log` in the same directory |
 | Exports | `Documents/Meerkat/` |
+
+Meerkat creates a verified backup only before migrating an existing database schema. It keeps up to three copies and stops the upgrade if the backup fails. Before restoring, quit from the tray and preserve the entire data directory. Never mix a database with another copy’s WAL files. Restoring rolls data back to the snapshot. Verify recent decisions and delivery history offline before reconnecting. See the [recovery instructions](docs/RECOVERY.md).
 
 ## Architecture
 
@@ -302,9 +307,9 @@ renderer (React)  ──IPC──▶  main (Electron assembly)
 | main | `src/main` | Electron assembly, IPC, scheduler, tray, export, keystore |
 | renderer | `src/renderer` | React UI; talks to main only through `window.meerkat` |
 
-**Data model (schema v5)**: `sources` / `topics` / `topic_sources` / `domains` / `items` / `briefs` /
+**Selected database tables** include `sources` / `topics` / `topic_sources` / `domains` / `items` / `briefs` /
 `brief_items` / `domain_briefs` / `item_flags` / `chat_threads` / `chat_messages` / `runs` / `settings`.
-Migrations are driven by `PRAGMA user_version` and only ever add.
+The [migration list](src/adapters/store-sqlite/schema.ts) defines the supported `PRAGMA user_version`.
 
 **IPC conventions**: inputs are validated with zod at the boundary; long tasks push progress via events;
 handlers return a Result shape instead of throwing into the renderer. Repository interfaces are synchronous
@@ -314,27 +319,28 @@ handlers return a Result shape instead of throwing into the renderer. Repository
 
 | Item | Status |
 |---|---|
-| Tests | `pnpm test` 覆盖单元测试、界面交互、本地 HTTP 和脚本验收 |
-| Types | `pnpm typecheck` 检查主进程、渲染进程和测试代码 |
-| Build | `pnpm build` passes; `pnpm dist` produces the Windows installer |
-| Real-device verification | Every feature was checked with screenshots; record in [docs/VERIFICATION-RESULT.md](docs/VERIFICATION-RESULT.md) (Chinese) |
+| Tests | `pnpm test` covers units, interface interactions, local HTTP and scripts |
+| Types | `pnpm typecheck` checks the main process, renderer and tests |
+| Build | `pnpm build` builds the app and `pnpm dist` packages Windows installers |
+| Tracking and decisions | [Offline replay and fixed cases](docs/RECHECK-EVALUATION.md) cover grouped releases, scope, corrections and repeat checks |
+| Device checks | Consult [verification records](docs/VERIFICATION-RESULT.md) and [installation checks](docs/RELEASE.md) by version and platform |
 
 Common commands: `pnpm dev` / `pnpm test` / `pnpm typecheck` / `pnpm build` / `pnpm dist` /
 `pnpm brief` (read/export briefs from the terminal) / `pnpm run-once` (collect once) /
 `pnpm compose-once` (compose once) / `pnpm prep-schedule` (seed schedule data).
 
-**自检与数据隔离**　`pnpm verify:app` 只读检查已有用户库，首次运行前不会创建用户库。桌面自检在用户数据目录内新建独立的临时库，`pnpm verify:node` 则使用系统临时目录。迁移、种子源、中文检索和标志位写入均在临时库验证，结束后清理。自检不会替用户完成首启引导或迁移旧库。
+**Self-checks**. `pnpm verify:app` inspects an existing user database read-only. It tests writes in a separate temporary database. `pnpm verify:node` uses the system temporary directory. These checks do not complete onboarding or migrate an existing user database.
 
-**成稿验收**　`pnpm run-once` 采集到 `data/meerkat.db`。`pnpm compose-once --topic ai` 使用该库的主题素材，按桌面重写流程保存简报与引用。命令行沿用 DeepSeek 配置，没有密钥时可本地聚合。拒稿或保留已有正文时不导出，退出码为 1。
+**Composition checks**. `pnpm run-once` collects into `data/meerkat.db`. `pnpm compose-once --topic ai` writes the brief and its citations to that database using the desktop rewrite flow. It uses DeepSeek or local aggregation if no key is configured. Rejected drafts and runs that retain an existing edition exit with code 1 without exporting.
 
-主题可填 ID 或唯一名称，省略时取第一个主题。可用 `--out-dir` 指定 Markdown 目录（默认 `out`），用 `--db` 指定已有数据库。成稿命令会写入指定的库，请使用验收库。`brief` 默认读取桌面库，核对验收结果时请指定同一个库。
+Specify a topic ID or unique name, or omit it to select the first topic. `--out-dir` sets the Markdown output directory (default `out`). `--db` selects an existing database. Use a dedicated test database because composition writes to it. Point the read-only `brief` command at the same database to inspect the result.
 
 ```sh
 pnpm brief list --db data/meerkat.db --topic ai
 pnpm brief show --db data/meerkat.db --topic ai
 ```
 
-**运行与打包自检**　`pnpm verify:electron` 检查主进程与图标解码。`pnpm verify:packaged [目录]` 默认检查 `release/win-unpacked`，也可传入包含 `resources` 的解包目录。必要文件缺失或为空、包内 SQLite 无法加载、FTS5 中文子串查询失败时，命令均以非零状态退出。
+**Packaged checks**. `pnpm verify:electron` checks startup and icon decoding. `pnpm verify:packaged [path] [architecture]` launches the packaged app in isolation and checks the runtime, SQLite and Chinese FTS5 search. The default path is `release/win-unpacked`. See [release checks](docs/RELEASE.md) for platform-specific instructions.
 
 ## Known limitations
 

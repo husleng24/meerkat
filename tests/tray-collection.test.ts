@@ -5,9 +5,9 @@ import { markOnboardingComplete } from '../src/app/onboarding'
 import { RunCancelledError } from '../src/app/run-cancel'
 import { lastRunKey, skippedSlotKey } from '../src/core/domain/schedule'
 import type { DailyOutcome } from '../src/main/daily'
-import { deliverBriefEmail } from '../src/main/email'
+import { dispatchDelivery } from '../src/main/delivery'
 import { log } from '../src/main/log'
-import { deliverBriefPush } from '../src/main/push'
+
 import { isRunning } from '../src/main/run-control'
 import { Scheduler, type SchedulerDeps } from '../src/main/scheduler'
 
@@ -23,8 +23,7 @@ vi.mock('electron', () => ({
 vi.mock('../src/main/log', () => ({ log: vi.fn() }))
 vi.mock('../src/main/export', () => ({}))
 vi.mock('../src/main/paths', () => ({}))
-vi.mock('../src/main/email', () => ({ deliverBriefEmail: vi.fn(async () => ({ ok: true })) }))
-vi.mock('../src/main/push', () => ({ deliverBriefPush: vi.fn(async () => ({ ok: true })) }))
+vi.mock('../src/main/delivery', () => ({ dispatchDelivery: vi.fn(async () => ({ ok: true })) }))
 
 afterEach(() => {
   vi.useRealTimers()
@@ -40,7 +39,7 @@ const outcome: DailyOutcome = {
   droppedAsBriefed: 0, filterOverridden: false, markedBriefed: 1,
   linkCheck: { good: 1, total: 1, rate: 1 },
   save: { write: true, reason: 'first', detail: '已发布' },
-  delivery: { date: '2026-12-04', markdown: '简报内容' }
+  delivery: { revision: 'rev', date: '2026-12-04', markdown: '简报内容' }
 }
 
 function batch() {
@@ -81,8 +80,7 @@ it('托盘跳过未启用主题，单个失败仍完成其余主题，并一次�
   expect(notifications).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringMatching(/乙.*无法采集/) }))
   expect(log).toHaveBeenCalledWith('error', expect.stringMatching(/乙.*无法采集/))
   expect(scheduler['lastSummary']).toMatch(/失败.*乙|乙.*失败/)
-  expect(deliverBriefEmail).not.toHaveBeenCalled()
-  expect(deliverBriefPush).not.toHaveBeenCalled()
+  expect(dispatchDelivery).not.toHaveBeenCalled()
   expect(isRunning()).toBe(false)
 })
 
@@ -128,8 +126,10 @@ it('定时失败仍消耗该时段，只有定时成功的主题才触发投递'
   await scheduler['tick']()
   expect(runOnce).toHaveBeenCalledTimes(3)
   expect(store.settings.get(lastRunKey('甲'))).toBe(Date.now())
-  expect(deliverBriefEmail).toHaveBeenCalledTimes(2)
-  expect(deliverBriefPush).toHaveBeenCalledTimes(2)
+  expect(dispatchDelivery).toHaveBeenCalledTimes(4)
+  for (const id of ['rev.push', 'rev.email']) {
+    expect(vi.mocked(dispatchDelivery).mock.calls.filter(call => call[1] === id)).toHaveLength(2)
+  }
 })
 
 it('桌面通知故障不会把成功误报为失败，也不阻止后续主题执行', async () => {
@@ -149,7 +149,7 @@ it('定时运行时窗口刷新失败不阻断其他主题和投递', async () =
   send.mockImplementationOnce(() => { throw new Error('窗口已关闭') })
   await scheduler['tick']()
   expect(runOnce).toHaveBeenCalledTimes(3)
-  expect(deliverBriefPush).toHaveBeenCalledTimes(3)
+  expect(vi.mocked(dispatchDelivery).mock.calls.filter(call => call[1] === 'rev.push')).toHaveLength(3)
   expect(log).toHaveBeenCalledWith('warn', expect.stringContaining('窗口已关闭'))
   expect(isRunning()).toBe(false)
 })

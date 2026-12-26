@@ -1,10 +1,12 @@
-import { app, BrowserWindow, Menu, nativeImage, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeImage, screen, shell } from 'electron'
 import { join } from 'node:path'
+import { databaseFailureReason } from '../adapters/store-sqlite/db'
 import { checkUpdatesInBackground, closeStore, dailyDeps, getStore, initStore, registerIpc } from './ipc'
 import { Scheduler } from './scheduler'
 import { runDaily } from './daily'
 import { installCrashHandlers, log } from './log'
 import { runElectronSelfCheck } from './selfcheck'
+import { checkDistribution } from './package-check'
 import { apply as applyAutoLaunch } from './autolaunch'
 import { brandPath } from './paths'
 import { stopShare } from './share'
@@ -21,7 +23,6 @@ app.setName('Meerkat')
 // （打包版由快捷方式带上，开发态/便携版必须自己设）
 if (process.platform === 'win32') app.setAppUserModelId('com.meerkat.daily')
 
-registerAuthProtocol()
 app.on('open-url', (event, url) => {
   if (!url.startsWith('meerkat://auth/')) return
   event.preventDefault()
@@ -164,9 +165,12 @@ function runVerifyMode(): void {
   app.exit(ok ? 0 : 1)
 }
 
-if (process.argv.includes('--verify')) {
+if (process.argv.includes('--verify-packaged')) {
+  app.exit(checkDistribution(app.isPackaged, app.getVersion()))
+} else if (process.argv.includes('--verify')) {
   runVerifyMode()
 } else {
+  registerAuthProtocol()
   // 单实例：第二次启动只唤起已有窗口
   const gotLock = app.requestSingleInstanceLock()
   if (!gotLock) {
@@ -196,8 +200,28 @@ if (process.argv.includes('--verify')) {
         }
       }
 
-      // 数据库放在 userData 下，卸载重装不会误删用户数据
-      const store = initStore(join(app.getPath('userData'), 'meerkat.db'))
+      const dbPath = join(app.getPath('userData'), 'meerkat.db')
+      let store
+      try {
+        store = initStore(dbPath)
+      } catch (error) {
+        closeStore()
+        const reason = databaseFailureReason(error)
+        log('error', `本地数据库启动失败。${reason}`)
+        dialog.showMessageBoxSync({
+          type: 'error',
+          title: 'Meerkat',
+          message: '无法打开本地数据',
+          detail: [
+            reason,
+            `数据库位置\n${dbPath}`,
+            '请先退出并保留整个数据目录。如需恢复，请将 meerkat.db 和同名的 -wal、-shm、-journal 文件一起移到别处，再从 meerkat.db.backups 复制升级前的 .db 文件，改名为 meerkat.db。恢复后仅保留副本当时的数据。'
+          ].join('\n\n'),
+          buttons: ['退出']
+        })
+        app.exit(1)
+        return
+      }
       registerIpc()
 
       createWindow()
@@ -208,8 +232,8 @@ if (process.argv.includes('--verify')) {
 
       scheduler = new Scheduler({
         store,
-        runOnce: (topicId, signal) =>
-          runDaily(store, dailyDeps(), { topicId, ...(signal ? { signal } : {}) }),
+        runOnce: (topicId, signal, onPublished) =>
+          runDaily(store, { ...dailyDeps(), onPublished }, { topicId, ...(signal ? { signal } : {}) }),
         getWindow: () => mainWindow,
         showWindow
       })

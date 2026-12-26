@@ -1,5 +1,10 @@
 import { z } from 'zod'
 import type { ChatResult } from '../../core/ports/chat'
+import { DRAFT_FAILURE_LABEL } from '../../core/domain/types'
+import { readBoundedText, ResponseTooLarge } from '../http/response'
+
+// 32k visible tokens fit with ample headroom for JSON escapes and usage metadata.
+const MODEL_MAX_BYTES = 2 * 1024 * 1024
 
 export const tokenCount = z.int().nonnegative().optional()
 
@@ -20,19 +25,29 @@ interface ChatPost {
 export async function postChat({ url, headers, body, signal, response, errorDetail }: ChatPost): Promise<ChatResult> {
   let res: Response
   let raw: string
+  const deadline = AbortSignal.timeout(180_000)
+  const request = signal ? AbortSignal.any([signal, deadline]) : deadline
   try {
+    request.throwIfAborted()
     res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
-      signal: signal ?? AbortSignal.timeout(180_000)
+      signal: request
     })
-    raw = await res.text()
+    raw = await readBoundedText(res.body, MODEL_MAX_BYTES)
+    request.throwIfAborted()
   } catch (error) {
+    if (deadline.aborted && request.reason === deadline.reason) {
+      return { ok: false, reason: 'timeout', detail: DRAFT_FAILURE_LABEL.timeout }
+    }
     if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
       return { ok: false, reason: 'aborted', detail: '已取消' }
     }
-    return { ok: false, reason: 'provider-error', detail: error instanceof Error ? error.message : String(error) }
+    if (error instanceof ResponseTooLarge) {
+      return { ok: false, reason: 'response-too-large', detail: DRAFT_FAILURE_LABEL['response-too-large'] }
+    }
+    return { ok: false, reason: 'provider-error', detail: DRAFT_FAILURE_LABEL['provider-error'] }
   }
 
   if (res.status === 429) return { ok: false, reason: 'rate-limit', detail: '模型限流（HTTP 429）' }

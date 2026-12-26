@@ -12,7 +12,7 @@ import { BUCKETS, BUCKET_LABEL, DRAFT_FAILURE_LABEL } from '../core/domain/types
 import type { ComposeInput, Composer, TokenUsage } from '../core/ports/composer'
 import { briefDay, briefTitle } from './brief-identity'
 import { citedItemIds, scanLinks } from './brief-selection'
-import { parseBrief } from './parse-brief'
+import { parseBrief, type BriefItem as BriefCard } from './parse-brief'
 
 /** 给模型看的板块名（比内部 label 短，减少 token 且更接近简报里的实际写法） */
 export const PROMPT_BUCKET_LABEL: Record<Bucket, string> = {
@@ -110,17 +110,32 @@ export function validateLinks(md: string, allowedUrls: Iterable<string>): LinkCh
 }
 
 function checkLinks(md: string, allowedUrls: Iterable<string>) {
-  const { body, urls, bad } = scanLinks(md, new Set(allowedUrls))
+  const allowed = new Set(allowedUrls)
+  const { body, urls, bad } = scanLinks(md, allowed)
   const good = urls.length
   const total = good + bad.length
   const rate = total ? good / total : 0
-  return { body, linkCheck: { good, total, rate, bad, passed: rate >= 0.85 } }
+  return { body, allowed, linkCheck: { good, total, rate, bad, passed: rate >= 0.85 } }
 }
 
-function rejectionReason(truncated: boolean, links: LinkCheck, citedIds: string[]): string | undefined {
+function rejectionReason(truncated: boolean, links: LinkCheck, cardIssue?: string): string | undefined {
   if (truncated) return DRAFT_FAILURE_LABEL['output-limit']
   if (!links.passed) return `模型正文链接未通过校验（${links.good}/${links.total}）`
-  if (!citedIds.length) return '模型正文缺少带有效来源的可读条目'
+  return cardIssue
+}
+
+/** Validate each visible card after removing unverified links. Highlights cannot supply citations. */
+function checkCards(cards: BriefCard[], allowed: ReadonlySet<string>) {
+  const cited = new Set<string>()
+  if (!cards.length) return { cited, issue: '模型正文缺少带有效来源的可读条目' }
+  for (const [index, card] of cards.entries()) {
+    const links = card.links.filter(link => link.label.trim() && allowed.has(link.url))
+    if (!card.title.trim() || !links.length) {
+      return { cited, issue: `模型正文第 ${index + 1} 条缺少可读标题或有效来源` }
+    }
+    for (const link of links) cited.add(link.url)
+  }
+  return { cited }
 }
 
 /** 仅聚合简报：无模型时的降级产物，按板块列条目 */
@@ -247,11 +262,11 @@ export async function composeBrief(
     }
   }
 
-  const { body, linkCheck } = checkLinks(normalizedBody(res.markdown), items.map((i) => i.url))
-  const { markdown, cited } = formatModelDraft(body, ctx)
-  const citedIds = citedItemIds(cited, items)
+  const { body, allowed, linkCheck } = checkLinks(normalizedBody(res.markdown), items.map((i) => i.url))
+  const { markdown, cards } = formatModelDraft(body, ctx)
+  const { cited, issue } = checkCards(cards, allowed)
   const truncated = res.truncated === true
-  const rejection = rejectionReason(truncated, linkCheck, citedIds)
+  const rejection = rejectionReason(truncated, linkCheck, issue)
 
   // 结构性校验：模型偶尔会漏掉结尾段（实测被 max_tokens 截断时最容易发生）
   const issues: string[] = []
@@ -265,7 +280,7 @@ export async function composeBrief(
           ...aggregate(items, ctx, rejection + '，仅聚合原始素材'), rejection, degradedReason: rejection,
           attempt: { model: res.model, reason: truncated ? 'output-limit' : 'rejected' }
         }
-      : { markdown: markdown + editorialBlock(ctx), citedIds }),
+      : { markdown: markdown + editorialBlock(ctx), citedIds: citedItemIds(cited, items) }),
     degraded: !!rejection,
     linkCheck,
     usage: res.usage,
@@ -287,16 +302,9 @@ function normalizedBody(md: string): string {
   return lines.slice(h1 + 1).join('\n').replace(/^\s*\*\*今日一句[：:]\*\*\s*/gm, '## 今日一句\n\n').trim()
 }
 
-/** 只在补标题和编辑说明前解析一次。速览、结语和裸网址不会形成卡片来源。 */
+/** Count and validate the same cards a reader will see, excluding generated metadata. */
 function formatModelDraft(body: string, ctx: ComposeBriefContext) {
   const cards = parseBrief(body).sections.flatMap((section) => section.items)
-  const cited = new Set<string>()
-  for (const card of cards) {
-    if (!card.title.trim()) continue
-    for (const link of card.links) {
-      if (link.label.trim()) cited.add(link.url)
-    }
-  }
 
   const title = `# ${briefTitle(ctx.topicName, ctx.dateLabel, ctx.weekday)}`
   const sources = 'contributors' in ctx
@@ -305,5 +313,5 @@ function formatModelDraft(body: string, ctx: ComposeBriefContext) {
   const meta = `> ${windowLabel(ctx)} · ${sources} · 精选 ${cards.length} 条 · ${ctx.dateLabel} ${briefDay(ctx.now).time}`
 
   const markdown = [title, '', meta, '', body].join('\n').replace(/\n{3,}/g, '\n\n').trim()
-  return { markdown, cited }
+  return { markdown, cards }
 }

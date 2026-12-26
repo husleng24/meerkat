@@ -23,7 +23,8 @@ const response = z.object({
   finishReason: stop_reason,
   usage: { input: usage?.input_tokens ?? 0, output: usage?.output_tokens ?? 0 }
 }))
-const errorResponse = z.object({ error: z.object({ message: z.string().trim().min(1) }) })
+// A provider can echo prompts or credentials. Only expose a recognized diagnostic.
+const errorResponse = z.object({ error: z.object({ message: z.literal('invalid x-api-key') }) })
 
 export function createAnthropicChat(opts: AnthropicOptions): ChatProvider {
   const baseUrl = (opts.baseUrl ?? 'https://api.anthropic.com').replace(/\/$/, '')

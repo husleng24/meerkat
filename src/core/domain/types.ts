@@ -153,6 +153,8 @@ export const DRAFT_FAILURE_LABEL = {
   'rate-limit': '模型限流',
   'context-overflow': '输入超出模型上下文窗口',
   'provider-error': '模型服务请求失败',
+  timeout: '模型请求超时',
+  'response-too-large': '模型响应内容超出大小限制',
   'empty-output': '模型未返回正文',
   'output-limit': '模型输出被截断',
   aborted: '模型调用已取消',
@@ -369,6 +371,8 @@ export interface StoryWatch {
 export interface StoryEvidence {
   itemId: string
   release?: ReleaseObservation
+  /** Latest first. Earlier stable releases share the reminder, never the acknowledgement key. */
+  releaseBatch?: ReleaseObservation[]
   sourceId?: string
   originSourceId?: string
   publishedAt?: number

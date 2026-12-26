@@ -1,5 +1,5 @@
 import { productForSource, PRODUCTS, type ProductId, type ReleaseObservation } from '../core/domain/product'
-import { evaluateReleases, releasesToRevisit } from '../core/domain/product-release'
+import { evaluateReleases, releaseReferences, releasesToRevisit } from '../core/domain/product-release'
 import type { Source, Story, StoryCheck, StoryUpdate } from '../core/domain/types'
 import type { FetchContext } from '../core/ports/fetcher'
 import type { Store } from '../core/ports/store'
@@ -13,9 +13,10 @@ export function releaseRequest(store: Store, productId: ProductId, sources: Sour
   if (!watches.length) return
   const since = Math.min(...watches.map(s => s.check?.verifiedAt ?? s.createdAt))
   const cursor = store.stories.releaseStatus(productId)?.cursor
-  const notifiedIds = watches.flatMap(watch => store.stories.releaseUpdates(watch.id))
-    .flatMap(update => update.kind === 'progress' && update.evidence.release ? [update.evidence.release.releaseId] : [])
-  const revisit = releasesToRevisit(store.stories.releaseHistory(productId), notifiedIds)
+  const history = store.stories.releaseHistory(productId)
+  const references = releaseReferences(history, watches.flatMap(w => store.stories.releaseUpdates(w.id)),
+    watches.flatMap(w => store.rechecks.citations(w.id)))
+  const revisit = releasesToRevisit(history, [...references.keys()])
   return { productId, since, cursor, revisit }
 }
 
@@ -51,7 +52,7 @@ export function checkProduct(store: Store, story: Story, productId: ProductId, b
   }
 
   const prior = store.stories.releaseUpdates(story.id)
-  const decision = evaluateReleases(store.stories.releaseHistory(productId), prior, story.createdAt)
+  const decision = evaluateReleases(store.stories.releaseHistory(productId), prior, story.createdAt, store.rechecks.citations(story.id))
   const common = { storyId: story.id, batchId: batch.now, at }
   for (const { target, evidence, withdrawn, statement } of decision.corrections) {
     updates.push({
@@ -68,7 +69,10 @@ export function checkProduct(store: Store, story: Story, productId: ProductId, b
       ...common, kind: 'progress', targetId: latest.releaseId, subject: { action: 'release', version: latest.tag },
       previous: previous ? '上次提醒：' + previous.evidence.title : '开启跟踪后首次确认正式发布',
       reason: promoted ? '本轮确认转为正式版' : '最近正式发布',
-      evidence: { ...releaseEvidence(productId, source, latest), publishedAt: decision.publishedAt }
+      evidence: {
+        ...releaseEvidence(productId, source, latest),
+        publishedAt: decision.publishedAt, releaseBatch: decision.batch
+      }
     })
   }
   const warning = [status.warning, status.historyWarning, uncertain ? '最新正式发布时间待核，暂缓新版提醒' : '']

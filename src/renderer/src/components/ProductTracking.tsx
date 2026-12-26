@@ -113,6 +113,8 @@ export function NewProductTracking({ topics, activeTopic, onOpen }: Props) {
           </select>
         </label>
       </div>
+      <p>检查范围 · GitHub 官方发布记录，保留预发布和正式版。开启前的旧版只供查阅。</p>
+      {topic?.enabled && <p>检查频率 · 每天本机时间 {String(topic.hour).padStart(2, '0')}:{String(topic.minute).padStart(2, '0')} 随主题检查，错过后 6 小时内补跑。完全退出期间暂停。</p>}
       <p>每次只提醒最新正式版。已提醒的版本发生更正，即使看过也会再次通知。其他版本保留在发布历史中。</p>
       {topic && !topic.enabled && <p className="text-amber-800">该主题未启用定时采集，请手动更新主题以检查发布。</p>}
       {!available && <p role="alert">请先创建并选择一个主题。</p>}

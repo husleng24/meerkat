@@ -791,6 +791,39 @@ export const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX idx_release_observations_record ON release_observations(product_id, release_id);
     `
+  },
+  {
+    version: 36,
+    name: 'scheduled_delivery_receipts',
+    up: `
+      CREATE TABLE deliveries (
+        id TEXT PRIMARY KEY,
+        topicId TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        topicName TEXT NOT NULL, date TEXT NOT NULL, revision TEXT NOT NULL,
+        channel TEXT NOT NULL CHECK (channel IN ('push', 'email')),
+        createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, attempt INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('pending','sending','accepted','failed','unknown','skipped')),
+        reason TEXT NOT NULL, destinationHash TEXT NOT NULL, subject TEXT NOT NULL, text TEXT NOT NULL
+      );
+      CREATE INDEX idx_deliveries_topic_channel ON deliveries(topicId,channel);
+    `
+  },
+  {
+    version: 37,
+    name: 'product_recheck_preferences_and_actions',
+    up: `
+      CREATE TABLE product_preferences (
+        story_id TEXT PRIMARY KEY REFERENCES stories(id) ON DELETE CASCADE,
+        preferences TEXT NOT NULL
+      );
+      CREATE TABLE product_actions (
+        story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        snapshot TEXT NOT NULL
+      );
+      CREATE INDEX idx_product_actions_story ON product_actions(story_id);
+      CREATE INDEX idx_product_actions_at ON product_actions(at);
+    `
   }
 ]
 

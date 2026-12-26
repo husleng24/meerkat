@@ -65,20 +65,24 @@ export interface DiagnosticBundle {
   logTail: string[]
 }
 
-/** 密钥形态：sk-xxx、以及常见的 Bearer / key= 形式 */
+// Remove whole URLs before truncating. Path segments, not just query strings, often contain secrets.
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
+  [/(?:https?|meerkat):(?:\\?\/){2}[^\s<>"']+/gi, '***URL***'],
+  [/\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+\/\S+/gi, '$1 ***URL***'],
+  [/(HTTP \d{3}|飞书返回 \d+|provider-error)[：:\t ]+[^\r\n]*/gi, '$1'],
+  [/(时间线输出无法校验[^：:\n]*)[：:][^\r\n]*/g, '$1'],
+  [/((?:set-)?cookie["']?\s*[:=]\s*)[^\r\n]+/gi, '$1***REDACTED***'],
   [/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***REDACTED***'],
-  [/(Bearer\s+)[A-Za-z0-9._-]{8,}/gi, '$1***REDACTED***'],
-  [/((?:api[_-]?key|token|secret|password)\s*[=:]\s*)["']?[A-Za-z0-9._-]{8,}/gi, '$1***REDACTED***'],
-  // 保留认证类型（Bearer/Basic/Token），只打掉凭证本体——排查时这个前缀有用
-  [/(authorization["']?\s*[:=]\s*)((?:Bearer|Basic|Token)\s+)?["']?[^"',\s}]+/gi, '$1$2***REDACTED***'],
-  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '***@***'],
+  [/\b(Bearer|Basic)\s+[^"',\s}]+/gi, '$1 ***REDACTED***'],
+  [/(authorization["']?\s*[:=]\s*)["']?((?:Bearer|Basic|Token)\s+)?[^"',\s}]+/gi, '$1$2***REDACTED***'],
+  [/((?:api[_-]?key|token|secret|password|webhookUrl|\bkey)["']?\s*[=:]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,}]+)/gi, '$1***REDACTED***'],
+  [/[A-Za-z0-9._%+-]{1,128}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,}/g, '***@***'],
   [/[a-f0-9]{32,}/gi, '***HASH***']
 ]
 
 /** 脱敏：密钥、邮箱、长十六进制串一律打掉 */
 export function redact(text: string): string {
-  let out = text
+  let out = text.replace(/\\"/g, '"')
   for (const [re, replacement] of SECRET_PATTERNS) out = out.replace(re, replacement)
   return out
 }
@@ -87,11 +91,19 @@ export function redact(text: string): string {
 export function redactPath(p: string, homeDir: string): string {
   if (!homeDir) return redact(p)
   const normalizedHome = homeDir.replace(/\\/g, '/').replace(/\/$/, '')
-  const normalized = p.replace(/\\/g, '/')
-  if (normalized.toLowerCase().startsWith(normalizedHome.toLowerCase())) {
-    return redact('~' + normalized.slice(normalizedHome.length))
+  const normalized = p.replace(/\\"/g, '"').replace(/\\/g, '/')
+  if (normalizedHome && normalized.toLowerCase().includes(normalizedHome.toLowerCase())) {
+    const escaped = normalizedHome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return redact(normalized.replace(new RegExp(escaped, 'gi'), '~'))
   }
   return redact(p)
+}
+
+/** Old run errors can contain arbitrary server output. Export only known failure categories. */
+function failureSummary(text: string): string {
+  if (text === '[]') return text
+  const labels = text.match(/HTTP \d{3}\b|超时|大小限制|超过上限|解析|取消|cancelled|连接失败|授权失败/g)
+  return labels ? [...new Set(labels)].join('、') : '采集异常（原始错误已省略）'
 }
 
 function latestGeneration(
@@ -147,7 +159,7 @@ export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
       nSources: r.nSources,
       nRaw: r.nRaw,
       nKept: r.nKept,
-      errors: r.errors ? sanitize(r.errors).slice(0, 500) : undefined
+      errors: r.errors ? failureSummary(r.errors).slice(0, 500) : undefined
     })),
     sources: {
       total: input.sources.length,
@@ -157,7 +169,7 @@ export function buildDiagnostic(input: DiagnosticInput): DiagnosticBundle {
       failing_list: failing.map((s) => ({
         name: sanitize(s.name),
         kind: s.kind,
-        ...(s.lastError ? { lastError: sanitize(s.lastError).slice(0, 200) } : {})
+        ...(s.lastError ? { lastError: failureSummary(s.lastError).slice(0, 200) } : {})
       }))
     },
     // 日志尾部是泄露重灾区：整段脱敏后再截断

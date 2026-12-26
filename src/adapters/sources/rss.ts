@@ -5,6 +5,7 @@
  * <atom:link> 都退化成普通标签名，避免为每个命名空间写分支。
  */
 import { XMLParser, XMLValidator } from 'fast-xml-parser'
+import { setTimeout as sleep } from 'node:timers/promises'
 import type { RawItem, Source } from '../../core/domain/types'
 import type { FetchContext, FetchResult, Fetcher } from '../../core/ports/fetcher'
 import { httpGet } from '../http/client'
@@ -118,7 +119,7 @@ export const rssFetcher: Fetcher = {
     try {
       // Reddit 对同 IP 连发限流：实测两个子版并发请求会双双 429
       if (source.url.includes('reddit.com')) {
-        await new Promise((resolve) => setTimeout(resolve, 4000))
+        await sleep(4000, undefined, { signal: ctx.signal })
       }
       const res = await httpGet(source.url, {
         insecure: source.insecure === true,

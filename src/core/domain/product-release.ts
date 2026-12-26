@@ -16,6 +16,7 @@ interface Release {
   lastPreview?: number
   revision?: Revision
   notified?: StoryUpdate
+  referencedAt?: number
   knownStatements: Set<string>
 }
 
@@ -97,8 +98,36 @@ export function releasesToRevisit(observations: readonly Observation[], notified
   return [...ids].reverse()
 }
 
-function groupReleases(observations: readonly Observation[], updates: readonly StoryUpdate[]) {
+type Citation = { url: string; at: number }
+
+/** A version shown in a batch or used in a personal decision can later need correction.
+ * Only the leading release of a batch advances the notification frontier. */
+export function releaseReferences(
+  observations: readonly Observation[], updates: readonly StoryUpdate[], citations: readonly Citation[]
+) {
+  const ids = new Map<string, number>()
+  const include = (id: string, at: number) => ids.set(id, Math.min(ids.get(id) ?? at, at))
+  for (const { kind, weekly, evidence, at } of updates) {
+    if (kind !== 'progress' || weekly || !evidence.release) continue
+    include(evidence.release.releaseId, at)
+    for (const record of evidence.releaseBatch ?? []) include(record.releaseId, at)
+  }
+  if (citations.length) {
+    const byUrl = new Map(citations.map(({ url, at }) => [url, at]))
+    for (const record of observations) {
+      const at = byUrl.get(record.url)
+      if (at !== undefined && record.phase === 'stable' && record.observedAt <= at) include(record.releaseId, at)
+    }
+  }
+  return ids
+}
+
+function groupReleases(observations: readonly Observation[], updates: readonly StoryUpdate[], citations: readonly Citation[]) {
   const { groups, versions } = indexReleases(observations)
+  for (const [id, at] of releaseReferences(observations, updates, citations)) {
+    const group = groups.get(id)
+    if (group) group.referencedAt = Math.min(group.referencedAt ?? at, at)
+  }
   for (const update of updates) {
     const record = update.evidence.release
     if (!record || update.weekly) continue
@@ -148,18 +177,28 @@ function historyEntry(release: Release, since: number): ProductHistoryEntry {
 
 /** Observations and previously committed alerts are chronological. No candidate
  * becomes an alert here: both the preview and the writer use this decision. */
-export function evaluateReleases(observations: readonly Observation[], updates: readonly StoryUpdate[], since: number) {
-  const groups = groupReleases(observations, updates)
+export function evaluateReleases(
+  observations: readonly Observation[], updates: readonly StoryUpdate[], since: number, citations: readonly Citation[] = []
+) {
+  const groups = groupReleases(observations, updates, citations)
   const corrections: Revision[] = []
+  const revisions: Revision[] = []
   const candidates = []
+  const active: ReleaseObservation[] = []
   let notifiedThrough = -Infinity
   for (const group of groups) {
-    const { revision, current, notified } = group
+    const { revision, current, notified, referencedAt } = group
     const time = releaseTime(group)
+    if (current.phase === 'stable' && !revision && time?.publishedAt !== undefined) {
+      active.push({ ...current, publishedAt: time.publishedAt })
+    }
+    if (revision) {
+      revisions.push(revision)
+      if (referencedAt !== undefined && revision.evidence.observedAt >= referencedAt &&
+          !group.knownStatements.has(revision.statement)) corrections.push(revision)
+    }
     if (notified) {
       notifiedThrough = Math.max(notifiedThrough, time?.upper ?? notified.at)
-      if (revision && revision.evidence.observedAt >= notified.at &&
-          !group.knownStatements.has(revision.statement)) corrections.push(revision)
     } else if (time && time.upper >= since && !revision?.withdrawn && current.phase === 'stable') {
       candidates.push({ group, ...time })
     }
@@ -173,7 +212,15 @@ export function evaluateReleases(observations: readonly Observation[], updates: 
     first.lower < notifiedThrough || (second !== undefined &&
       (first.lower < second.upper || (first.publishedAt !== undefined && first.lower === second.upper))))
   const latest = uncertain ? undefined : first?.group.current
+  // Keep the same reminder frontier. Do not present an ambiguous observation as a new stable release.
+  const batch: ReleaseObservation[] = latest ? pending.flatMap(({ group, lower, publishedAt }) => {
+    if (lower === undefined || lower < since || lower < notifiedThrough) return []
+    if (group.revision && group.current !== latest) return []
+    return [{ ...group.current, publishedAt }]
+  }) : []
+  active.sort((a, b) => b.publishedAt! - a.publishedAt!)
   const history = Array.from(groups, group => historyEntry(group, since))
     .sort((a, b) => (b.publishedAt ?? b.observedAt) - (a.publishedAt ?? a.observedAt))
-  return { latest, promoted: first?.group.lastPreview !== undefined, publishedAt: first?.publishedAt, uncertain, corrections, history }
+  return { latest, batch, active, promoted: first?.group.lastPreview !== undefined,
+    publishedAt: first?.publishedAt, uncertain, corrections, revisions, history }
 }

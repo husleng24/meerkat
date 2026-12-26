@@ -151,7 +151,7 @@ export interface KeyStatusPayload {
   source: 'store' | 'env' | 'dsh-file' | 'none'
   sourceLabel: string
   masked: string
-  canEncrypt: boolean
+  canEncrypt?: boolean
   dshAvailable: boolean
 }
 
@@ -180,6 +180,8 @@ export interface WatchCoverage {
 export type WatchTarget = { topicId: string; itemId: string } | { topicId: string; key: string; entityId?: string }
 
 export interface StoriesBridge {
+  recheck(input: { id: string }): Promise<import('../../../app/product-recheck').Recheck | null>
+  reviewProduct(input: import('../../../app/product-recheck').ReviewCommand): Promise<{ ok: boolean; error?: string }>
   productPreview: (input: ProductTarget) => Promise<ProductPreview>
   startProduct: (input: ProductTarget & { token: string }) => Promise<
     { ok: true; storyId: string; title: string } | { ok: false; error: string }
@@ -289,7 +291,9 @@ export type PushPlatform = 'feishu' | 'slack' | 'discord' | 'generic'
 
 export interface PushStatePayload {
   enabled: boolean
-  webhookUrl: string
+  hasWebhook: boolean
+  maskedWebhook?: string
+  credentialError?: string
   platform: PushPlatform
   lastAt?: number
   lastError?: string
@@ -297,7 +301,7 @@ export interface PushStatePayload {
 
 export interface PushBridge {
   get: () => Promise<PushStatePayload>
-  set: (config: { enabled: boolean; webhookUrl: string; platform: PushPlatform }) => Promise<{ ok: boolean; error?: string }>
+  set: (config: { enabled: boolean; webhookUrl?: string; platform: PushPlatform }) => Promise<{ ok: boolean; error?: string }>
   test: () => Promise<{ ok: boolean; error?: string }>
   detect: (url: string) => Promise<{ platform: PushPlatform }>
 }
@@ -702,6 +706,10 @@ export interface MeerkatBridge {
   videos?: VideosBridge
   decisions?: DecisionsBridge
   push?: PushBridge
+  deliveries?: {
+    list(): Promise<import('../../../core/domain/delivery').DeliverySummary[]>
+    retry(input: { id: string; attempt: number; confirmDuplicate: boolean }): Promise<{ ok: boolean; error?: string }>
+  }
   email?: EmailBridge
   share?: ShareBridge
   entities?: EntitiesBridge

@@ -1,4 +1,5 @@
 /** Publish an edition, its evidence and its citation marks atomically. */
+import { briefRevision } from './brief-revision'
 import { isDeepStrictEqual } from 'node:util'
 import type { Brief, BriefKind } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
@@ -58,7 +59,7 @@ export interface Publication extends BriefStatus {
   save: SaveDecision
   markedBriefed: number
   /** 只有这份内容可以发送。不能事后重读最新简报，那可能是另一轮的结果。 */
-  delivery?: { date: string; markdown: string }
+  delivery?: { date: string; markdown: string; revision: string }
 }
 
 function existingKind(store: Store, brief?: Brief): BriefKind | undefined {
@@ -124,7 +125,7 @@ function publishBrief(store: Store, input: PublicationInput, draft: BriefOutcome
   })
   const preview = draft.kind === 'preview'
   const marked = preview ? [] : draft.citedIds
-  store.briefs.save({
+  const brief: Brief = {
     id: `${date}-${topicId}`,
     date, topicId,
     markdown: draft.markdown,
@@ -134,10 +135,11 @@ function publishBrief(store: Store, input: PublicationInput, draft: BriefOutcome
     tokensOut: draft.usage.output,
     linkCheck: short || !items.length ? '' : `${draft.linkCheck.good}/${draft.linkCheck.total}`,
     createdAt: now
-  })
+  }
+  store.briefs.save(brief)
   if (marked.length) store.items.markBriefed(marked, now, topicId)
   return {
     save, ...status, markedBriefed: marked.length,
-    ...(preview ? {} : { delivery: { date, markdown: draft.markdown } })
+    ...(preview ? {} : { delivery: { date, markdown: draft.markdown, revision: briefRevision(brief) } })
   }
 }

@@ -1,3 +1,4 @@
+import { DataDisclosure } from './DataDisclosure'
 import { useEffect, useState } from 'react'
 import { ONBOARDING_DIRECTIONS } from '../../../app/onboarding'
 import { EMPTY_BRIEF_HEADING } from '../../../app/no-change'
@@ -170,7 +171,7 @@ export function Onboarding({
               <p className="mt-3.5 text-[13.5px] leading-[1.75] text-ink-2">
                 Meerkat 抓取公开信号源，只保留 48 小时内真正变化的内容，写成一份能读完的中文简报。
                 <br />
-                数据留在本机，不需要账号。
+                简报和判断保存在本机，不需要账号。
               </p>
 
               {replay && (
@@ -235,7 +236,14 @@ export function Onboarding({
                 </div>
               </section>
 
-              <div className="mt-7 flex items-center gap-4">
+              <details className="mt-4 text-[11.5px] text-ink-2">
+                <summary className="cursor-pointer leading-relaxed">
+                  检测到可用密钥时，首份简报会自动将候选素材交给外部模型。查看密钥来源和数据去向
+                </summary>
+                <DataDisclosure />
+              </details>
+
+              <div className="mt-4 flex items-center gap-4">
                 {!replay && (
                   <button
                     type="button"

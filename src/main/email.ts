@@ -1,3 +1,4 @@
+import type { ChannelResult } from '../core/domain/delivery'
 /**
  * 邮件摘要：SMTP 发送，不经过任何 Meerkat 服务器。
  *
@@ -5,10 +6,11 @@
  * 密码在 email-secret.ts 里用 safeStorage 加密，settings 只存主机/账号/收件人。
  */
 import nodemailer from 'nodemailer'
+import { z } from 'zod'
 import { EMPTY_BRIEF_HEADING, type BriefStatus } from '../app/no-change'
 import type { Store } from '../core/ports/store'
 import { buildPushText } from './push'
-import { getSmtpPassword, hasSmtpPassword } from './email-secret'
+import { clearSmtpPassword, hasSmtpPassword, setSmtpPassword, SMTP_PASSWORD_VERSION } from './email-secret'
 
 export interface EmailConfig {
   enabled: boolean
@@ -34,8 +36,8 @@ const KEYS = {
   user: 'email.user',
   from: 'email.from',
   to: 'email.to',
-  lastAt: 'email.lastAt',
-  lastError: 'email.lastError'
+  lastAt: 'email.testAt',
+  lastError: 'email.testError'
 } as const
 
 export function readEmailConfig(store: Store): EmailConfig {
@@ -53,26 +55,46 @@ export function readEmailConfig(store: Store): EmailConfig {
 export function readEmailState(store: Store): EmailState {
   return {
     ...readEmailConfig(store),
-    hasPassword: hasSmtpPassword(),
-    ...(store.settings.get<number>(KEYS.lastAt) !== undefined ? { lastAt: store.settings.get<number>(KEYS.lastAt) } : {}),
+    hasPassword: hasSmtpPassword(store),
+    ...(store.settings.get<number>(KEYS.lastAt) ? { lastAt: store.settings.get<number>(KEYS.lastAt) } : {}),
     ...(store.settings.get<string>(KEYS.lastError) ? { lastError: store.settings.get<string>(KEYS.lastError) } : {})
   }
 }
 
-export function saveEmailConfig(store: Store, config: EmailConfig): void {
-  store.settings.set(KEYS.enabled, config.enabled)
-  store.settings.set(KEYS.host, config.host.trim())
-  store.settings.set(KEYS.port, config.port)
-  store.settings.set(KEYS.secure, config.secure)
-  store.settings.set(KEYS.user, config.user.trim())
-  store.settings.set(KEYS.from, config.from.trim())
-  store.settings.set(KEYS.to, config.to.trim())
+export function saveEmailConfig(store: Store, config: EmailConfig, password?: string): ChannelResult {
+  let previous: string | undefined
+  let version: string | undefined
+  if (password?.trim()) {
+    previous = store.settings.get<string>(SMTP_PASSWORD_VERSION)
+    const staged = setSmtpPassword(password, previous)
+    if (!staged.version) return { ok: false, error: staged.error }
+    version = staged.version
+  }
+  try {
+    store.transaction(() => {
+      store.settings.set(KEYS.enabled, config.enabled)
+      store.settings.set(KEYS.host, config.host.trim())
+      store.settings.set(KEYS.port, config.port)
+      store.settings.set(KEYS.secure, config.secure)
+      store.settings.set(KEYS.user, config.user.trim())
+      store.settings.set(KEYS.from, config.from.trim())
+      store.settings.set(KEYS.to, config.to.trim())
+      store.settings.set(KEYS.lastAt, null)
+      store.settings.set(KEYS.lastError, '')
+      if (version) store.settings.set(SMTP_PASSWORD_VERSION, version)
+    })
+  } catch {
+    if (version) clearSmtpPassword(version)
+    return { ok: false, error: '邮件配置保存失败，请检查本机存储。' }
+  }
+  if (version) clearSmtpPassword(previous)
+  return { ok: true }
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const mailbox = z.email()
 
 export function isValidEmail(value: string): boolean {
-  return EMAIL_RE.test(value.trim())
+  return mailbox.safeParse(value.trim()).success
 }
 
 export function validateEmailConfig(config: EmailConfig, hasPassword: boolean): { ok: boolean; error?: string } {
@@ -105,44 +127,39 @@ export async function sendEmail(
   config: EmailConfig,
   password: string,
   message: { subject: string; text: string }
-): Promise<{ ok: boolean; error?: string }> {
-  const invalid = validateEmailConfig(config, Boolean(password))
+): Promise<ChannelResult> {
+  const invalid = validateEmailConfig({ ...config, enabled: true }, Boolean(password))
   if (!invalid.ok) return { ok: false, error: invalid.error }
+  const transport = nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    requireTLS: !config.secure,
+    ...(config.user ? { forceAuth: true, auth: { user: config.user, pass: password } } : {}),
+    connectionTimeout: 15_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000
+  })
   try {
-    const transport = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.secure,
-      ...(config.user ? { auth: { user: config.user, pass: password } } : {}),
-      connectionTimeout: 15_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 20_000
-    })
-    await transport.sendMail({
+    const info = await transport.sendMail({
+      signal: AbortSignal.timeout(45_000),
       from: config.from || config.user,
       to: config.to,
       subject: message.subject,
       text: message.text
     })
-    transport.close()
-    return { ok: true }
+    if (!info.accepted?.length && info.rejected?.length) return { ok: false, error: 'SMTP 拒收邮件' }
+    if (info.accepted?.length === 1 && info.accepted[0] === config.to.trim() && !info.rejected?.length) return { ok: true }
+    return { ok: false, unknown: true, error: '未获得 SMTP 接受回执' }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    const failure = e as { responseCode?: number; code?: string }
+    if (failure?.code === 'ETLS') return { ok: false, error: 'SMTP 加密连接失败，请检查 TLS 配置。' }
+    const code = failure?.responseCode
+    if (code && Number.isInteger(code) && code >= 400 && code < 600) {
+      return { ok: false, error: `SMTP 拒收邮件（${code}）` }
+    }
+    return { ok: false, unknown: true, error: '邮件发送中断，无法确认 SMTP 是否接受' }
+  } finally {
+    transport.close()
   }
-}
-
-/** 定时任务落库后调用；失败只记录，不影响简报。 */
-export async function deliverBriefEmail(
-  store: Store,
-  topicName: string,
-  date: string,
-  markdown: string,
-  outcome: BriefStatus
-): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
-  const config = readEmailConfig(store)
-  if (!config.enabled || !config.host || !config.to) return { ok: false, skipped: true }
-  const result = await sendEmail(config, getSmtpPassword(), buildEmailMessage(topicName, date, markdown, outcome))
-  store.settings.set(KEYS.lastAt, Date.now())
-  store.settings.set(KEYS.lastError, result.ok ? '' : (result.error ?? '邮件发送失败'))
-  return result
 }

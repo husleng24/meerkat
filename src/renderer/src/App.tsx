@@ -20,6 +20,8 @@ import { NoChangeView } from './components/NoChangeView'
 import { ChatWidget } from './components/ChatWidget'
 import { TrackingReview } from './components/TrackingReview'
 import { StoryNotice } from './components/StoryNotice'
+import { DeliveryNotice } from './components/DeliveryPanel'
+import { NewProductTracking } from './components/ProductTracking'
 import { StoriesPage } from './components/StoriesPage'
 import { TodayTracking, topicProgress } from './components/PendingProgress'
 import { SelectionAgent } from './components/SelectionAgent'
@@ -324,6 +326,12 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
         <div className="lumen-glow" />
         <div className="relative min-h-0 flex-1 overflow-y-auto">
+          {nav === 'today' && !viewDate && activeId && (
+            <DeliveryNotice topicId={activeId} onOpen={() => {
+              go('settings')
+              requestAnimationFrame(() => document.getElementById('delivery-settings')?.scrollIntoView({ block: 'start' }))
+            }} />
+          )}
           {progress && (
             <TodayTracking key={activeId} progress={progress} onOpen={openStory} onRefresh={refresh}
               refreshing={refreshing || runStatus.running} onSources={() => go('sources')} />
@@ -418,10 +426,21 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             />
           )}
 
+          {!loading && brief && nav === 'today' && !viewDate && activeId && !tracking.loading &&
+            !tracking.stories.some(s => s.productId && s.topicId === activeId) && (
+              <aside className="mx-auto max-w-[780px] px-9 pb-6">
+                <NewProductTracking topics={topics} activeTopic={activeId} onOpen={id => {
+                  openStory(id)
+                  reloadTopics()
+                  void sourceState.reload()
+                }} />
+              </aside>
+            )}
+
           {nav === 'search' && <SearchPage />}
 
           {nav === 'videos' && <VideoPage />}
-          {nav === 'review' && <ReviewPage storyRevision={tracking.revision} onGoToday={() => go('today')} />}
+          {nav === 'review' && <ReviewPage onOpenProduct={openStory} storyRevision={tracking.revision} onGoToday={() => go('today')} />}
           {nav === 'entities' && <EntitiesPage topicId={activeId || undefined} />}
 
           {nav === 'sources' && !sourceState.loadError && (

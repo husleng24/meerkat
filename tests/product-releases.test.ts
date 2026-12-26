@@ -121,3 +121,45 @@ it('重建同标签的发布保留原提醒关联，既不重复提醒也不漏�
   const sent = { ...notified(retraction), kind: 'correction' as const }
   expect(check(records, [notified(original), sent]).corrections).toHaveLength(0)
 })
+
+it('可查批次仅含已核实的正式版，排除未决日期、旧分支迟到、撤回及同标签重复', () => {
+  const prior = released('v2.0.0', 12)
+  const delayed = released('v2.0.1', 11, { observedAt: 19, lastObservedAt: 19 })
+  const valid = released('v2.0.2', 14)
+  const revised = { ...valid, summary: 'Current notes', observedAt: 15, lastObservedAt: 15 }
+  const withdrawn = released('v2.0.3', 16, { summary: 'This release has been withdrawn.' })
+  const corrected = released('v2.0.4', 17, { summary: 'Correction: previous instructions were inaccurate.' })
+  const preview = released('v2.0.5', 18, { phase: 'prerelease' })
+  const unknown = released('v2.0.6', 19, { publishedAt: undefined })
+  const latest = released('v1.8.0', 20)
+  const records = [prior, valid, revised, withdrawn, corrected, preview, delayed, unknown, latest]
+  const report = check(records, [notified(prior)])
+  expect(report.latest).toEqual(latest)
+  expect(report.batch).toEqual([latest, revised])
+  expect(report.active).toEqual([latest, revised, prior, delayed])
+  expect(check(records, [notified(prior), notified(latest)]).batch).toEqual([])
+})
+
+it('转正区间可归入本批时不误用预发布的旧日期，先后待核时整个批次暂缓', () => {
+  const pre = released('v2.0.0', 6, { phase: 'prerelease', lastObservedAt: 11 })
+  const promoted = { ...pre, phase: 'stable' as const, observedAt: 13, lastObservedAt: 13 }
+  const uncertain = check([pre, released('v2.1.0', 12), promoted])
+  expect(uncertain.batch).toEqual([])
+  const latest = released('v2.2.0', 14)
+  const report = check([pre, promoted, latest])
+  expect(report.batch).toEqual([latest, { ...promoted, publishedAt: undefined }])
+  expect(report.active).toEqual([latest])
+})
+
+it('历史更正可回查，已引用的旧版独立产生更正，撤回不消费另一项正式发布', () => {
+  const historical = released('v1.0.0', 1)
+  const cited = released('v1.0.1', 2)
+  const unlinked = { ...historical, observedAt: 15, summary: 'This release has been withdrawn.' }
+  const linked = { ...cited, observedAt: 15, summary: 'Correction: previous instructions were wrong.' }
+  const patch = released('v2.0.0', 14)
+  const report = evaluateReleases([historical, cited, patch, unlinked, linked], [], 10, [{ url: cited.url, at: 11 }])
+  expect(report.latest).toEqual(patch)
+  expect(report.revisions.map(r => r.target.tag)).toEqual([historical.tag, cited.tag])
+  expect(report.corrections.map(r => r.target.tag)).toEqual([cited.tag])
+  expect(evaluateReleases([historical, cited, unlinked, linked], [], 10, [{ url: cited.url, at: 16 }]).corrections).toEqual([])
+})

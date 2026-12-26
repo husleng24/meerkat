@@ -1,3 +1,5 @@
+import { recheckStore } from './rechecks'
+import { deliveryStore } from './deliveries'
 import type { DB } from './db'
 import { openDatabase, schemaVersion } from './db'
 import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
@@ -2043,6 +2045,8 @@ class SqlitePromptStore implements PromptProfileStore {
 }
 
 class SqliteStore implements Store {
+  readonly rechecks: Store['rechecks']
+  readonly deliveries: Store['deliveries']
   readonly sources: SourceStore
   readonly domains: DomainStore
   readonly topics: TopicStore
@@ -2061,6 +2065,8 @@ class SqliteStore implements Store {
   readonly manualEvents: ManualEventStore
 
   constructor(private db: DB) {
+    this.rechecks = recheckStore(db)
+    this.deliveries = deliveryStore(db)
     this.sources = new SqliteSourceStore(db)
     this.domains = new SqliteDomainStore(db)
     this.topics = new SqliteTopicStore(db)

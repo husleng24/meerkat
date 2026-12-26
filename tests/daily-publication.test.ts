@@ -7,6 +7,7 @@ import { resolveSelectionPolicy } from '../src/app/selection-policy'
 import { startWatch } from '../src/app/story-tracking'
 import { applyImport, parsePack } from '../src/app/source-pack'
 import { collectReusableItems, recomposeDaily, runDaily, type DailyDeps } from '../src/main/daily'
+import { runStoriesAfterCollect } from '../src/main/story-runner'
 import { createProviderInstance } from '../src/main/providers'
 import { buildPushText } from '../src/main/push'
 import { buildEmailMessage } from '../src/main/email'
@@ -34,14 +35,14 @@ vi.mock('electron', () => ({
 vi.mock('../src/main/export', () => ({}))
 vi.mock('../src/main/paths', () => ({}))
 
-vi.mock('../src/main/email-secret', () => ({}))
+vi.mock('../src/main/email-secret', () => ({ getSmtpPassword: () => 'pw' }))
 vi.mock('../src/main/log', () => ({ log: vi.fn() }))
 vi.mock('../src/main/providers', () => ({ createProviderInstance: vi.fn() }))
 vi.mock('../src/adapters/sources', () => ({ fetchSource: vi.fn() }))
 
 const now = Date.parse('2026-11-01T04:00:00Z')
 const deps: DailyDeps = { promptText: '测试', compose: { provider: 'deepseek', model: 'test', key: '' } }
-const local: DailyDeps = { promptText: '', compose: null }
+const local: DailyDeps = { promptText: '', compose: null, refreshWatches: runStoriesAfterCollect }
 const products = [
   'Arctic generator releases sensors', 'Bronze software ships licenses', 'Cliff ocean launches fishery',
   'Delta unveils satellites', 'Eagle rolls out panels', 'Falling prices in markets', 'Globe unveils satellites',
@@ -361,30 +362,37 @@ describe('从采集到交付', () => {
   it('定时任务不发送被拒的首稿，部分失败时通知和两种交付共享覆盖说明', async () => {
     const rejected = setup(4)
     rejected.reply('无引用')
-    const sendPush = vi.spyOn(push, 'deliverBriefPush').mockResolvedValue({ ok: true })
-    const sendMail = vi.spyOn(email, 'deliverBriefEmail').mockResolvedValue({ ok: true })
+    const configured = vi.spyOn(push, 'readPushConfig').mockReturnValue({ enabled: true, platform: 'slack', webhookUrl: 'https://example.org/hook' })
+    const sendPush = vi.spyOn(push, 'sendPush').mockResolvedValue({ ok: true })
+    const sendMail = vi.spyOn(email, 'sendEmail').mockResolvedValue({ ok: true })
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     async function scheduled({ store, run }: ReturnType<typeof setup>) {
       markOnboardingComplete(store)
       for (const t of store.topics.list()) {
         store.topics.upsert({ ...t, enabled: t.id === 'ai', hour: new Date(now).getHours(), minute: 0 })
       }
-      const scheduler = new Scheduler({ store, runOnce: () => run(), getWindow: () => null, showWindow: () => {} })
+      email.saveEmailConfig(store, { enabled: true, host: 'smtp.invalid', user: 'a@b.org', from: '', to: 'b@b.org', port: 465, secure: true })
+      const scheduler = new Scheduler({ store, runOnce: (_, _signal, onPublished) => run(0, { ...deps, onPublished }), getWindow: () => null, showWindow: () => {} })
       await scheduler['tick']()
+      return store.deliveries.list()
     }
     try {
-      await scheduled(rejected)
+      expect(await scheduled(rejected)).toHaveLength(0)
       expect(sendPush).not.toHaveBeenCalled()
       expect(sendMail).not.toHaveBeenCalled()
       expect(showNotification).toHaveBeenLastCalledWith(expect.stringContaining('链接'))
-      await scheduled(setup(1, false, 9))
+      const receipts = await scheduled(setup(1, false, 9))
+      expect(receipts.map(r => r.state)).toEqual(['accepted', 'accepted'])
       const body = showNotification.mock.lastCall![0]
       expect(body).toContain('9 个信息源抓取失败')
-      for (const spy of [sendPush, sendMail]) {
-        expect(spy).toHaveBeenCalledTimes(1)
-        expect(spy.mock.lastCall![4]).toMatchObject({ noChange: false, notice: body })
+      expect(sendPush).toHaveBeenCalledTimes(1)
+      expect(sendMail).toHaveBeenCalledTimes(1)
+      for (const text of [sendPush.mock.lastCall![1], sendMail.mock.lastCall![2].text]) {
+        expect(text).toContain(body)
+        expect(text).not.toContain('本期简报没有新条目')
       }
     } finally {
+      configured.mockRestore()
       clock.mockRestore()
       sendPush.mockRestore()
       sendMail.mockRestore()
@@ -439,6 +447,28 @@ describe('从采集到交付', () => {
     const retry = await run(1)
     expect(retry.markedBriefed).toBe(1)
     expect(retry.delivery?.markdown).toContain(card(1))
+  })
+
+  it('单张缺来源的卡片会阻止整期发送，修正后可重试，后续拒稿不覆盖旧稿', async () => {
+    const { store, reply, run, rewrite } = setup(4)
+    const missing = card(0) + '\n- **用户破亿** 统计日期未说明。'
+    reply(missing)
+    const first = await run()
+    expect(first.linkCheck).toMatchObject({ good: 1, total: 1 })
+    expect(first.delivery).toBeUndefined()
+    expect(first.markedBriefed).toBe(0)
+    expect(first.notice).toMatch(/正文第 2 条.*来源/)
+    expect(store.briefs.latest('ai')?.markdown).not.toContain('用户破亿')
+    expect(store.items.briefedIds(0, 'ai').size).toBe(0)
+    reply(card(0) + '\n' + card(1))
+    expect((await run(1)).markedBriefed).toBe(2)
+    const published = store.briefs.latest('ai')
+    reply(missing)
+    const result = await rewrite()
+    expect(result.delivery).toBeUndefined()
+    expect(result.save.write).toBe(false)
+    expect(store.briefs.latest('ai')).toEqual(published)
+    expect(store.items.briefedIds(0, 'ai').size).toBe(2)
   })
 
   it('首稿被拒时仅本地展示原始素材，下次可以重试', async () => {

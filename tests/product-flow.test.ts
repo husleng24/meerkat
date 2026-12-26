@@ -11,6 +11,7 @@ import { applyImport, parsePack } from '../src/app/source-pack'
 import { COLLECT_DEFAULTS, runCollect } from '../src/app/run-collect'
 import { refreshStories, setStoryStatus } from '../src/app/story-tracking'
 import { runDaily } from '../src/main/daily'
+import { runStoriesAfterCollect } from '../src/main/story-runner'
 
 const show = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({
@@ -54,7 +55,7 @@ function start(productId: ProductId = 'claude-code') {
 
 function run(hours: number, ...records: unknown[]) {
   http.mockResolvedValue(json(records))
-  return runDaily(store, { promptText: '', compose: null }, { topicId: 'ai', now: time(hours) })
+  return runDaily(store, { promptText: '', compose: null, refreshWatches: runStoriesAfterCollect }, { topicId: 'ai', now: time(hours) })
 }
 
 beforeEach(() => {
@@ -89,7 +90,8 @@ it.each(['claude-code', 'codex-cli'] as const)('自定义导入、开启、跨�
 
 it('已读版本的官方撤回和新版独立待看，历史版只修正历史，同批只提示一次', async () => {
   const id = start()
-  const a = official(1, 1)
+  // A pre-watch release stays history-only. A same-batch release is now shown with the reminder.
+  const a = official(1, -1)
   const b = official(2, 2)
   await run(3, a, b)
   const [original] = store.stories.pendingPage(id, 0)
@@ -190,12 +192,12 @@ it('原始证据按仓库隔离，相同发布 ID 互不影响，单个来源故
     if (url.includes('anthropics')) throw new Error('HTTP 503')
     return json([official(4, 1, 'codex-cli')])
   })
-  await runDaily(store, { promptText: '', compose: null }, { topicId: 'ai', now: time(2) })
+  await runDaily(store, { promptText: '', compose: null, refreshWatches: runStoriesAfterCollect }, { topicId: 'ai', now: time(2) })
   expect(store.stories.get(claude)?.coverageWarning).toContain('503')
   expect(store.stories.get(claude)?.check?.verifiedAt).toBeUndefined()
   expect(store.stories.pendingPage(codex, 0)).toHaveLength(1)
   http.mockImplementation(async url => json([official(4, 1, url.includes('anthropics') ? 'claude-code' : 'codex-cli')]))
-  await runDaily(store, { promptText: '', compose: null }, { topicId: 'ai', now: time(3) })
+  await runDaily(store, { promptText: '', compose: null, refreshWatches: runStoriesAfterCollect }, { topicId: 'ai', now: time(3) })
   expect(store.stories.pendingPage(claude, 0)).toMatchObject([{ evidence: { release: { tag: 'v2.0.4' } } }])
   expect(store.stories.get(claude)?.coverageWarning).toBeUndefined()
   expect(store.stories.pendingPage(codex, 0)).toMatchObject([{ evidence: { release: { tag: 'rust-v2.0.4' } } }])

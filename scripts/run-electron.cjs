@@ -1,24 +1,20 @@
 #!/usr/bin/env node
-/**
- * 在本机跑 Electron 脚本的唯一正确方式。
- *
- * 两个坑（实测）：
- *  1. 环境里存在 ELECTRON_RUN_AS_NODE=1 → electron.exe 会退化成纯 node，
- *     require('electron').app 为空。必须删掉这个变量。
- *  2. 直接 `& electron.exe script` 从 PowerShell 调用会 0xC0000005 崩溃；
- *     必须带 --no-sandbox 并做 stderr/stdout 重定向。
- *
- * 用法：node scripts/run-electron.cjs scripts/verify-sqlite.cjs [额外参数...]
- */
-const { spawn } = require('node:child_process')
+// Only a development Electron distribution can run arbitrary verification
+// scripts. A packaged app would open its normal user profile instead.
+const { spawnSync } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
+const { tmpdir } = require('node:os')
 
 const root = path.join(__dirname, '..')
-const electronBin = path.join(root, 'node_modules', 'electron', 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron')
-
-if (!fs.existsSync(electronBin)) {
-  console.error(`找不到 Electron 可执行文件: ${electronBin}\n请先运行 pnpm install`)
+const dist = process.env.ELECTRON_OVERRIDE_DIST_PATH || path.join(root, 'node_modules', 'electron', 'dist')
+const mac = process.platform === 'darwin'
+const base = mac ? path.join(dist, 'Electron.app', 'Contents') : dist
+const electronBin = mac ? path.join(base, 'MacOS', 'Electron')
+  : path.join(base, process.platform === 'win32' ? 'electron.exe' : 'electron')
+const entry = path.join(base, mac ? 'Resources' : 'resources', 'default_app.asar')
+if (!fs.existsSync(electronBin) || !fs.existsSync(entry)) {
+  console.error(`找不到开发版 Electron 或 default_app.asar，请检查运行时目录 ${dist}`)
   process.exit(1)
 }
 
@@ -29,24 +25,19 @@ if (!target) {
 }
 
 const env = { ...process.env }
-delete env.ELECTRON_RUN_AS_NODE // ← 关键：不清掉会退化成纯 node
-
-const args = [path.resolve(root, target), '--no-sandbox', ...process.argv.slice(3)]
-const child = spawn(electronBin, args, {
-  cwd: root,
-  env,
-  stdio: ['ignore', 'pipe', 'pipe'],
-  windowsHide: true
-})
-
-let out = ''
-child.stdout.on('data', (d) => (out += d.toString()))
-child.stderr.on('data', (d) => (out += d.toString()))
-
-child.on('exit', (code) => {
-  const errLog = path.join(root, 'electron-stderr.log')
-  fs.writeFileSync(errLog, out, 'utf8')
+delete env.ELECTRON_RUN_AS_NODE
+const profile = fs.mkdtempSync(path.join(tmpdir(), 'meerkat-electron-'))
+try {
+  const args = [path.resolve(root, target), `--user-data-dir=${profile}`, '--no-sandbox', ...process.argv.slice(3)]
+  const child = spawnSync(electronBin, args, {
+    cwd: root, env, timeout: 60000, encoding: 'utf8', windowsHide: true
+  })
+  if (child.error) throw child.error
+  const out = child.stdout + child.stderr
+  fs.writeFileSync(path.join(root, 'electron-stderr.log'), out, 'utf8')
   console.log(out.trim() || '(无输出，详见 electron-stderr.log)')
-  console.log(`\n[run-electron] exit=${code}`)
-  process.exit(code ?? 1)
-})
+  console.log(`\n[run-electron] exit=${child.status}`)
+  process.exitCode = child.status ?? 1
+} finally {
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
+}

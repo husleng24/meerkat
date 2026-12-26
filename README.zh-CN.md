@@ -4,47 +4,40 @@
 
 **让你轻松看清任何领域的变化。**
 
-一个本地优先的每日简报工具：你在意哪个领域，它就只留真正变了的事，并告诉你和昨天比什么变了。
+Meerkat 是本地优先的桌面简报工具。它以五分钟扫读为目标，需要做决定时可以查官方原文、记录判断，并在周回顾里复查。
 
 ![侧栏：领域分组与主题列表](docs/assets/ui-two-level-sidebar.png)
 
-> v0.2.1 · typecheck / build 通过 · macOS 本机构建与运行，Windows 由 CI 出包
+> 查看 [v0.2.2 更新说明](docs/releases/v0.2.2.md)。[离线评测](docs/RECHECK-EVALUATION.md)检验固定样本上的行为，实际使用效果仍需[试用验证](docs/TRIAL.md)。
 
 ## 下载
 
-到 [Releases](https://github.com/husleng24/meerkat/releases) 下载安装包：
+请按设备选择 **v0.2.2** 安装包。其他版本见 [Releases](https://github.com/husleng24/meerkat/releases)。
 
 | 平台 | 文件 |
 |---|---|
-| macOS（Apple Silicon） | [Meerkat-0.2.1-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-arm64.dmg) |
-| macOS（Intel） | [Meerkat-0.2.1-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.dmg) |
-| Windows（安装版） | [Meerkat-0.2.1-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-x64.exe) |
-| Windows（便携版） | [Meerkat-0.2.1-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.1/Meerkat-0.2.1-portable.exe) |
+| macOS（Apple Silicon） | [Meerkat-0.2.2-arm64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-arm64.dmg) |
+| macOS（Intel） | [Meerkat-0.2.2-x64.dmg](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-x64.dmg) |
+| Windows（安装版） | [Meerkat-0.2.2-x64.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-x64.exe) |
+| Windows（便携版） | [Meerkat-0.2.2-portable.exe](https://github.com/husleng24/meerkat/releases/download/v0.2.2/Meerkat-0.2.2-portable.exe) |
 
-macOS 两个架构都已用 Developer ID 签名并由 Apple 公证，正常双击即可打开。
-Windows 仍未代码签名：SmartScreen 选「更多信息 → 仍要运行」即可，但发布者会显示为未知。
+两个 macOS 包均使用 Developer ID 签名并经 Apple 公证。Windows 包未签名，SmartScreen 可能显示未知发布者。请在安装前核对下载来源。
+
+**从 v0.2.1 升级**会先备份本地数据库，再将结构从 v35 升至 v37。如需降级，请先[恢复兼容的副本](docs/RECOVERY.md)，切勿直接用 v0.2.1 打开升级后的库。
 
 ## 它是什么
 
-- **本地优先的桌面简报工具**：数据、密钥、简报都在你自己机器上，没有服务端
+- **本地优先的桌面简报工具**，档案保存在本机。生成前请查看[模型与密钥](#模型与密钥)。
 - 面向每天只有 5 分钟、想知道"这个领域今天真正变了什么"的人
 - 按「领域 → 主题」组织：一个领域是一组主题，一个主题有自己的源、排程和简报
 - **AI 只是默认示例**（默认源与提示词为它调过）；领域/主题/源模型是通用的，时装、芯片、政策
   加好源后走同一套流程
 
-## 它不是什么
+## 如何使用
 
-- 不是资讯聚合器：目标是**少而准**，一期 15–24 条，宁少勿滥
-- 不是在线服务：没有账号、没有云同步
-- 不是通用阅读器：只保留标题、一句解读和原文链接，不做全文抓取
-- 不是聊天机器人：内置对话只用来问和总结今天的简报
-
-## 为什么是 Meerkat
-
-- **本地优先**：没有账号、没有遥测；密钥加密存在本机，数据就是一个 SQLite 文件，可备份可删
-- **只讲变化**：48 小时窗口 + 打分 + 跨天去重，一期 15–24 条，不是信息流
-- **领域 → 主题**：领域只在数据层分组，侧栏是扁平主题列表；新主题默认只带几个推荐源，不复制全部源
-- **不会开天窗**：没接模型出"仅聚合"版，源不健康有看板、可替换
+- **本地档案**。简报保存在本机 SQLite，本地使用无需账号。可选登录目前只验证身份，不同步数据。详见[恢复说明](docs/RECOVERY.md)。
+- **选材**。默认回看 48 小时，按评分和跨天去重筛选，目标每期 15–24 条。可按主题调整范围。
+- **依据**。可以查原文、针对简报、条目或事件提问并记录判断。没有模型密钥也能读聚合简报、跟踪产品。
 
 ## 功能
 
@@ -64,9 +57,17 @@ Windows 仍未代码签名：SmartScreen 选「更多信息 → 仍要运行」�
 
 ![加源时选归属主题](docs/assets/ui-source-topic-picker.png)
 
-### 和昨天比
+### 与上期对比
 
-报头下方给出 `新增 / 有进展 / 没再提` 三个数，点开可看具体是哪几条。
+「上期未列出 / 再次提及 / 本期未列出」按相同链接或相似标题对照两期清单。标题和链接同时改变时可能漏配。确认事件是否有新进展还需核对来源。
+
+### 从产品发布到决定是否重测
+
+1. 首份简报下方或「跟踪」页点「跟踪产品」。选择 Claude Code 或 Codex CLI 和一个主题，预览官方来源、检查范围与频率，确认后随主题采集。
+2. 「今日」按正式发布时间提示最新一版，展开同批其他版本可看原文。在「跟踪 → 复核与记录」填写在用版本，还能单独列出本地可查的更高数字版本。
+3. 默认仅合并版本。Claude Code 可核对 MCP 服务器技能或事件订阅是否已正式开放。自填部署环境和重测条件须手工核实。证据不足时查看最近完整检查并「重新检查主题」。个人条件不改变发版提醒频率。
+4. 有官方依据后可记录「安排重测」「继续等」或「无需处理」及原因。「标为已看」只清掉这条待看提示。处置不会触发实际测试或升级。已看、同批展示或用于决策的版本发生明确更正时仍会单独提示。
+5. 展开「复制公开说明」先看预览。默认只复制公开材料和核对提示，勾选后才附上上次处置与私人判断。复制只写入剪贴板。更多场景见[跟踪说明](docs/WATCH.md)。
 
 ### 搜索、历史简报与阅读状态
 
@@ -124,9 +125,7 @@ FTS5 全文检索（支持板块、源、时间筛选、高亮、排序）；历
 
 ### 决策笔记与周回顾
 
-在任意一条简报内容下可以写一句本地判断：这件事会改变什么、我准备做什么、什么信号说明我判断错了。
-「周回顾」汇总过去 7 天的判断、跟踪进展、简报期数和无新条目的期数。
-判断只存在本机 SQLite。
+在简报条目下写下影响、下一步或可能推翻判断的信号。「周回顾」按北京时间汇总含今天在内七天的内容和事件判断、简报期数、无新增期数、跟踪进展及产品处置。可回看当时的条件、原文、更正和当前待核事项，返回跟踪继续复核。
 
 ### 账号与登录
 
@@ -136,14 +135,21 @@ FTS5 全文检索（支持板块、源、时间筛选、高亮、排序）；历
 
 ### 每日推送与邮件
 
-设置页可以把每日简报推到飞书、Slack、Discord 或通用 webhook。有新增时发送速览，空稿会区分
-「本期简报没有新条目」和覆盖不全。Webhook 地址只在本机 SQLite。也可以配置自己的 SMTP 把同样的
-摘要发到邮箱；SMTP 密码走系统加密，不回传给界面。
+启用 Webhook 或 SMTP 后，定时简报按渠道发送主题名、日期、速览（可能含来源链接）或覆盖情况。建议使用 HTTPS，明文 HTTP 会暴露地址和摘要。
+
+从「今日 → 查看交付记录」或「设置 → 每日推送 → 定时简报交付记录」查看结果。每个主题每个渠道保留最近 90 期，手动生成和测试发送不计入。外发失败不影响已保存的简报和另一渠道。
+
+- 在「待处理」筛选中，待发送可点「发送原期」，明确失败可点「补发」。只发送所选渠道的原期摘要。原渠道停用或目标变更时会阻止补发。
+- Webhook 请求限时 15 秒，SMTP 单次发送最长 45 秒。超时或中断后若显示「结果未知」，先查收件端，确认可能重复后再点「核对后补发」。已接受表示渠道返回了回执，实际送达仍需查收。
+
+Webhook 地址经系统加密后存入 SQLite，设置页只显示指纹。留空保留原地址，填新地址可替换，也可明确清除。旧版明文在密文回读解密一致后才清除。迁移失败时暂停发送，解锁系统密钥后可重新读取配置。旧备份可能含明文，请勿外传，必要时更换机器人地址。
+
+SMTP 仅接受单个收件人邮箱，请勿附带姓名。勾选直接 TLS 时从连接开始加密，否则要求服务器支持 STARTTLS。密码单独加密保存。更换主机、用户名或[恢复副本](docs/RECOVERY.md)后密码版本不匹配时，请重新填写密码。
 
 ### 手机阅读
 
 今日简报页的「手机阅读」会启动一个临时局域网 HTTP 服务，带随机 token 和移动端适配的简报快照。
-手机和电脑在同一 Wi-Fi 时打开链接即可；30 分钟后自动失效，点「停止」也会立即关闭。不上传任何内容。
+能连接本机且持有链接的人可通过明文 HTTP 查看该期快照。只在可信网络使用，30 分钟后自动失效，点「停止」也会立即关闭。
 
 ### 实体
 
@@ -177,10 +183,7 @@ FTS5 全文检索（支持板块、源、时间筛选、高亮、排序）；历
 失败后约 1 小时重试）。有新版本时**左侧导航栏底部**出现一个带红点的下载图标；点开是一张紧凑的
 更新卡片，含版本号、更新说明预览和匹配当前设备及架构的安装包；找不到匹配包时打开 Release 页。
 
-点「下载安装包」会直接打开对应的 dmg / exe（仍由系统浏览器下载），应用内不会自动安装或替换。
-macOS 两个包已签名并公证；Windows 安装包仍未签名。安装前退出 Meerkat：macOS 打开 dmg 把应用拖进
-「应用程序」，Windows 运行安装包并在 SmartScreen 选「更多信息 → 仍要运行」。数据会自动迁移。
-设置 →「关于」可以手动检查并展开完整说明。
+点「下载安装包」通过系统浏览器下载。升级前从托盘退出 Meerkat，再手动安装。签名及平台验收情况以相应版本的发布记录为准。在「设置 → 关于」可手动检查并展开完整说明。
 
 ### 导出
 
@@ -190,7 +193,7 @@ Markdown / HTML / PDF / 复制富文本，落在 `文档/Meerkat/`。
 
 ### 环境
 
-- Node 20+、pnpm 11
+- 建议与 CI 一致，使用 Node 24 和 `package.json` 指定的 pnpm 11
 - macOS 或 Windows；原生模块首次安装时编译（better-sqlite3）
 
 ```bash
@@ -222,7 +225,7 @@ pnpm brief search "LangChain"
 
 ### 首次启动
 
-首启引导只有一屏：选方向 → 立即生成第一份简报（约 1–2 分钟）。
+首启在一屏内选择一个方向，查看来源预览和密钥说明，然后点「生成第一份简报」或跳过。
 缺失的主题会自动建出来并挂上推荐源；已有数据的库不会出现引导。
 运行态会显示逐源进度；没接模型时，今日页会给一次「去设置接模型」的提示。
 之后每天按排程自动跑；也可以在报头点「更新」手动触发。
@@ -249,24 +252,33 @@ pnpm brief search "LangChain"
 ### 排程与手动运行
 
 每个主题默认 08:30；错过会在 **6 小时内**补跑一次。设置页可改时间、
-关掉定时、立即采集或取消。托盘菜单显示下次运行时间，跑完弹通知。
+关掉定时、立即采集或取消。托盘菜单显示下次运行时间。
+
+普通来源 HTTP 请求每次尝试默认限时 25 秒，模型请求每次限时 180 秒，包括读取正文。整轮可能包含多个请求或重试。模型超时或正文卡缺少有效引用时保留已有简报，当天无旧稿时只生成本地预览，不外发。单个主题失败后继续其他主题，主动取消会停止本轮后续主题。
 
 ### 模型与密钥
 
 - 供应商：DeepSeek、OpenAI、Anthropic（前两家走 OpenAI 兼容协议，Anthropic 走 Messages）
 - 密钥按供应商分别加密保存在 `userData`（`secret.bin` / `secret-<provider>.bin`），
   也可以走环境变量 `DEEPSEEK_API_KEY` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`
-- 支持从本机 DeepSeek Harness 的凭据文件一键导入
+- 每家先读加密文件，再读环境变量。DeepSeek 最后还会自动读取 `~/.dsh/.credentials.yaml`，无需手动导入。清除本机密钥后，其他来源仍可能生效。
 - 成稿优先 DeepSeek → OpenAI → Anthropic；设置里可以覆盖某家的模型 id（模型下线不用改代码）
+
+采集会访问所选来源，检查更新会访问 GitHub。检测到可用密钥时，首份简报也可能自动向模型服务发送主题、提示词、候选标题、摘要、链接、来源、时间和评分。提问会发送问题、近期对话和相关内容，**事件问答还会发送该事件的个人判断**。解读视频、梳理时间线和核对引用可能发送字幕、相关报道或引用片段。没有账号和可用密钥也能采集、阅读聚合简报、写判断和回顾。
+
+反馈与诊断文件仅在本机生成，反馈需勾选后才附诊断摘要。自动脱敏主要针对已知格式，分享前请自行核对文字、名称和日志。
 
 ### 数据在哪
 
 | 内容 | 位置 |
 |---|---|
 | 数据库 | `app.getPath('userData')/meerkat.db`（macOS `~/Library/Application Support/Meerkat`；Windows `%APPDATA%\Meerkat`） |
-| 密钥 | 同目录下的加密文件 |
-| 日志 | 同目录 `logs/main.log` |
+| 升级前副本 | 同目录 `meerkat.db.backups/` |
+| 凭据 | 模型密钥和 SMTP 密码分别加密存文件，Webhook 地址加密存入数据库 |
+| 日志 | 同目录 `logs/main-YYYY-MM-DD.log` |
 | 导出 | `文档/Meerkat/` |
+
+仅在已有数据库需要升级结构时自动生成经校验的副本，最多保留最近三份。备份失败会停止升级。恢复前从托盘退出并保留整个数据目录，切勿混用不同副本的数据库和 WAL 文件。恢复会回到备份时刻，请先离线核对近期判断和发送记录，再联网。详见[恢复步骤](docs/RECOVERY.md)。
 
 ## 架构
 
@@ -288,9 +300,9 @@ renderer (React)  ──IPC──▶  main（Electron 组装）
 | main | `src/main` | Electron 组装、IPC、排程、托盘、导出、密钥 |
 | renderer | `src/renderer` | React 界面，只通过 `window.meerkat` 访问主进程 |
 
-**数据模型（schema v5）**：`sources` / `topics` / `topic_sources` / `domains` / `items` /
+**主要数据表**包括 `sources` / `topics` / `topic_sources` / `domains` / `items` /
 `briefs` / `brief_items` / `domain_briefs` / `item_flags` / `chat_threads` / `chat_messages` /
-`runs` / `settings`，迁移按 `PRAGMA user_version` 递增，只增不改。
+`runs` / `settings` 等。[迁移定义](src/adapters/store-sqlite/schema.ts)决定支持的 `PRAGMA user_version`。
 
 **IPC 约定**：入参一律在边界用 zod 校验；长任务走事件推送进度；handler 返回 Result 形状，
 不把异常抛给渲染层。仓储接口全部同步（better-sqlite3 本身同步）。
@@ -301,8 +313,9 @@ renderer (React)  ──IPC──▶  main（Electron 组装）
 |---|---|
 | 测试 | `pnpm test` 覆盖单元测试、界面交互、本地 HTTP 和脚本验收 |
 | 类型 | `pnpm typecheck` 检查主进程、渲染进程和测试代码 |
-| 构建 | `pnpm build` 通过；`pnpm dist` 产出 Windows 安装包 |
-| 真机验收 | 每条功能都截图核对过，记录见 [docs/VERIFICATION-RESULT.md](docs/VERIFICATION-RESULT.md) |
+| 构建 | `pnpm build` 构建应用，`pnpm dist` 用于 Windows 打包 |
+| 跟踪与复核 | [固定样本与回放](docs/RECHECK-EVALUATION.md)覆盖同批多版、适用范围、更正和重复检查 |
+| 真机验收 | 按版本和平台查阅[验收记录](docs/VERIFICATION-RESULT.md)及[安装检查要求](docs/RELEASE.md) |
 
 常用命令：`pnpm dev` / `pnpm test` / `pnpm typecheck` / `pnpm build` / `pnpm dist` /
 `pnpm brief`（终端读取/导出简报）/ `pnpm run-once`（采集一次）/ `pnpm compose-once`（成稿一次）/

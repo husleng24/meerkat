@@ -29,17 +29,16 @@ export function dshCredentialsPath(): string {
   return join(homedir(), '.dsh', '.credentials.yaml')
 }
 
-/** 读加密存储；文件不存在或解不开都返回 undefined */
-function readStored(id: ProviderId): string | undefined {
+// On macOS even probing safeStorage can request Keychain authorization.
+// Do not touch it just to display empty settings.
+function readStored(id: ProviderId): { key?: string; canEncrypt?: boolean } {
   try {
     const p = secretPath(id)
-    if (!existsSync(p)) return undefined
-    if (!safeStorage.isEncryptionAvailable()) return undefined
-    const buf = readFileSync(p)
-    const text = safeStorage.decryptString(buf)
-    return text.trim() || undefined
+    if (!existsSync(p)) return {}
+    if (!safeStorage.isEncryptionAvailable()) return { canEncrypt: false }
+    return { key: safeStorage.decryptString(readFileSync(p)).trim(), canEncrypt: true }
   } catch {
-    return undefined
+    return { canEncrypt: false }
   }
 }
 
@@ -50,8 +49,8 @@ export interface KeyStatus {
   source: KeySource
   sourceLabel: string
   masked: string
-  /** 加密是否可用：不可用时不能保存，只能靠环境变量 */
-  canEncrypt: boolean
+  /** Absent until a stored key requires access to the system keychain. */
+  canEncrypt?: boolean
   /** 只有 DeepSeek 有 DSH 凭据可导入 */
   dshAvailable: boolean
 }
@@ -69,7 +68,7 @@ function readDsh(): string | undefined {
 export function keyStatus(providerId: ProviderId = 'deepseek'): KeyStatus {
   const meta = providerMeta(providerId) ?? providerMeta('deepseek')!
   const id = meta.id
-  const stored = readStored(id)
+  const { key: stored, canEncrypt } = readStored(id)
   const env = process.env[meta.envVar]?.trim()
   const dshAvailable = id === 'deepseek' && existsSync(dshCredentialsPath())
 
@@ -96,7 +95,7 @@ export function keyStatus(providerId: ProviderId = 'deepseek'): KeyStatus {
     source,
     sourceLabel: source === 'env' ? `来自环境变量 ${meta.envVar}` : KEY_SOURCE_LABEL[source],
     masked: key ? maskKey(key) : '',
-    canEncrypt: safeStorage.isEncryptionAvailable(),
+    canEncrypt,
     dshAvailable
   }
 }
@@ -104,7 +103,7 @@ export function keyStatus(providerId: ProviderId = 'deepseek'): KeyStatus {
 /** 取实际使用的 key（不给 provider 时是 DeepSeek：成稿链路一直是 DeepSeek） */
 export function getApiKey(providerId: ProviderId = 'deepseek'): { key: string; source: KeySource } {
   const meta = providerMeta(providerId) ?? providerMeta('deepseek')!
-  const stored = readStored(meta.id)
+  const stored = readStored(meta.id).key
   if (stored) return { key: stored, source: 'store' }
   const env = process.env[meta.envVar]?.trim()
   if (env) return { key: env, source: 'env' }
@@ -129,8 +128,8 @@ export function setApiKey(providerId: ProviderId, raw: string): { ok: boolean; e
     mkdirSync(app.getPath('userData'), { recursive: true })
     writeFileSync(secretPath(meta.id), safeStorage.encryptString(key))
     return { ok: true }
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  } catch {
+    return { ok: false, error: '无法保存模型密钥，请检查系统加密和本机存储。' }
   }
 }
 

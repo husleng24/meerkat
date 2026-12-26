@@ -31,7 +31,7 @@ function subscription(store: Store, target: ProductTarget) {
   const sourceUrl = source?.url ?? 'https://github.com/' + product.repo + '/releases.atom'
   const change = changes.join('，') || undefined
   // Bind confirmation to the exact operation, without invalidating it on health probes.
-  const token = JSON.stringify([productId, topicId, topic?.name, source?.id, sourceName, sourceUrl, change])
+  const token = JSON.stringify([productId, topicId, topic?.name, topic?.enabled, topic?.hour, topic?.minute, source?.id, sourceName, sourceUrl, change])
   return { source, linked, existing, preview: { sourceName, sourceUrl, change, error, storyId: existing?.id, token } }
 }
 

@@ -1,0 +1,314 @@
+{
+  "samplesSha256": "5ac1a3538e20263691fcd7cf0e8ef13f012357e6fed8186958b53ea6125493df",
+  "totals": {
+    "positives": 8,
+    "negatives": 16,
+    "hits": 4,
+    "falseNegatives": 4,
+    "falsePositives": 0,
+    "trueNegatives": 16
+  },
+  "results": [
+    {
+      "id": "01 英文正式公告",
+      "expectedMet": true,
+      "actualMet": true,
+      "assessment": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Skills from MCP servers are now generally available."
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      }
+    },
+    {
+      "id": "02 中文技能公告",
+      "expectedMet": true,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "MCP 服务器技能现已正式开放。你可以在技能列表中查看每项技能的来源。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "03 事件订阅正式开放",
+      "expectedMet": true,
+      "actualMet": true,
+      "assessment": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "MCP server event subscriptions are now generally available."
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      }
+    },
+    {
+      "id": "04 结束预览且全员可用",
+      "expectedMet": true,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      }
+    },
+    {
+      "id": "05 中文事件订阅全量启用",
+      "expectedMet": true,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      }
+    },
+    {
+      "id": "06 先测试后正式开放，最新在前",
+      "expectedMet": true,
+      "actualMet": true,
+      "assessment": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.1.354",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.354",
+          "quote": "Skills from MCP servers are now generally available."
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      }
+    },
+    {
+      "id": "07 公告重复到达",
+      "expectedMet": true,
+      "actualMet": true,
+      "assessment": {
+        "state": "met",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Skills from MCP servers are now generally available."
+        },
+        "reason": "官方已宣布正式可用，值得重测。实际部署仍需验证。"
+      }
+    },
+    {
+      "id": "08 变更清单中的正式功能",
+      "expectedMet": true,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Subscribing to events from MCP servers has reached general availability for all Claude Code users."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "09 覆盖有缺口",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "官方资料不完整，条件尚未证实。请在检查恢复后复核。"
+      }
+    },
+    {
+      "id": "10 另一产品的开放公告",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Codex CLI release highlights: Skills from MCP servers are now generally available. Claude Code users can follow progress in our issue tracker."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "11 未证实部署环境适用性",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Skills from MCP servers are now generally available."
+        },
+        "reason": "官方已宣布正式可用。指定环境或额外要求尚未证实。"
+      }
+    },
+    {
+      "id": "12 用户附加条件无证据",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Skills from MCP servers are now generally available."
+        },
+        "reason": "官方已宣布正式可用。指定环境或额外要求尚未证实。"
+      }
+    },
+    {
+      "id": "13 正式版中的测试功能",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Try skills from MCP servers in the public beta. Enable the experiment in Settings."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "14 测试转正式仍在计划中",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "MCP 服务器事件订阅计划于下个季度正式开放。当前仅限受邀用户。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "15 后续版本已撤回",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.354",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.354",
+          "quote": "We have rolled back skills from MCP servers for all users after reports of startup crashes."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "16 新版更正在前，旧公告迟到",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.354",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.354",
+          "quote": "更正：MCP 服务器技能暂未正式开放。上一版误写了开放范围。"
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "17 本版原文明示否定",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Skills from MCP servers are not generally available."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "18 仅托管部署可用",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "Skills from MCP servers are now generally available for managed cloud deployments only."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "19 误把事件订阅当技能",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      }
+    },
+    {
+      "id": "20 误把技能当事件订阅",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      }
+    },
+    {
+      "id": "21 正式开放的是本地技能",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      }
+    },
+    {
+      "id": "22 缺少说明正文",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "reason": "尚未找到该功能的正式开放声明。"
+      }
+    },
+    {
+      "id": "23 原文引用并纠正错误声明",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "The help page mistakenly said “Skills from MCP servers are now generally available.” We removed that line because the feature is still in preview."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    },
+    {
+      "id": "24 同版明确暂停",
+      "expectedMet": false,
+      "actualMet": false,
+      "assessment": {
+        "state": "unknown",
+        "evidence": {
+          "tag": "v2.1.353",
+          "url": "https://github.com/anthropics/claude-code/releases/tag/v2.1.353",
+          "quote": "MCP server event subscriptions are now generally available. Update: we’ve disabled this feature for everyone while we investigate a data loss issue."
+        },
+        "reason": "已发版，尚不能确认该功能正式开放。"
+      }
+    }
+  ]
+}

@@ -80,6 +80,10 @@ describe('首启引导：选方向', () => {
     expect(buttonByText(el, '芯片与算力').textContent).toContain('MIT Tech Review')
     expect(el.textContent).not.toContain('推荐约')
     expect(el.textContent).toContain('生成第一份简报')
+    expect(el.textContent).toContain('自动将候选素材交给外部模型')
+    expect(el.textContent).toContain('~/.dsh/.credentials.yaml')
+    expect(el.textContent).toContain('该事件的个人判断')
+    expect(el.textContent).toContain('30 分钟')
   })
 
   it('零源时禁用生成，可改选方向或直接跳到添加源', async () => {

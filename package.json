@@ -1,6 +1,6 @@
 {
     "name": "meerkat",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "license": "MIT",
     "main": "out/main/index.js",
     "private": true,
@@ -21,7 +21,7 @@
         "compose-once": "tsx scripts/compose-once.ts",
         "dist": "electron-vite build && electron-builder --win --config electron-builder.yml",
         "dist:dir": "electron-vite build && electron-builder --win --dir --config electron-builder.yml",
-        "verify:packaged": "node scripts/run-electron.cjs scripts/verify-packaged.cjs",
+        "verify:packaged": "node scripts/verify-packaged.cjs",
         "verify:app": "electron . --verify --no-sandbox",
         "verify:node": "tsx scripts/selfcheck.ts",
         "e2e": "tsx scripts/e2e.ts"

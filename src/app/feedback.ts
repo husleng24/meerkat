@@ -13,7 +13,7 @@
 
 export type FeedbackCategory = 'bug' | 'idea' | 'source' | 'other'
 
-import type { DiagnosticBundle } from './diagnostic'
+import { redact, type DiagnosticBundle } from './diagnostic'
 import { DRAFT_FAILURE_LABEL } from '../core/domain/types'
 
 export const CATEGORY_LABEL: Record<FeedbackCategory, string> = {
@@ -61,10 +61,11 @@ function oneLine(s: string): string {
 }
 
 export function buildFeedback(input: FeedbackInput): BuildResult {
-  const message = input.message.trim()
-  if (message.length === 0) return { ok: false, error: '请先写一句问题描述' }
-  if (message.length > MAX_MESSAGE) return { ok: false, error: `描述过长（最多 ${MAX_MESSAGE} 字）` }
+  const raw = input.message.trim()
+  if (raw.length === 0) return { ok: false, error: '请先写一句问题描述' }
+  if (raw.length > MAX_MESSAGE) return { ok: false, error: `描述过长（最多 ${MAX_MESSAGE} 字）` }
 
+  const message = redact(raw)
   const tag = CATEGORY_TAG[input.category] ?? '[Other]'
   const short = oneLine(message).slice(0, 60)
   const title = `${tag} ${short}`
@@ -87,7 +88,7 @@ export function buildFeedback(input: FeedbackInput): BuildResult {
     lines.push('### 诊断信息（已脱敏：密钥/邮箱/用户名已打码）')
     lines.push('')
     lines.push('```')
-    lines.push(input.diagnostics.trim())
+    lines.push(redact(input.diagnostics.trim()))
     lines.push('```')
     lines.push('')
   } else {

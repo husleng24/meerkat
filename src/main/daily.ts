@@ -23,15 +23,18 @@ import { runCollect, COLLECT_DEFAULTS, type CollectProgress, type CollectResult 
 import { filterAlreadyBriefed } from '../app/brief-selection'
 import { preparePublication, type Publication } from '../app/brief-save'
 import { RunCancelledError, isAbortError } from '../app/run-cancel'
-import { log } from './log'
-import { runStoriesAfterCollect } from './story-runner'
-import { StoryRefreshFailure } from '../app/story-tracking'
+import { refreshStories, StoryRefreshFailure, type StoryBatch } from '../app/story-tracking'
 import { promptTextForTopic } from '../app/prompt-profile'
 import { applySelectionPolicy, resolveSelectionPolicy } from '../app/selection-policy'
 import type { Store } from '../core/ports/store'
 import type { SelectionPolicy, Topic } from '../core/domain/types'
 
 export interface DailyDeps {
+  /** The CLI refreshes the same watches without desktop notifications or file logs. */
+  refreshWatches?: (store: Store, batch: StoryBatch) => void
+  log?: typeof import('./log').log
+  /** Synchronous scheduler writes must commit with the published brief. */
+  onPublished?: (publication: Publication) => void
   /** Observations are committed independently of subsequent publication. */
   onSourcesUpdated?: () => void
   /** 成稿用哪家供应商；null = 没配任何 key，简报会降级成"仅聚合" */
@@ -91,7 +94,7 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
   )
   deps.onSourcesUpdated?.()
   if (opts.signal?.aborted) throw new RunCancelledError('collect')
-  log(
+  deps.log?.(
     'info',
     `采集完成：${collect.nOk}/${collect.nSources} 源 · ${collect.nRaw} 原始 → ${collect.nKept} 条 · ${(collect.elapsedMs / 1000).toFixed(1)}s`
   )
@@ -100,13 +103,14 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
   const batch = {
     topicId: topic.id, now, observedAt: collect.observedAt, itemIds: collect.itemIds, sourceStats: collect.sourceStats
   }
+  const refresh = deps.refreshWatches ?? refreshStories
   // A failed transaction leaves its cursor untouched. A single replay skips committed watches.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      runStoriesAfterCollect(store, batch)
+      refresh(store, batch)
       break
     } catch (e) {
-      log('warn', `刷新跟踪失败：${e instanceof Error ? e.message : String(e)}`)
+      deps.log?.('warn', `刷新跟踪失败：${e instanceof Error ? e.message : String(e)}`)
       if (!(e instanceof StoryRefreshFailure)) break
     }
   }
@@ -142,7 +146,7 @@ export async function recomposeDaily(
   opts: { topicId: string; now?: number; signal?: AbortSignal }
 ): Promise<RecomposeOutcome> {
   const input = prepareRecompose(store, opts)
-  log('info', `重新成稿：复用 ${input.materials.items.length} 条素材（不重新抓取）`)
+  deps.log?.('info', `重新成稿：复用 ${input.materials.items.length} 条素材（不重新抓取）`)
   const edition = await finishBrief(store, deps, input)
   return { kind: 'recompose', reuse: input.materials, ...edition }
 }
@@ -263,19 +267,23 @@ async function finishBrief(store: Store, deps: DailyDeps, input: FinishInput): P
     ...coverageOf(materials)
   })
   if (plan.kept) {
-    log('info', `未写入简报：${plan.kept.notice}`)
+    deps.log?.('info', `未写入简报：${plan.kept.notice}`)
     return { ...run, ...plan.kept, degraded: false, linkCheck: { good: 0, total: 0, rate: 0 } }
   }
 
   const { out } = await composePrepared(store, deps, input)
   if (input.signal?.aborted) throw new RunCancelledError('compose')
-  const publication = plan.publish(out)
+  const publication = store.transaction(() => {
+    const saved = plan.publish(out)
+    deps.onPublished?.(saved)
+    return saved
+  })
   const { good, total, rate } = out.linkCheck
-  log(
+  deps.log?.(
     'info',
     `简报生成：${out.rejection ?? out.model} · ${out.markdown.length} 字符 · 链接校验 ${good}/${total}` +
       (out.issues.length > 0 ? ` · 结构问题：${out.issues.join('；')}` : '')
   )
-  if (!publication.save.write) log('warn', `未写入简报：${publication.notice}`)
+  if (!publication.save.write) deps.log?.('warn', `未写入简报：${publication.notice}`)
   return { ...run, ...publication, degraded: out.degraded, linkCheck: { good, total, rate } }
 }

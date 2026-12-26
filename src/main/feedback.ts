@@ -5,6 +5,8 @@
  * 一个点了没反应的提交按钮比没有按钮更糟。
  */
 import { app, clipboard, shell } from 'electron'
+import { homedir } from 'node:os'
+import { redactPath } from '../app/diagnostic'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { buildFeedback, compactDiagnostics, issueUrl, FEEDBACK_REPO, type FeedbackCategory } from '../app/feedback'
@@ -29,7 +31,7 @@ export interface ComposeOutput {
 export function composeFeedback(store: Store, input: ComposeInput): ComposeOutput {
   const result = buildFeedback({
     category: input.category,
-    message: input.message,
+    message: redactPath(input.message, homedir()),
     appVersion: app.getVersion(),
     platform: `${process.platform} ${process.arch}`,
     ...(input.includeDiagnostics
@@ -53,7 +55,7 @@ export function saveFeedback(title: string, body: string): { ok: boolean; path?:
     mkdirSync(dir, { recursive: true })
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
     const file = join(dir, `反馈-${stamp}.md`)
-    writeFileSync(file, `# ${title}\n\n${body}\n`, 'utf8')
+    writeFileSync(file, redactPath(`# ${title}\n\n${body}\n`, homedir()), 'utf8')
     shell.showItemInFolder(file)
     log('info', `反馈材料已保存：${file}`)
     return { ok: true, path: file }
@@ -64,7 +66,7 @@ export function saveFeedback(title: string, body: string): { ok: boolean; path?:
 
 export function copyFeedback(text: string): { ok: boolean; error?: string } {
   try {
-    clipboard.writeText(text)
+    clipboard.writeText(redactPath(text, homedir()))
     return { ok: true }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }

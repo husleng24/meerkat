@@ -1,14 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import {
   buildPushPayload,
   buildPushText,
   detectPlatform,
-  deliverBriefPush,
   readPushConfig,
   savePushConfig,
   sendPush
 } from '../src/main/push'
+
+import { enqueueEdition, dispatchDelivery } from '../src/main/delivery'
+
+vi.mock('electron', () => ({ safeStorage: {
+  isEncryptionAvailable: () => true,
+  encryptString: (s: string) => Buffer.from(s),
+  decryptString: (s: Buffer) => s.toString()
+} }))
 
 describe('推送', () => {
   it('按域名识别平台', () => {
@@ -64,7 +71,14 @@ describe('推送', () => {
 
   it('未启用时定时推送直接跳过', async () => {
     const store = createMemoryStore()
-    expect(await deliverBriefPush(store, 'AI', '2026-11-19', '# x', { noChange: false })).toEqual({ ok: false, skipped: true })
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const [push] = enqueueEdition(store, store.topics.get('ai')!, 'revision',
+      { date: '2026-11-19', markdown: '# x' }, { noChange: false })
+    expect(push.state).toBe('skipped')
+    expect((await dispatchDelivery(store, push.id)).ok).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
     store.close()
   })
 })

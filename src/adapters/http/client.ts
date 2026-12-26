@@ -2,7 +2,10 @@
  * checks explicitly reject redirects to avoid silently changing the source. */
 import { Agent, fetch } from 'undici'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { readBoundedText, ResponseTooLarge } from './response'
 
+// Use the same ceiling as a full GitHub Releases page, including asset metadata.
+const SOURCE_MAX_BYTES = 12 * 1024 * 1024
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
@@ -49,7 +52,7 @@ const insecureAgent = new Agent({ connect: { rejectUnauthorized: false } })
 export async function httpGet(url: string, opts: HttpOptions = {}): Promise<HttpResponse> {
   const timeoutMs = opts.timeoutMs ?? 25_000
   const retries = opts.retries ?? 2
-  let lastError = 'unknown'
+  let lastError = '来源连接失败'
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     opts.signal?.throwIfAborted()
@@ -58,6 +61,7 @@ export async function httpGet(url: string, opts: HttpOptions = {}): Promise<Http
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout
     let delay = 1500 * (attempt + 1)
     try {
+      signal.throwIfAborted()
       const res = await fetch(url, {
         method: 'GET',
         redirect: opts.redirect ?? 'follow',
@@ -77,35 +81,28 @@ export async function httpGet(url: string, opts: HttpOptions = {}): Promise<Http
       }
       if (!res.ok) {
         await res.body?.cancel()
-        throw new Error(`HTTP ${res.status} ${url}`)
+        lastError = `HTTP ${res.status}`
+      } else {
+        const body = await readBoundedText(res.body, opts.maxBytes ?? SOURCE_MAX_BYTES)
+        signal.throwIfAborted()
+        const link = res.headers.get('link')
+        return { status: res.status, body, contentType: res.headers.get('content-type') ?? '', ...(link && { link }) }
       }
-
-      const body = opts.maxBytes === undefined ? await res.text() : await boundedText(res, opts.maxBytes)
-      const link = res.headers.get('link')
-      return { status: res.status, body, contentType: res.headers.get('content-type') ?? '', ...(link && { link }) }
     } catch (e) {
       opts.signal?.throwIfAborted()
-      lastError = e instanceof Error ? e.message : String(e)
-      if (attempt < retries) await sleep(delay, undefined, { signal: opts.signal })
+      if (e instanceof ResponseTooLarge) throw e
+      lastError = timeout.aborted ? '来源请求超时' : '来源连接失败'
     }
+    if (attempt < retries) await sleep(delay, undefined, { signal: opts.signal })
   }
   throw new Error(lastError)
 }
 
-async function boundedText(response: Awaited<ReturnType<typeof fetch>>, maxBytes: number): Promise<string> {
-  if (!response.body) return ''
-  const decoder = new TextDecoder()
-  let text = ''
-  let size = 0
-  for await (const chunk of response.body) {
-    size += chunk.byteLength
-    if (size > maxBytes) throw new Error('响应内容超出大小限制')
-    text += decoder.decode(chunk, { stream: true })
-  }
-  return text + decoder.decode()
-}
-
 export async function httpGetJson<T>(url: string, opts: HttpOptions = {}): Promise<T> {
   const res = await httpGet(url, { ...opts, headers: { accept: 'application/json', ...opts.headers } })
-  return JSON.parse(res.body) as T
+  try {
+    return JSON.parse(res.body) as T
+  } catch {
+    throw new Error('来源响应不是有效 JSON')
+  }
 }

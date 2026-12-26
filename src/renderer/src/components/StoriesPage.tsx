@@ -8,6 +8,7 @@ import type { Source } from '../../../core/domain/types'
 import { WatchControl } from './WatchControl'
 import { TopicName } from '../lib/useTopics'
 import { PRODUCTS } from '../../../core/domain/product'
+import { ProductRecheck } from './ProductRecheck'
 import { NewProductTracking, ProductHistory } from './ProductTracking'
 
 interface Props {
@@ -284,6 +285,7 @@ export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], act
               <PendingUpdates story={s} />
               {recent && !pendingKeys.has(storyUpdateKey(recent)) && <StoryUpdateView update={recent} />}
               {s.hasEarlier && <EarlierUpdates id={s.id} pendingKeys={pendingKeys} />}
+              {product && <ProductRecheck story={s} />}
               {product && expanded && <ProductHistory id={s.id} />}
             </div>
           </li>

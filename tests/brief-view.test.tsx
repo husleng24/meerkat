@@ -97,6 +97,13 @@ describe('BriefView 键盘模型', () => {
     expect(container.querySelectorAll('article')).toHaveLength(3)
   })
 
+  it('正文引用和速览综合说明分开统计', async () => {
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label$="来源与引用"]')!
+    await act(async () => button.click())
+    expect(container.textContent).toContain('正文引用覆盖 100% · 3/3 句')
+    expect(container.textContent).toContain('速览 1 条，未逐条绑定来源')
+  })
+
   it('s 收藏当前条目', async () => {
     await key('s')
     expect(calls).toEqual([['id-s0-i0', 'isSaved']])

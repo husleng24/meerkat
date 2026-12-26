@@ -85,3 +85,12 @@ it('已经支持与已支持只产生一次反证提醒', () => {
   expect(collect('Orbit 自托管版已经支持 SAML 登录').updates).toMatchObject([{ kind: 'counter' }])
   expect(collect('Orbit 自托管版已支持 SAML 登录').updates).toEqual([])
 })
+
+it.each(['May', 'June'])('英文日期 %s 12 不会掩盖发布，带日期的推测仍不能提前报告', month => {
+  const collect = follow('Orbit plans SAML support', { mode: 'progress' })
+  expect(collect('Orbit may support SAML').updates).toEqual([])
+  expect(collect('Orbit may announce it now supports SAML on May 12').updates).toEqual([])
+  const title = 'Orbit now supports SAML as of ' + month + ' 12'
+  expect(collect(title).updates).toMatchObject([{ kind: 'progress' }])
+  expect(collect(title).updates).toEqual([])
+})

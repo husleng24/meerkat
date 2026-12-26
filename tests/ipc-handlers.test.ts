@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BrowserWindow, dialog } from 'electron'
+import { BrowserWindow, dialog, safeStorage } from 'electron'
 import Database from 'better-sqlite3'
 import { LATEST_VERSION } from '../src/adapters/store-sqlite/schema'
 import { MAX_TOPIC_SOURCES } from '../src/app/topics'
@@ -77,7 +77,11 @@ vi.mock('electron', () => {
       showOpenDialog: async () => ({ canceled: true, filePaths: [] })
     },
     screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1280, height: 800 } }) },
-    safeStorage: { isEncryptionAvailable: () => false }
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: (s: string) => Buffer.from(s),
+      decryptString: (s: Buffer) => s.toString()
+    }
   }
 })
 
@@ -1871,4 +1875,78 @@ describe('事件合并与撤销', () => {
       write.mockRestore()
     }
   })
+})
+
+it('Webhook 接口只读指纹，保存状态不回传地址，旧测试回执不覆盖新配置', async () => {
+  const url = 'https://hooks.slack.com/services/IPC_MARKER?token=TOKEN_MARKER'
+  const config = { enabled: true, platform: 'slack', webhookUrl: url }
+  const encryption = vi.spyOn(safeStorage, 'isEncryptionAvailable')
+  const delayed = Promise.withResolvers<Response>()
+  const request = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(delayed.promise)
+    .mockResolvedValueOnce(new Response('SERVER_MARKER', { status: 403 }))
+  try {
+    expect(call('push:set', config)).toMatchObject({ ok: false })
+    expect(call('push:get')).toMatchObject({ enabled: false, hasWebhook: false })
+    encryption.mockReturnValue(true)
+    expect(call('push:set', config)).toEqual({ ok: true })
+    const state = call('push:get')
+    expect(state).toMatchObject({ enabled: true, platform: 'slack', hasWebhook: true, maskedWebhook: expect.stringMatching(/^[a-f\d]{8}$/) })
+    expect(state).not.toHaveProperty('webhookUrl')
+    expect(JSON.stringify(state)).not.toContain('_MARKER')
+    const first = call('push:test')
+    expect(call('push:set', { ...config, webhookUrl: url + '2' })).toEqual({ ok: true })
+    const second = await call('push:test')
+    expect(second).toMatchObject({ ok: false, error: expect.stringContaining('403') })
+    delayed.resolve(new Response('ok'))
+    await first
+    const latest = call('push:get')
+    expect(latest.lastError).toContain('403')
+    expect(JSON.stringify([second, latest])).not.toContain('_MARKER')
+    expect(call('push:set', { enabled: true, platform: 'generic' })).toEqual({ ok: true })
+    expect(call('push:get')).not.toHaveProperty('lastAt')
+    expect(call('push:get')).not.toHaveProperty('lastError')
+    expect(call('push:set', { ...config, enabled: false, webhookUrl: '' })).toEqual({ ok: true })
+    expect(call('push:get')).toMatchObject({ enabled: false, hasWebhook: false })
+    expect((await call('push:test')).ok).toBe(false)
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    request.mockRestore()
+    encryption.mockRestore()
+  }
+})
+
+it('SMTP 测试回执绑定本次配置及尝试，改主机不能沿用旧密码', async () => {
+  const { app } = await import('electron')
+  const email = await import('../src/main/email')
+  const data = vi.spyOn(app, 'getPath').mockReturnValue(dir)
+  const encryption = vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+  const config = { enabled: true, host: 'first.invalid', port: 587, secure: false, user: 'a@example.org', from: '', to: 'a@example.org' }
+  const delayed = Promise.withResolvers<{ ok: boolean }>()
+  const later = Promise.withResolvers<{ ok: boolean }>()
+  const send = vi.spyOn(email, 'sendEmail').mockReturnValueOnce(delayed.promise).mockReturnValueOnce(later.promise)
+    .mockResolvedValue({ ok: false, error: 'SMTP 拒收邮件（550）' })
+  try {
+    expect(call('email:set', { ...config, password: 'PRIVATE_MARKER' })).toEqual({ ok: true })
+    expect(call('email:set', { ...config, host: 'new.invalid' }).ok).toBe(false)
+    expect(call('email:get').host).toBe(config.host)
+    expect(JSON.stringify(call('email:get'))).not.toContain('PRIVATE_MARKER')
+    const first = call('email:test')
+    expect(call('email:set', { ...config, to: 'b@example.org' })).toEqual({ ok: true })
+    delayed.resolve({ ok: true })
+    expect((await first).ok).toBe(false)
+    expect(call('email:get')).not.toHaveProperty('lastAt')
+    const second = call('email:test')
+    expect((await call('email:test')).ok).toBe(false)
+    later.resolve({ ok: true })
+    expect((await second).ok).toBe(false)
+    expect(call('email:get').lastError).toContain('550')
+    expect(call('email:set', config)).toEqual({ ok: true })
+    expect(call('email:get')).not.toHaveProperty('lastError')
+    expect(call('email:get')).not.toHaveProperty('lastAt')
+    expect(send).toHaveBeenCalledTimes(3)
+  } finally {
+    send.mockRestore()
+    encryption.mockRestore()
+    data.mockRestore()
+  }
 })

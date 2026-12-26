@@ -75,7 +75,7 @@ export async function composeItemTimeline(
       }
       const parsed = parseTimelineJson(r.text, subset, item.title)
       if (!parsed) {
-        log('warn', `时间线输出无法校验（第 ${index + 1} 次）：${r.text.slice(0, 400)}`)
+        log('warn', `时间线输出无法校验（第 ${index + 1} 次）`)
         continue
       }
       return { timeline: parsed, model: r.model }

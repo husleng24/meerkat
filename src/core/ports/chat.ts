@@ -31,7 +31,9 @@ export interface ChatRequest {
   temperature?: number
 }
 
-export type ChatFailureReason = 'rate-limit' | 'context-overflow' | 'provider-error' | 'empty-output' | 'aborted'
+export type ChatFailureReason =
+  | 'rate-limit' | 'context-overflow' | 'provider-error' | 'empty-output' | 'aborted'
+  | 'timeout' | 'response-too-large'
 
 export type ChatResult =
   | {

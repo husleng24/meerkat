@@ -17,6 +17,8 @@ import { PromptSettings } from './PromptSettings'
 import { SelectionPolicySettings } from './SelectionPolicySettings'
 import { TopicManager } from './TopicManager'
 import type { TopicsState } from '../lib/useTopics'
+import { DeliveryPanel } from './DeliveryPanel'
+import { DataDisclosure } from './DataDisclosure'
 import { PushPanel } from './PushPanel'
 import { EmailPanel } from './EmailPanel'
 import { AccountPanel } from './AccountPanel'
@@ -265,11 +267,12 @@ export function SettingsPage({
         </div>
       </section>
 
-      <section className="mb-8">
+      <section id="delivery-settings" className="mb-8 scroll-mt-5">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">每日推送</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          简报完成后把三句话速览发到飞书、Slack 或 Discord。本期简报没有新条目时也会发送说明。
+          启用后，指定渠道会收到各主题的定时简报摘要或无新增说明。渠道接受请求后仍可能延迟送达。
         </p>
+        <DeliveryPanel />
         <PushPanel />
         <div className="mt-3">
           <EmailPanel />
@@ -375,8 +378,12 @@ export function SettingsPage({
       <section id="model-keys" className="scroll-mt-6">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">模型与密钥</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          未接模型时自动退化为"仅聚合"简报——只列标题和链接，没有解读。
+          没有可用密钥时，简报仅在本机聚合标题和链接。
         </p>
+        <details className="mb-4 rounded-xl border border-rule px-4 py-3" open>
+          <summary className="cursor-pointer text-[12px] font-medium">密钥来源和数据去向</summary>
+          <DataDisclosure />
+        </details>
         <KeyPanel />
         <div className="mt-3 card px-5 py-4 text-[12px]">
           <div className="mb-2 text-[10.5px] text-ink-3">当前生效的成稿参数（这一版写死在代码里，界面不改）</div>
@@ -406,8 +413,7 @@ export function SettingsPage({
       <section className="mt-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">反馈</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          生成一份可以直接贴出去的材料（问题描述 + 环境 + 已脱敏的诊断摘要）。
-          没有服务器，所以不做「提交」按钮——它只会往虚空里发。
+          反馈仅在本机生成。分享前请检查预览，删除私人描述或来源名称。
         </p>
         <FeedbackPanel />
       </section>
@@ -415,8 +421,7 @@ export function SettingsPage({
       <section className="mt-8">
         <h2 className="mb-1 text-[14px] font-semibold text-ink">排查问题</h2>
         <p className="mb-4 text-[12px] text-ink-3">
-          导出诊断包（版本、事实源健康度、最近运行记录、日志尾部）。内容已自动脱敏：
-          密钥、邮箱、路径里的用户名都会被打码。
+          诊断包包括版本、来源健康度、最近运行记录和日志尾部。会隐藏网址、常见密钥、邮箱和本机主目录。请在分享前检查文件。
         </p>
         <button
           onClick={() => void doDiagnostic()}
@@ -427,6 +432,15 @@ export function SettingsPage({
 
         <div className="mt-5 rounded-xl border border-rule bg-white px-4 py-3">
           <div className="text-[11px] font-semibold tracking-[0.06em] text-ink-3">数据概览</div>
+          <details className="my-3 text-[12px] leading-5 text-ink-2">
+            <summary className="cursor-pointer font-medium text-accent">升级备份与恢复</summary>
+            <p className="mt-2">旧库升级前会保存一致副本，最多保留 3 份。旧副本可能包含早期的明文推送地址，请勿分享。</p>
+            <ol className="ml-4 mt-1 list-decimal space-y-1">
+              <li>遇到版本不兼容，优先使用支持当前数据库的应用。恢复副本会丢失备份之后的变更。</li>
+              <li>先从托盘彻底退出，保留整个数据目录。将 meerkat.db 和同名的 -wal、-shm、-journal 文件一起移到别处。</li>
+              <li>从 meerkat.db.backups 复制兼容的 .db 文件，改名为 meerkat.db。重开后检查判断、跟踪、待看和渠道凭据。</li>
+            </ol>
+          </details>
           {overview ? (
             <>
               <div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px]">
@@ -524,7 +538,7 @@ function AutoLaunchRow(): React.JSX.Element {
 function FeedbackPanel(): React.JSX.Element {
   const [category, setCategory] = useState<'bug' | 'idea' | 'source' | 'other'>('bug')
   const [message, setMessage] = useState('')
-  const [includeDiag, setIncludeDiag] = useState(true)
+  const [includeDiag, setIncludeDiag] = useState(false)
   const [preview, setPreview] = useState<{ title: string; body: string; issueUrl?: string } | null>(null)
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -552,7 +566,7 @@ function FeedbackPanel(): React.JSX.Element {
   const copy = async (): Promise<void> => {
     if (!api || !preview) return
     const r = await api.copy(`${preview.title}\n\n${preview.body}`)
-    setMsg(r.ok ? '已复制到剪贴板，可以直接粘贴出去' : (r.error ?? '复制失败'))
+    setMsg(r.ok ? '已复制到剪贴板，请在分享前核对' : (r.error ?? '复制失败'))
   }
 
   const save = async (): Promise<void> => {
@@ -567,7 +581,8 @@ function FeedbackPanel(): React.JSX.Element {
         {(['bug', 'idea', 'source', 'other'] as const).map((c) => (
           <button
             key={c}
-            onClick={() => setCategory(c)}
+            disabled={busy}
+            onClick={() => { setCategory(c); setPreview(null) }}
             className={[
               'rounded-full border px-3 py-1 text-[11.5px] transition-colors',
               category === c ? 'border-accent bg-accent-soft text-accent' : 'border-cream text-ink/60 hover:border-accent'
@@ -580,7 +595,8 @@ function FeedbackPanel(): React.JSX.Element {
 
       <textarea
         value={message}
-        onChange={(e) => setMessage(e.target.value)}
+        disabled={busy}
+        onChange={(e) => { setMessage(e.target.value); setPreview(null) }}
         rows={3}
         placeholder="发生了什么？你期望什么？（越具体越好，比如「点立即采集后停在运行中」）"
         className="mt-3 w-full resize-y rounded-lg border border-cream bg-white px-3 py-2 text-[12px] leading-5 outline-none focus:border-accent"
@@ -590,10 +606,11 @@ function FeedbackPanel(): React.JSX.Element {
         <input
           type="checkbox"
           checked={includeDiag}
-          onChange={(e) => setIncludeDiag(e.target.checked)}
+          disabled={busy}
+          onChange={(e) => { setIncludeDiag(e.target.checked); setPreview(null) }}
           className="accent-[#3A2921]"
         />
-        附带诊断信息（版本、事实源健康度、最近运行、日志尾部；密钥/邮箱/用户名已打码）
+        附带诊断信息（版本、来源健康度、最近运行、日志尾部）
       </label>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -821,7 +838,7 @@ function KeyPanel(): React.JSX.Element {
         ))}
       </div>
 
-      {statuses.some((s) => !s.canEncrypt) && (
+      {statuses.some((s) => s.canEncrypt === false) && (
         <p className="mt-3 text-[11px] text-alert">
           系统加密不可用，无法安全保存密钥。请改用环境变量（DEEPSEEK_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY）。
         </p>

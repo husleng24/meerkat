@@ -18,15 +18,15 @@ import type { Topic } from '../core/domain/types'
 import { lastRunKey, skippedSlotKey } from '../core/domain/schedule'
 import { beginRun, cancelRun, endRun, isRunning } from './run-control'
 import type { DailyOutcome } from './daily'
-import { deliverBriefPush } from './push'
-import { deliverBriefEmail } from './email'
+import type { Publication } from '../app/brief-save'
+import { dispatchDelivery, enqueueEdition } from './delivery'
 
 const CHECK_INTERVAL_MS = 60_000
 
 export interface SchedulerDeps {
   store: Store
   /** Resolve with the completed collection, reject on failure or cancellation. */
-  runOnce: (topicId: string, signal?: AbortSignal) => Promise<DailyOutcome>
+  runOnce: (topicId: string, signal?: AbortSignal, onPublished?: (result: Publication) => void) => Promise<DailyOutcome>
   getWindow: () => BrowserWindow | null
   showWindow: () => void
 }
@@ -78,6 +78,7 @@ export class Scheduler {
   constructor(private deps: SchedulerDeps) {}
 
   start(): void {
+    this.deps.store.deliveries.recoverInterrupted(Date.now())
     if (shouldDeferSchedule(this.deps.store)) {
       this.lastSummary = '先完成开始使用'
       log('info', '引导未完成，定时采集暂缓')
@@ -126,7 +127,7 @@ export class Scheduler {
       for (const { topic, reason, slot } of due) {
         if (handle.controller.signal.aborted) break
         log('info', `定时触发（${topic.name} · ${reason}）`)
-        const result = await this.runTopic(topic, handle.controller.signal)
+        const result = await this.runTopic(topic, handle.controller.signal, true)
         if (result === 'cancelled') {
           this.deps.store.settings.set(skippedSlotKey(topic.id), slot)
           break
@@ -144,11 +145,19 @@ export class Scheduler {
     }
   }
 
-  private async runTopic(topic: Topic, signal: AbortSignal): Promise<DailyOutcome | 'failed' | 'cancelled'> {
+  private async runTopic(topic: Topic, signal: AbortSignal, scheduled = false): Promise<DailyOutcome | 'failed' | 'cancelled'> {
     try {
       if (signal.aborted) throw new RunCancelledError()
       this.refreshTray(`正在采集 · ${topic.name}`)
-      const out = await this.deps.runOnce(topic.id, signal)
+      const onPublished = (publication: Publication) => {
+        if (signal.aborted) throw new RunCancelledError()
+        if (publication.delivery) {
+          enqueueEdition(this.deps.store, topic, publication.delivery.revision, publication.delivery, publication)
+        }
+        // A crash after publication must not run this slot again.
+        this.deps.store.settings.set(lastRunKey(topic.id), Date.now())
+      }
+      const out = await this.deps.runOnce(topic.id, signal, scheduled ? onPublished : undefined)
       if (signal.aborted) throw new RunCancelledError()
       const completedAt = Date.now()
       const { store } = this.deps
@@ -179,19 +188,11 @@ export class Scheduler {
         `链接 ${out.linkCheck.good}/${out.linkCheck.total}`
     )
     if (out.delivery) {
-      const { date, markdown } = out.delivery
-      void deliverBriefPush(this.deps.store, topic.name, date, markdown, out)
-        .then((r) => {
-          if (!r.ok && !r.skipped) log('warn', `推送失败（${topic.name}）：${r.error ?? '未知错误'}`)
-          else if (r.ok) log('info', `推送已发送（${topic.name}）`)
-        })
-        .catch((e) => log('warn', `推送异常（${topic.name}）：${e instanceof Error ? e.message : String(e)}`))
-      void deliverBriefEmail(this.deps.store, topic.name, date, markdown, out)
-        .then((r) => {
-          if (!r.ok && !r.skipped) log('warn', `邮件失败（${topic.name}）：${r.error ?? '未知错误'}`)
-          else if (r.ok) log('info', `邮件已发送（${topic.name}）`)
-        })
-        .catch((e) => log('warn', `邮件异常（${topic.name}）：${e instanceof Error ? e.message : String(e)}`))
+      for (const channel of ['push', 'email']) {
+        const id = out.delivery.revision + '.' + channel
+        void dispatchDelivery(this.deps.store, id)
+          .catch(() => log('warn', '未能更新交付回执，请核对交付记录'))
+      }
     }
     this.refreshWindow()
   }

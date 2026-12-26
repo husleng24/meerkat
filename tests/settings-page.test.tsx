@@ -256,3 +256,72 @@ it('关于页检查更新后直接打开匹配当前设备的安装包', async (
     'https://github.com/husleng24/meerkat/releases/download/v0.2.0/Meerkat-0.2.0-arm64.dmg'
   )
 })
+
+it('设置只读 Webhook 指纹，保留地址时不提交原值，替换后擦除输入，清空需确认', async () => {
+  const push = {
+    get: vi.fn(async () => ({ enabled: true, hasWebhook: true, maskedWebhook: '1234abcd', platform: 'slack' })),
+    set: vi.fn(async (_config: unknown) => ({ ok: true })),
+    test: vi.fn(async () => ({ ok: true }))
+  }
+  Object.assign(api, { push })
+  await show('a')
+  expect(host.textContent).toContain('1234abcd')
+  expect(host.textContent).toContain('该事件的个人判断')
+  const input = host.querySelector<HTMLInputElement>('[aria-label="Webhook 地址"]')!
+  const controls = input.closest('fieldset')!
+  expect(input.type).toBe('password')
+  expect(input.value).toBe('')
+  const use = async (name: string) => {
+    const button = [...controls.querySelectorAll('button')].find(b => b.textContent === name)!
+    await act(async () => button.click())
+  }
+  await use('保存')
+  expect(push.set.mock.calls[0]).toEqual([{ enabled: true, platform: 'slack' }])
+  const url = 'https://hooks.slack.com/services/UI_MARKER'
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, url)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await use('保存并发送测试')
+  expect(push.set.mock.calls[1]).toEqual([{ enabled: true, platform: 'slack', webhookUrl: url }])
+  expect(push.test).toHaveBeenCalledOnce()
+  expect(input.value).toBe('')
+  expect(host.innerHTML).not.toContain('UI_MARKER')
+  vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true))
+  await use('清除地址')
+  expect(push.set).toHaveBeenCalledTimes(2)
+  await use('清除地址')
+  expect(push.set.mock.calls[2]).toEqual([{ enabled: false, platform: 'slack', webhookUrl: '' }])
+})
+
+it('SMTP 编辑配置后隐藏旧测试状态，测试期间防重复，完成后重读当前回执', async () => {
+  const prior = {
+    host: 'test.invalid', enabled: true, secure: false, port: 587, hasPassword: true,
+    user: 'a@example.org', from: '', to: 'b@example.org', lastAt: 100
+  }
+  const delayed = Promise.withResolvers<{ ok: boolean; error?: string }>()
+  const email = {
+    get: vi.fn().mockResolvedValueOnce(prior).mockResolvedValueOnce({ ...prior, to: 'new@example.org', lastError: 'SMTP 拒收邮件（550）' }),
+    set: vi.fn(async () => ({ ok: true })),
+    test: vi.fn(() => delayed.promise)
+  }
+  Object.assign(api, { email })
+  await show('a')
+  const input = host.querySelector<HTMLInputElement>('[placeholder^="单个收件人邮箱"]')!
+  const panel = input.closest('fieldset')!
+  expect(panel.textContent).toContain('SMTP 已接受')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'new@example.org')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(panel.textContent).not.toContain('SMTP 已接受')
+  await click('保存并发送测试邮件')
+  expect(panel.disabled).toBe(true)
+  await act(async () => panel.querySelector('button')!.click())
+  expect(email.set).toHaveBeenCalledTimes(1)
+  expect(email.test).toHaveBeenCalledTimes(1)
+  await act(async () => delayed.resolve({ ok: false, error: '无法确认' }))
+  expect(panel.disabled).toBe(false)
+  expect(panel.textContent).toContain('550')
+  expect(panel.textContent).not.toContain('SMTP 已接受')
+})

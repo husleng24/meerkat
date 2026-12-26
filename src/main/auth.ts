@@ -144,12 +144,8 @@ export async function status(store: Store): Promise<AuthStatus> {
     const { data } = await supabase.auth.getSession()
     const user = userOf(data.session)
     return { configured: true, signedIn: Boolean(user), ...(user ? { user } : {}) }
-  } catch (e) {
-    return {
-      configured: true,
-      signedIn: false,
-      error: e instanceof Error ? e.message : String(e)
-    }
+  } catch {
+    return { configured: true, signedIn: false, error: '无法读取登录状态，请重新登录。' }
   }
 }
 
@@ -173,7 +169,7 @@ export async function signUpEmail(store: Store, email: string, password: string)
     password,
     options: { emailRedirectTo: AUTH_REDIRECT }
   })
-  if (error) return fail(error.message)
+  if (error) return fail('邮箱注册失败，请核对邮箱和账号设置。')
   if (data.session) {
     return { ...(await status(store)), ok: true, message: '注册成功，已登录' }
   }
@@ -191,7 +187,7 @@ export async function signInEmail(store: Store, email: string, password: string)
   const e = email.trim()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return fail('邮箱格式不对')
   const { error } = await supabase.auth.signInWithPassword({ email: e, password })
-  if (error) return fail(error.message)
+  if (error) return fail('邮箱登录失败，请核对邮箱、密码和账号设置。')
   return { ...(await status(store)), ok: true, message: '登录成功' }
 }
 
@@ -202,7 +198,7 @@ export async function signInGithub(store: Store): Promise<AuthResult> {
     provider: 'github',
     options: { redirectTo: AUTH_REDIRECT, skipBrowserRedirect: true }
   })
-  if (error) return fail(error.message)
+  if (error) return fail('无法发起 GitHub 登录，请检查授权设置。')
   if (!data.url) return fail('没有拿到 GitHub 授权地址')
   await shell.openExternal(data.url)
   return {
@@ -227,11 +223,11 @@ export async function handleAuthCallback(store: Store, rawUrl: string): Promise<
   try {
     const url = new URL(rawUrl)
     const errorDescription = url.searchParams.get('error_description') ?? url.searchParams.get('error')
-    if (errorDescription) return fail(decodeURIComponent(errorDescription))
+    if (errorDescription) return fail('授权未完成，请重新登录。')
     const code = url.searchParams.get('code')
     if (code) {
       const { error } = await supabase.auth.exchangeCodeForSession(code)
-      if (error) return fail(error.message)
+      if (error) return fail('GitHub 登录授权未完成，请重新登录。')
       return { ...(await status(store)), ok: true, message: 'GitHub 登录成功' }
     }
     const hash = new URLSearchParams(url.hash.replace(/^#/, ''))
@@ -239,12 +235,12 @@ export async function handleAuthCallback(store: Store, rawUrl: string): Promise<
     const refreshToken = hash.get('refresh_token')
     if (accessToken && refreshToken) {
       const { error } = await supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken })
-      if (error) return fail(error.message)
+      if (error) return fail('登录会话未能保存，请重新登录。')
       return { ...(await status(store)), ok: true, message: '登录成功' }
     }
     return fail('回调里没有 code 或 token')
-  } catch (e) {
-    return fail(e instanceof Error ? e.message : String(e))
+  } catch {
+    return fail('登录回调失败，请重新登录。')
   }
 }
 

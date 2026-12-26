@@ -9,6 +9,7 @@ const required = [
   'app.asar/out/main/index.js',
   'app.asar/out/preload/index.js',
   'app.asar/out/renderer/index.html',
+  'resources/topic-presets.json',
   'resources/sources.json',
   'resources/prompts/compose.zh.md',
   'brand/icon-meerkat-head-32.png'
@@ -23,12 +24,16 @@ function put(file: string, data: string) {
   writeFileSync(path, data)
 }
 
-function check(...args: string[]) {
+function run(...args: string[]) {
   const run = spawnSync(process.execPath, [resolve('scripts/verify-packaged.cjs'), ...args], {
     cwd: root, encoding: 'utf8', timeout: 5000
   })
   if (run.error) throw run.error
   return { status: run.status, output: run.stdout + run.stderr }
+}
+
+function check(...args: string[]) {
+  return run('--layout-only', ...args)
 }
 
 beforeEach(() => {
@@ -40,6 +45,18 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 describe('打包自检退出码', () => {
+  it('检查实际成品时不能用开发环境或模拟布局顶替缺失的可执行文件', () => {
+    const result = run(root, process.arch)
+    expect(result.status).toBe(1)
+    expect(result.output).toContain('可执行文件')
+  })
+
+  it('不接受架构不符的运行时', () => {
+    const result = check(root, process.arch === 'x64' ? 'arm64' : 'x64')
+    expect(result.status).toBe(1)
+    expect(result.output).toContain('架构')
+  })
+
   it('忽略 Electron 启动参数，在指定布局实际执行 SQLite 和中文子串查询', () => {
     const { status, output } = check('--no-sandbox', root)
     expect(status, output).toBe(0)

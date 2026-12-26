@@ -10,6 +10,8 @@ import { bootstrapEntities } from '../src/app/entities'
 import { entityEvents, restoreEventBindings } from '../src/app/event-identity'
 import * as events from '../src/app/entity-events'
 
+vi.mock('electron', () => ({}))
+
 const dirs: string[] = []
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })

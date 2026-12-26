@@ -57,6 +57,17 @@ export function StoryUpdateView({ update }: { update: StoryUpdateInfo }): React.
       {evidence.summary && evidence.summary !== evidence.title && (
         product ? <ReleaseNotes key={storyUpdateKey(update)} text={evidence.summary} /> : <p>{evidence.summary}</p>
       )}
+      {!correction && evidence.releaseBatch && evidence.releaseBatch.length > 1 && (
+        <details className="my-1.5">
+          <summary className="cursor-pointer font-medium text-accent">上次检查后新增 {evidence.releaseBatch.length} 个正式版 · 展开同批其他版本</summary>
+          {evidence.releaseBatch.slice(1).map(row => (
+            <div key={row.releaseId} className="mt-1.5 border-t border-rule pt-1">
+              <EvidenceSource sourceName={row.tag + ' 原文'} url={row.url} />
+              <ReleaseNotes text={row.summary || '没有附带发布说明'} />
+            </div>
+          ))}
+        </details>
+      )}
       <p className="mt-1 border-t border-rule pt-1">提醒原因 · {reason}</p>
     </div>
   )
