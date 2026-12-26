@@ -1,7 +1,7 @@
 # 发版流程
 
 产物由 GitHub Actions 出：`.github/workflows/release.yml` 在 `v*` tag 上跑
-macos-14 与 windows-latest，测试通过后打包并附加到一个 **draft** release。
+macos-26 与 windows-latest，测试通过后打包并附加到一个 **draft** release。
 
 ## 步骤
 
