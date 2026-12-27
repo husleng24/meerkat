@@ -41,8 +41,8 @@ vi.mock('electron', () => {
   return {
     app: {
       getVersion: () => '0.0.1-test',
-      getPath: () => '/tmp/meerkat-ipc-test',
-      getAppPath: () => '/tmp/meerkat-ipc-test',
+      getPath: () => dir,
+      getAppPath: () => dir,
       isPackaged: false,
       on: () => {},
       once: () => {},
@@ -85,11 +85,11 @@ vi.mock('electron', () => {
   }
 })
 
-// mock 必须在 import 之前生效，所以这里的 import 是"晚绑定"的
+const dir = mkdtempSync(join(tmpdir(), 'meerkat-ipc-'))
+
+// Load the IPC module after the mock's profile directory is available.
 const { initStore, registerIpc, closeStore, getStore } = await import('../src/main/ipc')
 const { beginRun, endRun, resetRunControl } = await import('../src/main/run-control')
-
-const dir = mkdtempSync(join(tmpdir(), 'meerkat-ipc-'))
 
 /** 直接调用 handler，第一个参数是 IpcMainInvokeEvent，这里给个最小替身 */
 function call(name: string, ...args: unknown[]): any {

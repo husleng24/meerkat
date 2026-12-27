@@ -5,8 +5,8 @@ const { join } = require('node:path')
 
 const config = readFileSync('electron-builder.yml', 'utf8').replace(/\r/g, '').replace(/^#.*\n/gm, '')
 assert.match(config, /^files:\n  - out\/\*\*\n  - package\.json\n+(?=\w)/m, '打包文件范围已改变，请重新核对隔离边界')
-assert.match(config, /^extraResources:\n  - from: resources\n    to: resources\n  - from: brand\n    to: brand\n+(?=\w)/m,
-  '额外资源目录已改变，请重新核对隔离边界')
+assert.match(config, /^extraResources:\n  - from: resources\n    to: resources\n  - from: brand\n    to: brand\n    filter:\n      - icon-meerkat-\*\.png\n+(?=\w)/m,
+  '额外资源只应包含运行资源和当前品牌图标，请核对打包范围')
 assert.doesNotMatch(config, /^\s*extraFiles:|scripts\/experimental|docs\/verification/m)
 
 const main = readFileSync('out/main/index.js', 'utf8')

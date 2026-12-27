@@ -1,5 +1,4 @@
-﻿// P1-0 验证：better-sqlite3 在 Electron 45 的 Node 运行时（ABI 150）下能否正常加载与读写
-// 刻意不调用 app.whenReady()：本环境 Chromium 初始化会崩，但原生模块验证不需要窗口
+// Check SQLite against the installed Electron ABI without opening a window.
 const fs = require('fs')
 const path = require('path')
 

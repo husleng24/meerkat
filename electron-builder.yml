@@ -24,6 +24,8 @@ extraResources:
     to: resources
   - from: brand
     to: brand
+    filter:
+      - icon-meerkat-*.png
 
 win:
   # 本机（Windows 开发机）的实时防护会拦下 NSIS 卸载器的生成步骤，

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -29,18 +29,15 @@ const KEY_DEEPSEEK = 'sk-deepseek-0123456789abcdef'
 const KEY_OPENAI = 'sk-openai-0123456789abcdef'
 const KEY_ANTHROPIC = 'sk-ant-anthropic-0123456789'
 
-beforeAll(() => {
-  userData.dir = mkdtempSync(join(tmpdir(), 'meerkat-keys-'))
-})
-
 beforeEach(() => {
-  homeDir.dir = mkdtempSync(join(tmpdir(), 'meerkat-home-'))
-  for (const f of readdirSync(userData.dir)) {
-    rmSync(join(userData.dir, f), { force: true })
-  }
+  const home = mkdtempSync(join(tmpdir(), 'meerkat-home-'))
+  homeDir.dir = home
+  userData.dir = join(home, 'userData')
+  mkdirSync(userData.dir)
   delete process.env['DEEPSEEK_API_KEY']
   delete process.env['OPENAI_API_KEY']
   delete process.env['ANTHROPIC_API_KEY']
+  return () => rmSync(home, { recursive: true, force: true })
 })
 
 describe('多供应商密钥', () => {

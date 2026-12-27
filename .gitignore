@@ -13,6 +13,7 @@ data/
 *.db-shm
 
 # 验收与临时目录（真机验证时生成的 userData）
+/scripts/verify-result.json
 .verify-*/
 .verify-data/
 .verify-nosandbox/

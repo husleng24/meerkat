@@ -21,6 +21,8 @@ git status --short
 
 CI 安装依赖时跳过开发版 Electron 二进制下载。Vitest 阻止未替换的 Electron 宿主导入，普通 Node 中的成稿与跟踪只执行本地用例。桌面打包仍需 Electron 发行文件和对应平台的 SQLite 原生模块。
 
+`pnpm verify:sqlite` 在本地生成 `scripts/verify-result.json`。核对本次命令的退出码和报告时间，报告不入库。安装包从 `brand/` 只复制顶层的 `icon-meerkat-*.png`，设计稿和历史素材留在仓库。新增运行时资源时，同步核对 [打包配置](../electron-builder.yml) 和 [打包范围检查](../scripts/experimental/verify-default.cjs)。
+
 ## 产物如何验证
 
 | 平台 | 待检查文件 | CI 实际执行 |
