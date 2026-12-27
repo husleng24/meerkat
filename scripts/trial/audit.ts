@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { lstatSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { checkHistory } from '../../src/app/check-history'
-import { createStore } from '../../src/adapters/store-sqlite/store'
+import { exists, load, localDirectory, save, withIsolatedStore } from './audit-files'
 import { LATEST_VERSION } from '../../src/adapters/store-sqlite/schema'
 import type { CheckHistory } from '../../src/core/domain/check-history'
 import type { Store } from '../../src/core/ports/store'
@@ -15,12 +15,14 @@ const week = z.strictObject({
   period: audit.shape.period
 })
 const scope = z.strictObject({
-  sample: sampleKind, scope: code, seed: code, zone: z.string().min(1).max(80),
+  sample: sampleKind, scope: code, seed: code, zone: z.string().max(80).regex(/^[a-zA-Z0-9_+:/-]+$/).refine(zone => {
+    try { new Intl.DateTimeFormat('sv-SE', { timeZone: zone }); return true } catch { return false }
+  }),
   items: z.array(z.strictObject({ code, id: z.string().min(1).max(80) })).min(1).max(500)
     .refine(rows => new Set(rows.map(r => r.id)).size === rows.length && new Set(rows.map(r => r.code)).size === rows.length)
     .transform(rows => rows.sort((a, b) => a.code < b.code ? -1 : 1))
 })
-const planSchema = scope.extend({
+export const planSchema = scope.extend({
   replayAt: z.iso.datetime().optional(),
   weeks: z.array(week).min(1).max(104).refine(rows => new Set(rows.map(row => row.day)).size === rows.length)
 }).refine(p => !p.replayAt || p.sample === '合成')
@@ -87,85 +89,140 @@ export function drawWeek(store: Store, input: unknown, now = Date.now()) {
   }
 }
 
-export function localDirectory(directory: string) {
-  const home = realpathSync(directory)
-  const root = realpathSync(join(__dirname, '../..'))
-  if (home === root || home.startsWith(root + sep)) throw new Error('请使用仓库外的隔离目录')
-  return home
-}
+export const fingerprint = (value: unknown) => digest(value).toString('hex').slice(0, 32)
 
-function regular(file: string) {
-  const stat = lstatSync(file)
-  if (!stat.isFile() || stat.nlink !== 1) throw new Error('请使用独立文件副本')
-  return file
-}
-const load = (file: string) => JSON.parse(readFileSync(regular(file), 'utf8')) as unknown
-export function save(file: string, data: unknown) {
-  writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-}
-const fingerprint = (value: unknown) => digest(value).toString('hex').slice(0, 32)
+export type Plan = z.infer<typeof planSchema>
+type Week = Plan['weeks'][number]
 
-/** Reserve each week's directory exactly once. Reads of the study never reopen the SQLite copy. */
-export function freezeWeek(directory: string, day: string) {
-  const home = localDirectory(directory)
+/** A guided plan has a receipt even before its first draw. Older plans are bound by their frozen weeks. */
+function planRecord(home: string) {
   const plan = planSchema.parse(load(join(home, 'plan.json')))
+  const receipt = join(home, 'plan.check')
+  const changed = exists(receipt) && load(receipt) !== fingerprint(plan)
+  if (readdirSync(home).some(name => date.safeParse(name).success && !plan.weeks.some(w => w.day === name))) {
+    throw new Error('计划遗漏已有周次')
+  }
+  return { plan, changed }
+}
+
+export function readPlan(home: string) {
+  const { plan, changed } = planRecord(home)
+  if (changed) throw new Error('已确认的计划发生变化')
+  return plan
+}
+
+function studyHeader(input: unknown, sample: Plan['sample']) {
+  return z.looseObject({ sample: z.literal(sample), start: date, asOf: date, audits: z.tuple([]) }).parse(input)
+}
+
+export function validateStudy(input: unknown, plan: Plan) {
+  const header = studyHeader(input, plan.sample)
+  scoreStudy(input)
+  if (plan.weeks.some(w => w.day < header.start || calendarDay(w.day) + 7 > calendarDay(header.asOf))) {
+    throw new Error('请检查评分表的起止日期是否覆盖全部计划周')
+  }
+  return header
+}
+
+function frozenWeek(home: string, plan: Plan, target: Week) {
+  const folder = join(home, target.day)
+  if (!lstatSync(folder).isDirectory()) throw new Error('请核对抽样目录')
+  const { proof, ...frozen } = z.record(z.string(), z.unknown()).parse(load(join(folder, 'draw.json')))
+  if (frozen.sample !== plan.sample || target.day !== frozen.day || proof !== fingerprint(frozen)) {
+    throw new Error('抽样类型或冻结材料已变化')
+  }
+  if (frozen.plan !== fingerprint(plan)) return null
+  if (frozen.period !== target.period || frozen.scope !== plan.scope || frozen.seed !== plan.seed ||
+      frozen.zone !== plan.zone) throw new Error('计划与抽样不符')
+  return { folder, proof, frozen }
+}
+
+function unchanged(home: string, expected?: string) {
+  const plan = readPlan(home)
+  if (expected && expected !== fingerprint(plan)) throw new Error('计划与预览不符')
+  const study = join(home, 'study.json')
+  if (exists(join(home, 'plan.check'))) validateStudy(load(study), plan)
+  else if (exists(study)) {
+    const source = studyHeader(load(study), plan.sample)
+    scoreStudy(source)
+  }
+  return plan
+}
+
+/** Publish both files together. A pre-existing week is never replaced. */
+export function freezeWeek(directory: string, day: string, expected?: string) {
+  const home = localDirectory(directory)
+  const plan = unchanged(home, expected)
   const { weeks, replayAt, ...range } = plan
   const target = weeks.find(w => w.day === day)
   if (!target) throw new Error('请核对计划周次')
   const folder = join(home, day)
-  if (existsSync(folder)) throw new Error('该周已有记录')
-  const db = regular(join(home, 'isolated.db'))
-  for (const sidecar of ['-wal', '-shm', '-journal']) {
-    if (lstatSync(db + sidecar, { throwIfNoEntry: false })) regular(db + sidecar)
+  if (exists(folder)) throw new Error('该周已有记录')
+  for (const w of weeks) {
+    if (exists(join(home, w.day)) && !frozenWeek(home, plan, w)) throw new Error('已冻结的计划发生变化')
   }
-  const store = createStore(db, { readOnly: true })
+  const now = replayAt ? Date.parse(replayAt) : Date.now()
+  const draw = withIsolatedStore(home, store => drawWeek(store, { ...range, ...target }, now))
+  const frozen = { ...draw, plan: fingerprint(plan) }
+  const proof = fingerprint(frozen)
+  const temp = mkdtempSync(join(home, '.week-'))
   try {
-    const now = replayAt ? Date.parse(replayAt) : Date.now()
-    const draw = drawWeek(store, { ...range, ...target }, now)
-    const frozen = { ...draw, plan: fingerprint(plan) }
-    const proof = fingerprint(frozen)
-    mkdirSync(folder, { mode: 0o700 })
-    save(join(folder, 'draw.json'), { ...frozen, proof })
-    if (draw.selected) save(join(folder, 'review.json'), {
+    save(join(temp, 'draw.json'), { ...frozen, proof })
+    if (draw.selected) save(join(temp, 'review.json'), {
       sample: draw.sample, scope: draw.scope, population: draw.population, proof, ...target,
       result: null, independent: null, manual: null
     })
-    return { 候选: draw.population, 历史不明: draw.unknown.length, 状态: draw.selected ? '待核实' : '本周不可比较' }
-  } finally { store.close() }
+    unchanged(home, frozen.plan)
+    if (exists(folder)) throw new Error('该周已有记录')
+    renameSync(temp, folder)
+  } finally { rmSync(temp, { recursive: true, force: true }) }
+  return { 候选: draw.population, 历史不明: draw.unknown.length, 状态: draw.selected ? '待核实' : '本周不可比较' }
+}
+
+function readReview(record: NonNullable<ReturnType<typeof frozenWeek>>) {
+  const { folder, frozen, proof } = record
+  const file = join(folder, 'review.json')
+  if (!exists(file)) return null
+  const entry = review.parse(load(file))
+  if (entry.sample !== frozen.sample || entry.scope !== frozen.scope || entry.period !== frozen.period ||
+      entry.day !== frozen.day || entry.population !== frozen.population || entry.proof !== proof) throw new Error('核实记录不匹配')
+  return entry
+}
+
+/** Re-read the binding on every preview and save, without access to the original database. */
+export function reviewWeek(directory: string, day: string, expected: string) {
+  const home = localDirectory(directory)
+  const plan = unchanged(home, expected)
+  const target = plan.weeks.find(w => w.day === day)
+  if (!target) throw new Error('请核对计划周次')
+  const record = frozenWeek(home, plan, target)
+  if (!record?.frozen.selected) throw new Error('本周无可核实的抽样')
+  const entry = readReview(record)
+  if (!entry) throw new Error('本周缺少核实记录')
+  const material = z.looseObject({ start: z.literal(day), zone: z.literal(plan.zone) }).parse(record.frozen.material)
+  return { folder: record.folder, entry, material }
 }
 
 /** Missing or unreviewed weeks stay in the plan, never as a fabricated "no progress" row. */
 export function scoreAudits(directory: string) {
   const home = localDirectory(directory)
-  const plan = planSchema.parse(load(join(home, 'plan.json')))
-  const source = z.looseObject({
-    sample: z.literal(plan.sample), start: date, asOf: date, audits: z.tuple([])
-  }).parse(load(join(home, 'study.json')))
+  const { plan, changed } = planRecord(home)
+  const source = studyHeader(load(join(home, 'study.json')), plan.sample)
   const totals = { 计划: plan.weeks.length, 未抽样: 0, 计划变化: 0, 历史不明: 0, 无候选: 0, 待核实: 0, 已补录: 0 }
-  const planKey = fingerprint(plan)
   const audits = []
   for (const target of plan.weeks) {
-    const folder = join(home, target.day)
     if (target.day < source.start) throw new Error('请检查抽查起点')
-    if (!existsSync(folder)) { totals.未抽样++; continue }
+    if (!exists(join(home, target.day))) { totals.未抽样++; continue }
     if (calendarDay(target.day) + 7 > calendarDay(source.asOf)) throw new Error('请检查抽查截止日')
-    if (!lstatSync(folder).isDirectory()) throw new Error('请核对抽样目录')
-    const { proof, ...frozen } = z.record(z.string(), z.unknown()).parse(load(join(folder, 'draw.json')))
-    if (frozen.sample !== plan.sample || target.day !== frozen.day || proof !== fingerprint(frozen)) {
-      throw new Error('抽样类型或冻结材料已变化')
-    }
-    if (frozen.plan !== planKey) { totals.计划变化++; continue }
-    if (!frozen.selected) {
-      if (z.array(code).parse(frozen.unknown).length) totals.历史不明++
+    const record = frozenWeek(home, plan, target)
+    if (!record || changed) { totals.计划变化++; continue }
+    if (!record.frozen.selected) {
+      if (z.array(code).parse(record.frozen.unknown).length) totals.历史不明++
       else totals.无候选++
       continue
     }
-    const response = join(folder, 'review.json')
-    if (!existsSync(response)) { totals.待核实++; continue }
-    const entry = review.parse(load(response))
-    if (entry.sample !== plan.sample || entry.scope !== plan.scope || entry.period !== target.period ||
-        entry.day !== target.day || entry.population !== frozen.population || entry.proof !== proof) throw new Error('核实记录不匹配')
-    if (entry.result === null || entry.independent === null) { totals.待核实++; continue }
+    const entry = readReview(record)
+    if (!entry || entry.result === null || entry.independent === null) { totals.待核实++; continue }
     totals.已补录++
     audits.push(audit.parse(entry))
   }

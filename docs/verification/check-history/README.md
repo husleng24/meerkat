@@ -171,6 +171,6 @@ git status --short --branch
 
 ## 后续建议
 
-1. 先让主持人在隔离环境中无需查表或手编 JSON 就能交接抽中项。见[下一阶段 Goal 草案](../../GOAL-TRIAL-HANDOFF.md)。
+1. 让主持人无需查表或手编 JSON 就能交接抽中项。[后续 Goal](../../GOAL-TRIAL-HANDOFF.md)已完成[合成工程验收](../trial-handoff/README.md)。
 2. 获得试用授权后，记录真人能否解释范围并回到官方出处。手查与漏报分别核对。第 15 天和第 90 天按[蓝图第七节](../../PRODUCT-BLUEPRINT.md)原门槛决定是否继续投入。
 3. 在原生 Intel 与两种 Windows 成品上补做旧库、真实通知、剪贴板及恢复验收。按[发布要求](../../RELEASE.md)单独判断分发条件。

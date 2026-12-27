@@ -40,7 +40,7 @@ export interface ReleaseObservation extends ReleaseRecord {
   lastObservedAt: number
 }
 
-export function officialSource(product: ProductId, row: ReleaseRecord): boolean {
+export function officialSource(product: ProductId, row: Pick<ReleaseRecord, 'tag' | 'url'>): boolean {
   return isProductTag(product, row.tag) &&
     row.url === 'https://github.com/' + PRODUCTS[product].repo + '/releases/tag/' + row.tag
 }

@@ -1,6 +1,6 @@
-# Meerkat 下一阶段建议｜让主持人独立完成一次无提醒复查
+# Meerkat Goal｜让主持人独立完成一次无提醒复查
 
-**状态为待实施草案。** 本轮的[检查历史与离线抽查](verification/check-history/README.md)已能复算。按[现行手册](TRIAL.md)，主持人还得查看隔离库的 `stories` 表、手写映射、从冻结文件中挑出材料，再手改核对表。下一步要解决的是这四处可能选错范围、带出多余数据或填错答案的操作。暂不扩充产品、推断规则或采集频率。
+**[八项工程验收通过](verification/trial-handoff/README.md)，真人效果待验证。** 基线 `e3544f8` 已支持[按周复算](verification/check-history/README.md)，[旧流程](verification/trial-handoff/baseline/README.md)仍需手查数据库、手写映射、挑出材料和改写核对表。现可用[中文离线引导](TRIAL.md)完成。下方保留执行目标与验收条件。
 
 ## 复制到 Codex Goal
 
@@ -49,6 +49,9 @@
 
 ```sh
 set -e
+sh docs/verification/trial-handoff/baseline/replay.sh
+node docs/verification/trial-handoff/replay.cjs
+pnpm exec vitest run tests/trial-handoff.test.ts tests/trial-reviewer-sheet.test.ts
 sh docs/verification/check-history/audit/replay.sh
 pnpm exec vitest run tests/check-history.test.ts tests/check-history-ui.test.tsx tests/trial-audit.test.ts tests/trial-study.test.ts tests/trial-window.test.ts tests/privacy-exports.test.ts tests/product-recheck-collect.test.ts
 pnpm exec tsx scripts/verify-review-upgrade.ts

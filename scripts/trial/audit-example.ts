@@ -4,7 +4,7 @@ import { createStore } from '../../src/adapters/store-sqlite/store'
 import { previewProduct, startProduct } from '../../src/app/product-watch'
 import { refreshStories } from '../../src/app/story-tracking'
 import { productForSource, PRODUCTS, type ProductId, type ReleaseRecord } from '../../src/core/domain/product'
-import { localDirectory, save } from './audit'
+import { localDirectory, save } from './audit-files'
 import study from './study-example.json'
 
 const time = (day: number, hour = 0) => Date.UTC(2027, 0, day, hour - 8)
@@ -20,7 +20,7 @@ function entry(product: ProductId, releaseId: string, tag: string, publishedAt: 
 }
 
 /** Build a disposable seven-watch study. No review answers are supplied here. */
-export function prepareAuditExample(directory: string) {
+export function prepareAuditExample(directory: string, mode: 'preset' | 'guide' = 'preset') {
   const home = resolve(directory)
   localDirectory(dirname(home))
   mkdirSync(home, { mode: 0o700 })
@@ -58,7 +58,7 @@ export function prepareAuditExample(directory: string) {
     store.checks.reportDelivery(id('06'), time(7, 9), 'failed')
     run('03', time(10, 9))
     run('03', time(11), [alpha])
-    save(join(home, 'plan.json'), {
+    if (mode === 'preset') save(join(home, 'plan.json'), {
       sample: '合成', zone: 'Asia/Shanghai', scope: 'poolA', seed: 'trial1', replayAt: '2027-02-01T00:00:00Z',
       items, weeks: ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'].map((day, i) => ({
         day, period: i < 2 ? '前期' : '后期'
