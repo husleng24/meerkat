@@ -65,7 +65,7 @@ function PolicyEditor({ topicId, topics, onTopicsChanged }: Props): React.JSX.El
     if (!res?.ok) return setMsg(res?.error ?? '保存失败')
     // 列表异步刷新期间继续编辑时，必须基于已确认的新值。
     setDraft(toDraft(payload))
-    setMsg('已保存，下次采集/成稿生效')
+    setMsg('已保存')
     await onTopicsChanged()
   }
 
@@ -75,7 +75,7 @@ function PolicyEditor({ topicId, topics, onTopicsChanged }: Props): React.JSX.El
   }
 
   const num = (key: 'windowHours' | 'maxItems' | 'targetMin' | 'targetMax', label: string, min: number, max: number): React.JSX.Element => (
-    <label className="flex items-center gap-1.5 text-[11px] text-ink-3">
+    <label className="grid gap-1.5 text-[12px] font-medium text-ink-2">
       {label}
       <input
         type="number"
@@ -83,39 +83,29 @@ function PolicyEditor({ topicId, topics, onTopicsChanged }: Props): React.JSX.El
         max={max}
         value={policy[key]}
         onChange={(e) => edit({ [key]: Number(e.target.value) })}
-        className="w-16 rounded-lg border border-cream bg-white px-2 py-1 text-[12px] text-ink outline-none focus:border-accent"
+        className="w-full min-w-0 rounded-lg border border-rule bg-white px-3 py-1.5 text-[13px] text-ink outline-none focus:border-accent"
       />
     </label>
   )
 
   return (
-    <fieldset disabled={busy} className="min-w-0">
-      <div className="flex flex-wrap items-center gap-3">
+    <fieldset disabled={busy} className="card min-w-0 px-5 py-5">
+      <div className="grid grid-cols-4 gap-3">
         {num('windowHours', '回看窗口（小时）', 1, 336)}
         {num('maxItems', '候选上限', 10, 200)}
         {num('targetMin', '目标最少', 1, 60)}
         {num('targetMax', '目标最多', 1, 60)}
-        <button
-          onClick={() => void save()}
-          disabled={policy.targetMin > policy.targetMax}
-          className="rounded-lg bg-ink px-3 py-1.5 text-[11.5px] font-medium text-paper disabled:opacity-40"
-        >
-          保存策略
-        </button>
-        <button onClick={reset} className="text-[11px] text-ink-3 hover:text-ink">
-          恢复默认
-        </button>
-        {topic && <SelectionReplay topic={topic} />}
       </div>
 
-      <div className="mt-3 text-[10.5px] text-ink-3">参与选材的板块</div>
-      <div className="mt-1 flex flex-wrap gap-1.5">
+      <div className="mt-5 text-[12px] font-medium text-ink-2">参与选材的板块</div>
+      <div className="mt-2 flex flex-wrap gap-2">
         {BUCKETS.map((b) => (
           <button
             key={b}
             onClick={() => toggleBucket(b)}
+            aria-pressed={policy.buckets.includes(b)}
             className={[
-              'rounded-full border px-2 py-[3px] text-[10px] transition-colors',
+              'rounded-full border px-2.5 py-1 text-[11.5px] transition-colors',
               policy.buckets.includes(b)
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-rule text-ink-3 hover:border-accent hover:text-ink'
@@ -126,29 +116,43 @@ function PolicyEditor({ topicId, topics, onTopicsChanged }: Props): React.JSX.El
         ))}
       </div>
 
-      <div className="mt-3 grid gap-2 md:grid-cols-2">
-        <label className="text-[10.5px] text-ink-3">
-          加权关键词（换行/逗号分隔，命中 +1.5 分）
+      <div className="mt-5 grid grid-cols-2 gap-3">
+        <label className="text-[12px] font-medium text-ink-2">
+          加权关键词（+1.5 分）
           <textarea
             value={policy.boostKeywords}
             onChange={(e) => edit({ boostKeywords: e.target.value })}
             rows={3}
             placeholder="例如：融资，开源，监管"
-            className="mt-1 w-full resize-y rounded-lg border border-cream bg-white px-2 py-1.5 text-[11px] text-ink outline-none focus:border-accent"
+            className="mt-1.5 block w-full resize-y rounded-lg border border-rule bg-white px-3 py-2 text-[12px] font-normal text-ink outline-none focus:border-accent"
           />
         </label>
-        <label className="text-[10.5px] text-ink-3">
-          压制关键词（命中 −2.5 分）
+        <label className="text-[12px] font-medium text-ink-2">
+          降权关键词（−2.5 分）
           <textarea
             value={policy.suppressKeywords}
             onChange={(e) => edit({ suppressKeywords: e.target.value })}
             rows={3}
             placeholder="例如：教程，招聘"
-            className="mt-1 w-full resize-y rounded-lg border border-cream bg-white px-2 py-1.5 text-[11px] text-ink outline-none focus:border-accent"
+            className="mt-1.5 block w-full resize-y rounded-lg border border-rule bg-white px-3 py-2 text-[12px] font-normal text-ink outline-none focus:border-accent"
           />
         </label>
       </div>
 
+      <p className="mt-2 text-[11.5px] text-ink-3">多个关键词用逗号或换行分隔。</p>
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-rule pt-4">
+        <button
+          onClick={() => void save()}
+          disabled={policy.targetMin > policy.targetMax}
+          className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-paper disabled:opacity-40"
+        >
+          保存策略
+        </button>
+        <button onClick={reset} className="px-1 py-1.5 text-[12px] text-ink-2 hover:text-ink">
+          恢复默认
+        </button>
+        {topic && <SelectionReplay topic={topic} />}
+      </div>
       {policy.targetMin > policy.targetMax && (
         <p className="mt-1 text-[10.5px] text-alert">目标最少不能大于目标最多</p>
       )}

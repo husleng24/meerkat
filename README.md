@@ -51,9 +51,9 @@ titles-and-links digest instead of failing.
 
 The sidebar is a flat list of topics; global navigation lives in a persistent icon rail on the far left
 (today, tracking, search, history, sources, videos, weekly review, entities, settings). Clicking a topic
-switches to it, and `⌘1–9` jumps directly. Outside today the sidebar only appears when it adds something
-the content does not have — tracking filters and recent searches; source, history, settings, video,
-review and entity pages use the full width.
+switches to it, and `⌘1–9` jumps directly. Tracking and search show filters and recent searches in the
+sidebar. Settings groups controls under Briefs, App and Help, with a dropdown in narrow windows.
+Sources, history, videos, review and entities use the full width.
 **New topics start with 8 recommended sources** instead of copying every source.
 A **Hacker News** topic (HN source only) is also pre-seeded on first launch; deleting it keeps it deleted. Built-in topics are declared in [topic-presets.json](resources/topic-presets.json); adding one is a config change, documented in [docs/TOPIC-PRESETS.md](docs/TOPIC-PRESETS.md).
 
@@ -134,10 +134,10 @@ Write down the impact of a brief item, the next step or a signal that would chan
 
 ### Account and sign-in
 
-Optional Supabase Auth (bring your own project): email/password registration and GitHub OAuth, with
-the session kept in the main process and encrypted by the OS keystore. Sign-in is not required for
-local use, and **data sync is not implemented yet**; the account currently only establishes identity.
-Setup and desktop callback flow: [docs/AUTH.md](docs/AUTH.md).
+Local use requires no account. **Briefs and settings stay on this device.** To sign in by email or
+GitHub, connect your own project in **Settings → Account → Configure Supabase**. The main process
+holds the session and uses the OS keystore to encrypt it on disk.
+See [docs/AUTH.md](docs/AUTH.md) for setup and the desktop callback flow.
 
 ### Scheduled delivery
 
@@ -190,7 +190,7 @@ newer version exists, a small **download icon with a red dot** appears at the bo
 navigation rail. Clicking it opens a compact card with the version, changelog preview, and the
 installer matching this device and architecture; if no asset matches, it opens the Release page.
 
-**Download** opens the installer in your system browser. Quit Meerkat from the tray before installing manually. Check the release notes for signing and verification details specific to that build. Settings → About offers a manual update check and the full notes.
+**Download** opens the installer in your system browser. Quit Meerkat from the tray before installing manually. Check the release notes for signing and verification details specific to that build. Settings → About & Feedback offers a manual update check and the full notes.
 
 ### Export
 
@@ -250,16 +250,18 @@ Full reproduction steps: [docs/HISTORY.md](docs/HISTORY.md) (Chinese).
 
 ### Domains, topics, sources
 
-- Settings → **Domains** manages groups; **Topics** are grouped by domain and each row has **Sources**
-  to jump to its source list
+- Open **Settings → Topics & Domains**. Use **Choose sources** on a topic to edit its sources or
+  **Manage** to rename it, edit its focus or delete it
+- Expand **Manage domains** below the list to edit groups
 - A topic's sources can be searched, ticked, or filled from recommendations; selecting all warns that the
   topic will duplicate others
 - **New source** on the sources page asks for type/URL/tier/section and which topics to join
 
 ### Schedule and manual runs
 
-Each topic defaults to 08:30; a missed slot is caught up within **6 hours**.
-Settings lets you change times, disable the schedule, run now or cancel. The tray menu shows the next run.
+Each topic defaults to 08:30. Meerkat catches up on a missed slot within **6 hours**.
+Use **Settings → Daily schedule** to change or disable the time and **Run & export** to start or
+cancel a run. The tray menu shows the next run.
 
 Ordinary source HTTP requests default to 25 seconds per attempt. Model requests allow 180 seconds each, including reading the response. A run may involve several requests or retries. On model timeout or a missing valid citation in a body card, Meerkat keeps the existing edition or shows a local preview if none exists for the day. The preview stays local. A topic failure lets other topics proceed. Cancelling stops the remaining topics in that run.
 

@@ -26,7 +26,7 @@
 4. 决定邮箱确认：
    - 开启：注册后必须点邮件里的确认链接；
    - 关闭：注册后直接拿到 session。
-5. 在 Meerkat：设置 → 账号 → 填 Project URL + anon key。
+5. 打开 Meerkat 的「设置 → 账号 → 配置 Supabase」，填写项目 URL 和公开密钥（anon key），点击「连接并保存」。已配置时可从「连接设置」更换项目。
 
 `anon key` 是公开客户端 key，可以放在本机；**不要**把 service_role key 放进应用。
 

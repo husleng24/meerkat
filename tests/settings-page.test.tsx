@@ -325,3 +325,45 @@ it('SMTP 编辑配置后隐藏旧测试状态，测试期间防重复，完成�
   expect(panel.textContent).toContain('550')
   expect(panel.textContent).not.toContain('SMTP 已接受')
 })
+
+function visibleSections() {
+  return [...host.querySelectorAll('section > h2')]
+    .filter(heading => !heading.closest('[hidden], details:not([open])'))
+    .map(heading => heading.textContent)
+}
+
+it('设置从主题开始，分类可直接抵达选材并保留草稿，账号独立显示', async () => {
+  await show('a')
+  expect(visibleSections()).toEqual(['主题'])
+  const menu = host.querySelector('nav[aria-label="设置分类"]')!
+  expect(menu.querySelector('[aria-current="page"]')?.textContent).toBe('主题与领域')
+  await click('选材策略')
+  expect(visibleSections()).toEqual(['选材策略'])
+  const field = section('选材策略').querySelectorAll('input')[1]!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '37')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('账号')
+  expect(visibleSections()).toEqual(['账号'])
+  await click('选材策略')
+  expect(section('选材策略').querySelectorAll('input')[1]!.value).toBe('37')
+  expect(menu.querySelector('[aria-current="page"]')?.textContent).toBe('选材策略')
+  expect(api.runNow).not.toHaveBeenCalled()
+})
+
+it('窄窗切换分类后，诊断反馈与简报导出分别留在各自的页面', async () => {
+  Object.assign(api, { exportDiagnostic: vi.fn(async () => ({ ok: true, path: '诊断样本.txt' })) })
+  await show('a')
+  const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="设置分类"]')!
+  expect(chooser).not.toBeNull()
+  const target = [...chooser.options].find(o => o.textContent === '排查问题')!
+  await act(async () => {
+    chooser.value = target.value
+    chooser.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(visibleSections()).toEqual(['排查问题'])
+  await click('导出诊断包')
+  expect(section('排查问题').textContent).toContain('诊断样本.txt')
+  expect(manual().textContent).not.toContain('诊断样本.txt')
+})

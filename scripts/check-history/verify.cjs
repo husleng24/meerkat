@@ -531,6 +531,14 @@ async function codex() {
   assert.match(tied.coverageWarning, /发布时间待核/)
   await capture('order')
   await page.locator('button[title^="设置"]').first().click()
+  await page.getByRole('heading', { name: '设置', exact: true }).waitFor()
+  const settings = page.getByRole('navigation', { name: '设置分类' })
+  // Archived builds show the membership list on a single settings page.
+  if (await settings.count()) {
+    const category = settings.getByRole('combobox', { name: '设置分类' })
+    if (await category.isVisible()) await category.selectOption({ label: '事实源' })
+    else await settings.getByRole('button', { name: '事实源', exact: true }).click()
+  }
   const membership = page.getByRole('checkbox', { name: 'Codex CLI 官方发布' })
   assert.equal(await membership.isChecked(), true)
   await membership.click()

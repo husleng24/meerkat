@@ -38,7 +38,6 @@ const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAge
 const TITLES: Record<string, string> = {
   search: '搜索',
   sources: '事实源',
-  settings: '设置',
   timeline: '历史简报',
   stories: '跟踪',
   videos: '视频解读',
@@ -121,12 +120,14 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     // 未知路由一律回落到今日，避免深链写错时界面一片空白
     return head && KNOWN_ROUTES.includes(head) ? head : 'today'
   })
+  const [settingsEntry, setSettingsEntry] = useState<'model-keys' | 'delivery-settings'>()
   const decisions = useDecisions(nav === 'today' ? brief : null, flags.idOf, activeId, briefDate)
   const subRoute = hashParts[1]
   const progress = nav === 'today' && !viewDate && activeId ? topicProgress(tracking.stories, activeId) : null
   const showGapActions = !tracking.failed && !!progress?.gaps.length
-  const go = useCallback((id: string): void => {
+  const go = useCallback((id: string, entry?: 'model-keys' | 'delivery-settings'): void => {
     setFocusStory(undefined)
+    setSettingsEntry(entry)
     setNav(id)
     if (typeof location !== 'undefined') history.replaceState(null, '', '#' + id)
   }, [])
@@ -146,13 +147,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     await window.meerkat?.cancelRun?.()
   }
 
-  /** 首份仅聚合简报之后：跳到设置并滚到「模型与密钥」 */
-  const openModelSettings = (): void => {
-    go('settings')
-    if (typeof document !== 'undefined') {
-      setTimeout(() => document.getElementById('model-keys')?.scrollIntoView({ block: 'start' }), 80)
-    }
-  }
+  const openModelSettings = (): void => go('settings', 'model-keys')
 
   const dismissModelPrompt = (): void => {
     setModelPromptDismissed(true)
@@ -296,8 +291,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* 今日页不设页头：报头在内容里，页头会跟它抢同一件事 */}
-        {nav !== 'today' && (
+        {nav !== 'today' && nav !== 'settings' && (
           <header className="flex items-baseline gap-3 px-10 pb-3 pt-6">
             <h1 className="text-[20px] font-bold tracking-[-0.03em] text-ink">
               {TITLES[nav] ?? brief?.title ?? '简报'}
@@ -305,21 +299,19 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             <span className="hidden text-[11.5px] text-ink-3 md:inline">
               {nav === 'sources'
                 ? sourceState.loadError ? '' : `${summary.total} 个`
-                : nav === 'settings'
-                  ? '排程 · 运行 · 导出'
-                  : nav === 'search'
-                    ? '全文检索（Ctrl/Cmd+K）'
-                    : nav === 'timeline'
-                      ? '按日期回看'
-                      : nav === 'stories'
-                        ? '持续关注的产品和事件'
-                        : nav === 'videos'
-                          ? '指定博主，选一期生成解读'
-                          : nav === 'review'
-                            ? '过去 7 天的判断与跟踪进展'
-                            : nav === 'entities'
-                              ? '公司、人物与内容的时间线'
-                              : ''}
+                : nav === 'search'
+                  ? '全文检索（Ctrl/Cmd+K）'
+                  : nav === 'timeline'
+                    ? '按日期回看'
+                    : nav === 'stories'
+                      ? '持续关注的产品和事件'
+                      : nav === 'videos'
+                        ? '指定博主，选一期生成解读'
+                        : nav === 'review'
+                          ? '过去 7 天的判断与跟踪进展'
+                          : nav === 'entities'
+                            ? '公司、人物与内容的时间线'
+                            : ''}
             </span>
           </header>
         )}
@@ -327,10 +319,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         <div className="lumen-glow" />
         <div key={nav === 'today' ? activeId : undefined} className="relative min-h-0 flex-1 overflow-y-auto">
           {nav === 'today' && !viewDate && activeId && (
-            <DeliveryNotice topicId={activeId} onOpen={() => {
-              go('settings')
-              requestAnimationFrame(() => document.getElementById('delivery-settings')?.scrollIntoView({ block: 'start' }))
-            }} />
+            <DeliveryNotice topicId={activeId} onOpen={() => go('settings', 'delivery-settings')} />
           )}
           {progress && (
             <TodayTracking key={activeId} progress={progress} onOpen={openStory} onRefresh={refresh}
@@ -461,6 +450,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
           {nav === 'settings' && (
             <SettingsPage
+              initialSection={settingsEntry}
               topicId={activeId}
               topics={topics}
               domains={domains}

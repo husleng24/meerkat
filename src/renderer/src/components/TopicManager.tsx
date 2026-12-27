@@ -31,6 +31,7 @@ export function TopicManager({
   const [draftName, setDraftName] = useState('')
   const [draftDomain, setDraftDomain] = useState(domains[0]?.id ?? 'ai')
   const [rename, setRename] = useState('')
+  const [managing, setManaging] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [focusEditing, setFocusEditing] = useState<string | null>(null)
   const [focusDraft, setFocusDraft] = useState('')
@@ -56,8 +57,8 @@ export function TopicManager({
       if (selection.current !== started) return
       setNote(
         res.sourceCount && res.sourceCount > 0
-          ? `已创建「${name}」，按推荐加入了 ${res.sourceCount} 个事实源；下面可以增减`
-          : `已创建「${name}」，暂时没有匹配的事实源；下面手动勾选或用推荐`
+          ? `已创建「${name}」，按推荐加入了 ${res.sourceCount} 个事实源`
+          : `已创建「${name}」，请在「事实源」中选择来源`
       )
       const select = onManageSources ?? onPick
       select(res.id)
@@ -106,7 +107,7 @@ export function TopicManager({
 
   return (
     <div>
-      <div className="mb-2 flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-wrap items-center gap-2">
         <input
           value={draftName}
           disabled={creating}
@@ -114,14 +115,16 @@ export function TopicManager({
           onKeyDown={(e) => {
             if (e.key === 'Enter') void create()
           }}
-          placeholder="新主题名，例如「芯片与算力」"
-          className="min-w-0 flex-1 rounded-lg border border-cream bg-white px-3 py-1.5 text-[12px] outline-none focus:border-accent"
+          aria-label="新主题名"
+          placeholder="新主题名"
+          className="min-w-0 flex-1 rounded-lg border border-rule bg-white px-3 py-2 text-[13px] outline-none focus:border-accent"
         />
         <select
+          aria-label="新主题所属领域"
           value={draftDomain}
           disabled={creating}
           onChange={(e) => setDraftDomain(e.target.value)}
-          className="rounded-lg border border-cream bg-white px-2.5 py-1.5 text-[12px] outline-none focus:border-accent"
+          className="min-w-[92px] max-w-[35%] rounded-lg border border-rule bg-white px-3 py-2 text-[13px] outline-none focus:border-accent"
         >
           {domains.map((d) => (
             <option key={d.id} value={d.id}>
@@ -132,127 +135,139 @@ export function TopicManager({
         <button
           onClick={() => void create()}
           disabled={creating || !draftName.trim()}
-          className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+          className="self-stretch rounded-lg bg-ink px-3 text-[13px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           新建主题
         </button>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-cream">
+      <div className="card overflow-hidden">
         {domains.map((d) => {
           const list = topics.filter((t) => t.domainId === d.id)
           return (
-            <div key={d.id} className="border-b border-cream/70 last:border-b-0">
-              <div className="bg-cream/40 px-3 py-1.5 text-[11px] font-semibold text-ink-3">{d.name}</div>
+            <div key={d.id} className="border-b border-rule last:border-b-0">
+              <div className="bg-cream/70 px-4 py-2 text-[12px] font-semibold text-ink-2">{d.name}</div>
               {list.length === 0 && <div className="px-3 py-2 text-[11.5px] text-ink-3">这个领域还没有主题</div>}
               {list.map((t) => {
                 const isActive = t.id === activeId
+                const expanded = managing === t.id
                 return (
-                  <div
-                    key={t.id}
-                    className={[
-                      'flex flex-wrap items-center gap-2 px-3 py-2 text-[12px]',
-                      isActive ? 'bg-accent-soft/50' : ''
-                    ].join(' ')}
-                  >
-                    {editing === t.id ? (
-                      <input
-                        autoFocus
-                        value={rename}
-                        onChange={(e) => setRename(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void doRename(t)
-                          if (e.key === 'Escape') setEditing(null)
-                        }}
-                        className="w-40 rounded border border-accent/40 px-2 py-1 text-[12px] outline-none"
-                      />
-                    ) : (
-                      <button
-                        onClick={() => onPick(t.id)}
-                        className={['font-medium', isActive ? 'text-accent' : 'text-ink'].join(' ')}
-                      >
-                        {t.name}
-                      </button>
-                    )}
-                    <span className="text-[11px] text-ink-3">
-                      {t.sourceCount} 个事实源 · {t.hasBrief ? '已有简报' : '还没有简报'}
-                    </span>
-                    <span className="ml-auto flex gap-1">
+                  <div key={t.id} className="border-t border-rule px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => onPick(t.id)}
+                            aria-pressed={isActive}
+                            title={t.name}
+                            className="truncate py-0.5 text-[14px] font-semibold text-ink hover:text-accent"
+                          >
+                            {t.name}
+                          </button>
+                          {isActive && <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent">当前</span>}
+                        </div>
+                        <p className="mt-0.5 text-[12px] text-ink-2">
+                          {t.sourceCount} 个事实源 · {t.hasBrief ? '已有简报' : '暂无简报'}
+                        </p>
+                      </div>
                       {onManageSources && (
                         <button
                           onClick={() => onManageSources(t.id)}
                           title="选择这个主题要采集哪些事实源"
-                          className="rounded border border-cream px-2 py-1 text-[10.5px] text-accent/90 transition-colors hover:border-accent hover:text-accent"
+                          aria-label={`为${t.name}选事实源`}
+                          className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-accent hover:bg-accent-soft"
                         >
                           选事实源
                         </button>
                       )}
                       <button
-                        onClick={() => {
-                          setFocusEditing(t.id)
-                          setFocusDraft(t.editorialFocus ?? '')
-                        }}
-                        title="只影响选题与解读，不改变简报格式"
-                        className="rounded border border-cream px-2 py-1 text-[10.5px] text-ink/60 transition-colors hover:border-accent hover:text-ink"
+                        aria-label={`管理${t.name}`}
+                        aria-expanded={expanded}
+                        onClick={() => setManaging(expanded ? null : t.id)}
+                        className="rounded-lg border border-rule px-3 py-1.5 text-[12px] text-ink-2 hover:border-accent hover:text-accent"
                       >
-                        编辑重点
+                        {expanded ? '收起' : '管理'}
                       </button>
-                      <button
-                        onClick={() => {
-                          setEditing(t.id)
-                          setRename(t.name)
-                        }}
-                        className="rounded border border-cream px-2 py-1 text-[10.5px] text-ink/60 transition-colors hover:border-accent hover:text-ink"
-                      >
-                        改名
-                      </button>
-                      <button
-                        onClick={() => void remove(t)}
-                        disabled={topics.length <= 1}
-                        className="rounded border border-cream px-2 py-1 text-[10.5px] text-ink-3 transition-colors hover:border-alert hover:text-alert disabled:opacity-40"
-                      >
-                        删除
-                      </button>
-                    </span>
-
-                    {focusEditing === t.id ? (
-                      <div className="w-full">
-                        <textarea
-                          autoFocus
-                          rows={2}
-                          maxLength={200}
-                          value={focusDraft}
-                          onChange={(e) => setFocusDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') setFocusEditing(null)
-                            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void saveFocus(t)
-                          }}
-                          placeholder="例如：只保留 AI/Agent 创业公司：融资、估值、裁员、倒闭、转型、负面；不要大公司模型发布。"
-                          className="mt-1 w-full resize-y rounded-lg border border-accent/40 bg-white px-2.5 py-1.5 text-[11.5px] leading-relaxed outline-none"
-                        />
-                        <div className="mt-1 flex items-center gap-2">
+                    </div>
+                    {expanded && (
+                      <div className="mt-3 space-y-2.5 border-t border-rule pt-3 text-[12px]">
+                        <div className="flex flex-wrap items-center gap-4">
+                          {editing === t.id ? (
+                            <>
+                              <input
+                                autoFocus
+                                aria-label="修改主题名"
+                                value={rename}
+                                onChange={e => setRename(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') void doRename(t)
+                                  if (e.key === 'Escape') setEditing(null)
+                                }}
+                                className="w-40 rounded-lg border border-rule px-2 py-1"
+                              />
+                              <button className="text-accent" onClick={() => void doRename(t)}>保存名称</button>
+                              <button onClick={() => setEditing(null)}>取消</button>
+                            </>
+                          ) : (
+                            <button className="py-1 text-accent" onClick={() => { setEditing(t.id); setRename(t.name) }}>改名</button>
+                          )}
+                          {focusEditing !== t.id && (
+                            <button
+                              className="py-1 text-accent"
+                              onClick={() => { setFocusEditing(t.id); setFocusDraft(t.editorialFocus ?? '') }}
+                            >
+                              编辑重点
+                            </button>
+                          )}
                           <button
-                            onClick={() => void saveFocus(t)}
-                            className="rounded bg-ink px-2 py-1 text-[10.5px] text-paper transition-opacity hover:opacity-90"
+                            onClick={() => void remove(t)}
+                            disabled={topics.length <= 1}
+                            className="ml-auto py-1 text-alert disabled:opacity-40"
                           >
-                            保存
+                            删除
                           </button>
-                          <button
-                            onClick={() => setFocusEditing(null)}
-                            className="rounded border border-cream px-2 py-1 text-[10.5px] text-ink-3 hover:text-ink"
-                          >
-                            取消
-                          </button>
-                          <span className="text-[10px] tabular-nums text-ink-3">{focusDraft.length}/200</span>
-                          <span className="text-[10px] text-ink-3">只影响选题与解读，不改简报格式</span>
                         </div>
+                        {focusEditing === t.id ? (
+                          <div className="w-full">
+                            <textarea
+                              autoFocus
+                              rows={2}
+                              maxLength={200}
+                              value={focusDraft}
+                              onChange={(e) => setFocusDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') setFocusEditing(null)
+                                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void saveFocus(t)
+                              }}
+                              aria-label="编辑重点"
+                              placeholder="例如，只关注机器人公司的融资和产品发布"
+                              className="mt-1 w-full resize-y rounded-lg border border-accent/40 bg-white px-2.5 py-1.5 text-[11.5px] leading-relaxed outline-none"
+                            />
+                            <div className="mt-1 flex items-center gap-2">
+                              <button
+                                onClick={() => void saveFocus(t)}
+                                className="rounded bg-ink px-2 py-1 text-[10.5px] text-paper transition-opacity hover:opacity-90"
+                              >
+                                保存
+                              </button>
+                              <button
+                                onClick={() => setFocusEditing(null)}
+                                className="rounded border border-cream px-2 py-1 text-[10.5px] text-ink-3 hover:text-ink"
+                              >
+                                取消
+                              </button>
+                              <span className="text-[10px] tabular-nums text-ink-3">{focusDraft.length}/200</span>
+                              <span className="text-[10px] text-ink-3">只影响选题与解读，不改简报格式</span>
+                            </div>
+                          </div>
+                        ) : (
+                          t.editorialFocus && (
+                            <p className="w-full break-words text-[12px] leading-relaxed text-ink-2" title={t.editorialFocus}>
+                              {t.editorialFocus}
+                            </p>
+                          )
+                        )}
                       </div>
-                    ) : (
-                      t.editorialFocus && (
-                        <p className="w-full truncate text-[10.5px] text-ink-3" title={t.editorialFocus}>
-                          编辑重点：{t.editorialFocus}
-                        </p>
-                      )
                     )}
                   </div>
                 )

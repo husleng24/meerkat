@@ -91,6 +91,31 @@ async function draft(note = '草稿甲'): Promise<void> {
   })
 }
 
+describe('设置入口', () => {
+  const active = () => host.querySelector('main section:not([hidden])')
+
+  it('从聚合简报直达模型与密钥，从全局导航重新进入时显示主题', async () => {
+    api.briefLatest.mockResolvedValue({ ...edition(), kind: 'aggregate', model: 'none' })
+    await render()
+    await click('去设置接模型')
+    expect(active()?.id).toBe('model-keys')
+    await click('今日简报')
+    await click('设置')
+    expect(active()?.querySelector('h2')?.textContent).toBe('主题')
+  })
+
+  it('从外发待处理提示直达当前交付记录', async () => {
+    Object.assign(api, { deliveries: { list: async () => [{
+      id: '1', topicId: 'a', topicName: '主题a', date: '2026-12-17', revision: 'r1',
+      state: 'pending', channel: 'email', attempt: 1, updatedAt: 1
+    }] } })
+    await render()
+    await click('查看交付记录')
+    expect(active()?.id).toBe('delivery-settings')
+    expect(active()?.textContent).toContain('主题a · 2026-12-17')
+  })
+})
+
 describe('主题选择', () => {
   async function createFromSidebar(name: string) {
     await click('新建主题')
@@ -158,6 +183,40 @@ describe('主题选择', () => {
     await click('新建主题')
   }
 
+  it('主题管理按需显示，选事实源会打开所选主题且可直接切回其他主题', async () => {
+    history.replaceState(null, '', '#settings')
+    await render()
+    const active = () => host.querySelector('main section:not([hidden])')!
+    expect(active().querySelector('h2')?.textContent).toBe('主题')
+    const actions = () => [...active().querySelectorAll('button')].filter(b => !b.closest('details:not([open])')).map(b => b.textContent?.trim())
+    expect(actions()).not.toContain('删除')
+    await click('管理主题b')
+    expect(actions()).toContain('编辑重点')
+    expect(actions()).toContain('删除')
+    const editSources = active().querySelectorAll<HTMLButtonElement>('button[title="选择这个主题要采集哪些事实源"]')
+    await act(async () => editSources[1]!.click())
+    expect(active().querySelector('h2')?.textContent).toBe('本主题的事实源')
+    const scope = host.querySelector<HTMLSelectElement>('select[aria-label="当前主题"]')!
+    expect(scope.value).toBe('b')
+    await act(async () => {
+      scope.value = 'a'
+      scope.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(localStorage.getItem('meerkat.topic')).toBe('a')
+    expect(active().querySelector('h2')?.textContent).toBe('本主题的事实源')
+  })
+
+  it('创建主题期间切换设置分类，创建完成后仍留在所选分类', async () => {
+    history.replaceState(null, '', '#settings')
+    const pending = Promise.withResolvers<{ ok: boolean; id: string }>()
+    Object.assign(api.topics, { create: () => pending.promise })
+    await render()
+    await createFromSettings()
+    await click('模型与密钥')
+    await act(async () => pending.resolve({ ok: true, id: 'new' }))
+    expect(host.querySelector('main section:not([hidden])')?.id).toBe('model-keys')
+  })
+
   it('设置中正在创建时禁止重复提交，响应返回后尊重用户后选的主题', async () => {
     history.replaceState(null, '', '#settings')
     const pending = Promise.withResolvers<{ ok: boolean; id: string }>()
@@ -189,6 +248,7 @@ describe('主题选择', () => {
     await act(async () => api.emitBriefUpdated())
     await createFromSettings()
     const created = create.mock.calls[0]![0]
+    expect(host.querySelector('main section:not([hidden]) h2')?.textContent).toBe('本主题的事实源')
     expect(localStorage.getItem('meerkat.topic')).toBe(created.id)
     await act(async () => old.resolve(existing))
     expect(sourceIds).toHaveBeenLastCalledWith(created.id)

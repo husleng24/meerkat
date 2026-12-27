@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
   AutoLaunchState,
   ChatProviderPayload,
@@ -23,6 +23,7 @@ import { PushPanel } from './PushPanel'
 import { EmailPanel } from './EmailPanel'
 import { AccountPanel } from './AccountPanel'
 import { ChatMarkdown } from './ChatMarkdown'
+import { SettingsNavigation, type SettingsSection } from './SettingsNavigation'
 import { DomainManager } from './DomainManager'
 
 const SECONDARY_BTN =
@@ -35,6 +36,7 @@ interface ManualRun {
 }
 
 export function SettingsPage({
+  initialSection,
   topicId,
   topics,
   domains,
@@ -48,6 +50,7 @@ export function SettingsPage({
   onAddSource,
   onReplayOnboarding
 }: {
+  initialSection?: SettingsSection
   topicId: string
   topics: TopicPayload[]
   domains: DomainPayload[]
@@ -63,11 +66,20 @@ export function SettingsPage({
   onReplayOnboarding?: () => void
 }): React.JSX.Element {
   const topicName = topics.find((t) => t.id === topicId)?.name ?? topicId
-  const sourcesRef = useRef<HTMLElement | null>(null)
-  const focusSources = (topicId: string): void => {
-    onPickTopic(topicId)
-    sourcesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const [section, setSection] = useState<SettingsSection>(initialSection ?? 'topics')
+  const [diagnostic, setDiagnostic] = useState('')
+  const content = useRef<HTMLDivElement>(null)
+  const topicScoped = ['sources', 'selection', 'style', 'schedule', 'run'].includes(section)
+  const focusSources = (id: string): void => {
+    onPickTopic(id)
+    // A pending topic creation may finish after the reader leaves the topic list.
+    setSection(current => current === 'topics' ? 'sources' : current)
   }
+
+  useLayoutEffect(() => {
+    if (content.current) content.current.scrollTop = 0
+  }, [section])
+
   const [run, setRun] = useState<ManualRun | null>(null)
   const [message, setMessage] = useState('')
   const [runProgress, setRunProgress] = useState<RunProgressPayload | null>(null)
@@ -188,276 +200,281 @@ export function SettingsPage({
 
   const doDiagnostic = useCallback(async () => {
     const api = window.meerkat?.exportDiagnostic
-    if (!api) {
-      setMessage('预览模式下不可用：需要在桌面应用内运行')
-      return
+    if (!api) return setDiagnostic('请在桌面应用中导出诊断包。')
+    try {
+      const r = await api()
+      setDiagnostic(r.ok ? `诊断包已导出到 ${r.path}\n\n${r.summary ?? ''}` : (r.error ?? '导出诊断包失败'))
+    } catch {
+      setDiagnostic('导出诊断包失败，请重试。')
     }
-    const r = await api()
-    setMessage(
-      r.ok ? `诊断包已导出到 ${r.path}\n\n${r.summary ?? ''}` : (r.error ?? '导出诊断包失败'),
-    )
   }, [])
 
   return (
-    <div className="mx-auto max-w-[680px] px-10 pb-24 pt-8">
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">账号</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          邮箱注册/登录或 GitHub 登录。账号使用 Supabase Auth；当前只建立身份，尚未开始数据同步。
-        </p>
-        <AccountPanel />
-      </section>
-
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">领域</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          领域是主题的分组。先有领域，再把主题放进去。
-        </p>
-        <DomainManager
-          domains={domains}
-          onCreate={onCreateDomain}
-          onRename={onRenameDomain}
-          onRemove={onRemoveDomain}
-          onChanged={onDomainsChanged}
-        />
-      </section>
-
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">主题</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          一个主题有自己的一组源、一套排程和一条简报。切到哪个主题，今日与历史简报就显示哪一个。
-        </p>
-        <TopicManager
-          topics={topics}
-          domains={domains}
-          activeId={topicId}
-          onPick={onPickTopic}
-          onCreate={onCreateTopic}
-          onChanged={onTopicsChanged}
-          onManageSources={focusSources}
-        />
-      </section>
-
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">简报风格</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          直接编辑「{topicName}」的提示词。首次保存会为这个主题创建自定义风格，恢复默认会保留已保存的版本。
-        </p>
-        <PromptSettings topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
-      </section>
-
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">选材策略</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          决定模型从什么范围里选：回看窗口、候选上限、目标条数、板块和关键词偏置。下次采集/成稿生效。
-        </p>
-        <SelectionPolicySettings topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
-      </section>
-
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">每日排程</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          {topicName && `「${topicName}」`}到点自动采集并生成简报，完成后弹通知。错过时间点会在 6 小时内补一次。
-        </p>
-
-        <div className="card px-5 py-4">
-          <AutoLaunchRow />
-
-          <TopicSchedule topicId={topicId} />
-        </div>
-      </section>
-
-      <section id="delivery-settings" className="mb-8 scroll-mt-5">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">每日推送</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          启用后，指定渠道会收到各主题的定时简报摘要或无新增说明。渠道接受请求后仍可能延迟送达。
-        </p>
-        <DeliveryPanel />
-        <PushPanel />
-        <div className="mt-3">
-          <EmailPanel />
-        </div>
-      </section>
-
-      <section ref={sourcesRef} className="mb-8 scroll-mt-6">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">本主题的事实源</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          {topicName && `「${topicName}」`}只采集勾选的事实源。各主题独立选择，事实源的健康度全局共享。
-        </p>
-        <TopicSources
-          topicId={topicId}
-          topicName={topicName}
-          {...(onAddSource ? { onAddSource } : {})}
-        />
-      </section>
-
-      <section className="mb-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">手动运行</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          {topicName ? `立即采集会抓取「${topicName}」的事实源并生成简报。重新成稿只用已有素材。` : '请先选择主题。'}
-          导出文件保存在「文档/Meerkat/」。
-        </p>
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-7 shrink-0 text-[11px] text-ink-3">运行</span>
-            {current?.phase === 'running' ? (
-              <>
-                <button
-                  disabled
-                  className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper opacity-40"
-                >
-                  运行中…
-                </button>
-                <button
-                  onClick={() => void cancel()}
-                  className="rounded-lg border border-cream px-4 py-2 text-[12px] text-ink-2 transition-colors hover:border-alert hover:text-alert"
-                >
-                  取消
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  disabled={!canStart}
-                  onClick={() => void start('collect')}
-                  className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
-                >
-                  立即采集
-                </button>
-                <button
-                  disabled={!canStart}
-                  onClick={() => void start('compose')}
-                  className={SECONDARY_BTN + ' disabled:opacity-40'}
-                >
-                  重新成稿
-                </button>
-              </>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="w-7 shrink-0 text-[11px] text-ink-3">导出</span>
-            <button onClick={() => void exportAs('md')} className={SECONDARY_BTN}>
-              导出 Markdown
-            </button>
-            <button onClick={() => void exportAs('richtext')} className={SECONDARY_BTN}>
-              复制富文本
-            </button>
-            <button onClick={() => void exportAs('html')} className={SECONDARY_BTN}>
-              导出 HTML
-            </button>
-            <button onClick={() => void exportAs('pdf')} className={SECONDARY_BTN}>
-              导出 PDF
-            </button>
-          </div>
-        </div>
-        {runningTopic && runningTopic !== topicId && (
-          <p className="mt-2 text-[11px] text-ink-3">
-            「{topics.find((t) => t.id === runningTopic)?.name ?? runningTopic}」正在运行，完成后即可开始。
-          </p>
-        )}
-        {current?.phase === 'running' && runProgress && (
-          <p className="mt-2 text-[11px] leading-5 text-ink-3">
-            {runProgress.done >= runProgress.total
-              ? '源抓取完成，正在写成简报…'
-              : `采集 ${runProgress.done}/${runProgress.total} · ${runProgress.name}`}
-          </p>
-        )}
-        {current && (
-          <p
-            className={[
-              'mt-3 rounded-lg px-3 py-2 text-[11.5px]',
-              current.phase === 'error' ? 'bg-alert/10 text-alert' : 'bg-cream/60 text-ink/70'
-            ].join(' ')}
-          >
-            {current.message}
-          </p>
-        )}
-        {message && <p className="mt-3 text-[11.5px] text-ink-2">{message}</p>}
-      </section>
-
-      <section id="model-keys" className="scroll-mt-6">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">模型与密钥</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          没有可用密钥时，简报仅在本机聚合标题和链接。
-        </p>
-        <details className="mb-4 rounded-xl border border-rule px-4 py-3" open>
-          <summary className="cursor-pointer text-[12px] font-medium">密钥来源和数据去向</summary>
-          <DataDisclosure />
-        </details>
-        <KeyPanel />
-        <div className="mt-3 card px-5 py-4 text-[12px]">
-          <div className="mb-2 text-[10.5px] text-ink-3">当前生效的成稿参数（这一版写死在代码里，界面不改）</div>
-          <Row k="成稿模型" v="自动（优先 DeepSeek）" />
-          <Row k="温度" v="0.55" />
-          <Row k="最大输出" v="32,000 tokens" />
-        </div>
-      </section>
-
-      <section className="mt-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">关于</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          检查 GitHub 上有没有新版本。会打开匹配当前设备的安装包；macOS 已签名并公证，Windows 安装包仍未签名。
-        </p>
-        <AboutCard />
-        {onReplayOnboarding && (
-          <div className="mt-4 border-t border-cream pt-4">
-            <div className="text-[11px] font-semibold text-ink-3">使用说明</div>
-            <button onClick={onReplayOnboarding} className={`mt-2 ${SECONDARY_BTN}`}>
-              重新看一遍开始使用
-            </button>
-            <p className="mt-1.5 text-[11px] text-ink-3">只展示引导，不会改动设置，也不会跑采集。</p>
-          </div>
-        )}
-      </section>
-
-      <section className="mt-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">反馈</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          反馈仅在本机生成。分享前请检查预览，删除私人描述或来源名称。
-        </p>
-        <FeedbackPanel />
-      </section>
-
-      <section className="mt-8">
-        <h2 className="mb-1 text-[14px] font-semibold text-ink">排查问题</h2>
-        <p className="mb-4 text-[12px] text-ink-3">
-          诊断包包括版本、来源健康度、最近运行记录和日志尾部。会隐藏网址、常见密钥、邮箱和本机主目录。请在分享前检查文件。
-        </p>
-        <button
-          onClick={() => void doDiagnostic()}
-          className="rounded-lg border border-cream px-4 py-2 text-[12px] text-ink/80 transition-colors hover:border-accent hover:text-ink"
-        >
-          导出诊断包
-        </button>
-
-        <div className="mt-5 rounded-xl border border-rule bg-white px-4 py-3">
-          <div className="text-[11px] font-semibold tracking-[0.06em] text-ink-3">数据概览</div>
-          <details className="my-3 text-[12px] leading-5 text-ink-2">
-            <summary className="cursor-pointer font-medium text-accent">升级备份与恢复</summary>
-            <p className="mt-2">旧库升级前会保存一致副本，最多保留 3 份。旧副本可能包含早期的明文推送地址，请勿分享。</p>
-            <ol className="ml-4 mt-1 list-decimal space-y-1">
-              <li>遇到版本不兼容，优先使用支持当前数据库的应用。恢复副本会丢失备份之后的变更。</li>
-              <li>先从托盘彻底退出，保留整个数据目录。将 meerkat.db 和同名的 -wal、-shm、-journal 文件一起移到别处。</li>
-              <li>从 meerkat.db.backups 复制兼容的 .db 文件，改名为 meerkat.db。重开后检查判断、跟踪、待看和渠道凭据。</li>
-            </ol>
-          </details>
-          {overview ? (
-            <>
-              <div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px]">
-                <Stat label="条目" value={overview.items} />
-                <Stat label="简报期数" value={overview.briefs} />
-                <Stat label="已读" value={overview.read} />
-                <Stat label="已收藏" value={overview.saved} />
-                <Stat label="事实源" value={overview.totalSources} />
-                <Stat label="失效" value={overview.failingSources} warn={overview.failingSources > 0} />
-              </div>
-              <div className="mt-2 text-[11px] text-ink-3">数据库 schema v{overview.schemaVersion}</div>
-            </>
-          ) : (
-            <p className="mt-2 text-[11px] text-ink-3">读取中…</p>
+    <div className="flex h-full min-h-0 max-[880px]:flex-col">
+      <SettingsNavigation active={section} onSelect={setSection} />
+      <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        {/* Reserve space for the floating chat launcher even at the minimum window width. */}
+        <div className="mx-auto max-w-[822px] pb-24 pl-6 pr-[88px] pt-6 min-[880px]:pl-10 min-[880px]:pt-10 min-[1160px]:pr-10">
+          {topicScoped && (
+            <label className="float-right flex items-center gap-2 text-[12px] text-ink-2">
+              当前主题
+              <select aria-label="当前主题" value={topicId} onChange={e => onPickTopic(e.target.value)}
+                disabled={!topics.length} className="max-w-[240px] rounded-lg border border-rule bg-white px-3 py-1.5 text-[13px] font-medium text-ink">
+                {!topics.some(t => t.id === topicId) && <option value={topicId}>{topicName || '请选择主题'}</option>}
+                {topics.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
           )}
+          {/* Keep editors mounted so changing categories preserves drafts and running tasks. */}
+          <section hidden={section !== 'topics'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">主题</h2>
+            <p className="mb-5 text-[13px] text-ink-2">点击名称切换主题。每个主题有独立的来源和排程。</p>
+            <TopicManager
+              topics={topics}
+              domains={domains}
+              activeId={topicId}
+              onPick={onPickTopic}
+              onCreate={onCreateTopic}
+              onChanged={onTopicsChanged}
+              onManageSources={focusSources}
+            />
+            <details className="mt-6 border-t border-rule pt-4">
+              <summary className="cursor-pointer text-[13px] font-medium text-ink-2 hover:text-ink">
+                管理领域<span className="font-normal text-ink-3">（{domains.length}）</span>
+              </summary>
+              <div className="mt-3">
+                <DomainManager
+                  domains={domains}
+                  onCreate={onCreateDomain}
+                  onRename={onRenameDomain}
+                  onRemove={onRemoveDomain}
+                  onChanged={onDomainsChanged}
+                />
+              </div>
+            </details>
+          </section>
+
+          <section hidden={section !== 'sources'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">本主题的事实源</h2>
+            <p className="mb-4 text-[13px] text-ink-2">只采集勾选的来源。来源健康度由各主题共享。</p>
+            <TopicSources
+              topicId={topicId}
+              topicName={topicName}
+              {...(onAddSource ? { onAddSource } : {})}
+            />
+          </section>
+
+          <section hidden={section !== 'selection'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">选材策略</h2>
+            <p className="mb-5 text-[13px] text-ink-2">保存后，下次采集或重新成稿时生效。</p>
+            <SelectionPolicySettings topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
+          </section>
+
+          <section hidden={section !== 'style'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">简报风格</h2>
+            <p className="mb-4 text-[13px] text-ink-2">首次保存会创建自定义风格。恢复默认后仍可查看历史版本。</p>
+            <PromptSettings topicId={topicId} topics={topics} onTopicsChanged={onTopicsChanged} />
+          </section>
+
+          <section hidden={section !== 'schedule'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">每日排程</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              {topicName ? `定时生成「${topicName}」简报。错过后 6 小时内会补跑一次。` : '请先选择主题。'}
+            </p>
+
+            <div className="card px-5 py-4">
+              <AutoLaunchRow />
+
+              <TopicSchedule topicId={topicId} />
+            </div>
+          </section>
+
+          <section hidden={section !== 'delivery-settings'} id="delivery-settings">
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">每日推送</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              向指定渠道发送各主题的定时摘要或无新增说明。渠道接受后仍可能延迟送达。
+            </p>
+            <DeliveryPanel />
+            <PushPanel />
+            <div className="mt-3">
+              <EmailPanel />
+            </div>
+          </section>
+
+          <section hidden={section !== 'run'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">手动运行</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              {topicName ? `立即采集会抓取「${topicName}」的新材料。重新成稿只用本地材料。` : '请先选择主题。'}
+            </p>
+            <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-7 shrink-0 text-[11px] text-ink-3">运行</span>
+                {current?.phase === 'running' ? (
+                  <>
+                    <button
+                      disabled
+                      className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper opacity-40"
+                    >
+                      运行中…
+                    </button>
+                    <button
+                      onClick={() => void cancel()}
+                      className="rounded-lg border border-cream px-4 py-2 text-[12px] text-ink-2 transition-colors hover:border-alert hover:text-alert"
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      disabled={!canStart}
+                      onClick={() => void start('collect')}
+                      className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
+                    >
+                      立即采集
+                    </button>
+                    <button
+                      disabled={!canStart}
+                      onClick={() => void start('compose')}
+                      className={SECONDARY_BTN + ' disabled:opacity-40'}
+                    >
+                      重新成稿
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="w-7 shrink-0 text-[11px] text-ink-3">导出</span>
+                <button onClick={() => void exportAs('md')} className={SECONDARY_BTN}>
+                  导出 Markdown
+                </button>
+                <button onClick={() => void exportAs('richtext')} className={SECONDARY_BTN}>
+                  复制富文本
+                </button>
+                <button onClick={() => void exportAs('html')} className={SECONDARY_BTN}>
+                  导出 HTML
+                </button>
+                <button onClick={() => void exportAs('pdf')} className={SECONDARY_BTN}>
+                  导出 PDF
+                </button>
+              </div>
+            </div>
+            <p className="mt-3 text-[12px] text-ink-3">文件导出至「文档/Meerkat」。</p>
+            {runningTopic && runningTopic !== topicId && (
+              <p className="mt-2 text-[11px] text-ink-3">
+                「{topics.find((t) => t.id === runningTopic)?.name ?? runningTopic}」正在运行，完成后即可开始。
+              </p>
+            )}
+            {current?.phase === 'running' && runProgress && (
+              <p className="mt-2 text-[11px] leading-5 text-ink-3">
+                {runProgress.done >= runProgress.total
+                  ? '源抓取完成，正在写成简报…'
+                  : `采集 ${runProgress.done}/${runProgress.total} · ${runProgress.name}`}
+              </p>
+            )}
+            {current && (
+              <p
+                className={[
+                  'mt-3 rounded-lg px-3 py-2 text-[11.5px]',
+                  current.phase === 'error' ? 'bg-alert/10 text-alert' : 'bg-cream/60 text-ink/70'
+                ].join(' ')}
+              >
+                {current.message}
+              </p>
+            )}
+            {message && <p className="mt-3 text-[11.5px] text-ink-2">{message}</p>}
+          </section>
+
+          <section hidden={section !== 'model-keys'} id="model-keys">
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">模型与密钥</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              使用模型会将候选材料发送给服务商。没有密钥时，仅在本机聚合标题和链接。
+            </p>
+            <details className="mb-4 rounded-xl border border-rule px-4 py-3">
+              <summary className="cursor-pointer text-[12px] font-medium">密钥来源和数据去向</summary>
+              <DataDisclosure />
+            </details>
+            <KeyPanel />
+            <details className="mt-3 rounded-xl border border-rule px-4 py-3 text-[12px]">
+              <summary className="cursor-pointer font-medium">成稿参数（只读）</summary>
+              <Row k="成稿模型" v="自动（优先 DeepSeek）" />
+              <Row k="温度" v="0.55" />
+              <Row k="最大输出" v="32,000 tokens" />
+            </details>
+          </section>
+
+          <section hidden={section !== 'account'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">账号</h2>
+            <AccountPanel />
+          </section>
+
+          <section hidden={section !== 'about'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">关于</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              通过 GitHub 检查更新。Windows 安装包尚未签名。
+            </p>
+            <AboutCard />
+            {onReplayOnboarding && (
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button onClick={onReplayOnboarding} className={SECONDARY_BTN}>
+                  查看使用引导
+                </button>
+                <p className="text-[12px] text-ink-3">不会修改设置或启动采集。</p>
+              </div>
+            )}
+          </section>
+
+          <section hidden={section !== 'about'} className="mt-8">
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">反馈</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              反馈仅在本机生成。分享前请检查预览，删除私人描述或来源名称。
+            </p>
+            <FeedbackPanel />
+          </section>
+
+          <section hidden={section !== 'diagnostics'}>
+            <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">排查问题</h2>
+            <p className="mb-4 text-[13px] text-ink-2">
+              包含版本、来源状态、最近运行和日志片段。已隐藏常见敏感信息，分享前请检查文件。
+            </p>
+            <button
+              onClick={() => void doDiagnostic()}
+              className="rounded-lg border border-cream px-4 py-2 text-[12px] text-ink/80 transition-colors hover:border-accent hover:text-ink"
+            >
+              导出诊断包
+            </button>
+            {diagnostic && <p role="status" className="mt-3 whitespace-pre-wrap break-words text-[12px] text-ink-2">{diagnostic}</p>}
+
+            <div className="mt-5 rounded-xl border border-rule bg-white px-4 py-3">
+              <div className="text-[11px] font-semibold tracking-[0.06em] text-ink-3">数据概览</div>
+              <details className="my-3 text-[12px] leading-5 text-ink-2">
+                <summary className="cursor-pointer font-medium text-accent">升级备份与恢复</summary>
+                <p className="mt-2">旧库升级前会保存一致副本，最多保留 3 份。旧副本可能包含早期的明文推送地址，请勿分享。</p>
+                <ol className="ml-4 mt-1 list-decimal space-y-1">
+                  <li>遇到版本不兼容，优先使用支持当前数据库的应用。恢复副本会丢失备份之后的变更。</li>
+                  <li>先从托盘彻底退出，保留整个数据目录。将 meerkat.db 和同名的 -wal、-shm、-journal 文件一起移到别处。</li>
+                  <li>从 meerkat.db.backups 复制兼容的 .db 文件，改名为 meerkat.db。重开后检查判断、跟踪、待看和渠道凭据。</li>
+                </ol>
+              </details>
+              {overview ? (
+                <>
+                  <div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11.5px]">
+                    <Stat label="条目" value={overview.items} />
+                    <Stat label="简报期数" value={overview.briefs} />
+                    <Stat label="已读" value={overview.read} />
+                    <Stat label="已收藏" value={overview.saved} />
+                    <Stat label="事实源" value={overview.totalSources} />
+                    <Stat label="失效" value={overview.failingSources} warn={overview.failingSources > 0} />
+                  </div>
+                  <div className="mt-2 text-[11px] text-ink-3">数据库版本 v{overview.schemaVersion}</div>
+                </>
+              ) : (
+                <p className="mt-2 text-[11px] text-ink-3">读取中…</p>
+              )}
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
     </div>
   )
 }
@@ -725,8 +742,7 @@ function KeyPanel(): React.JSX.Element {
   return (
     <div className="card px-5 py-4">
       <p className="mb-3 text-[11.5px] leading-relaxed text-ink-3">
-        简报成稿优先用 DeepSeek，其次 OpenAI / Anthropic；对话可以切到任意一家已配置的供应商。
-        密钥保存在本机（加密文件），也可以走环境变量。
+        成稿按 DeepSeek、OpenAI、Anthropic 的顺序选择可用模型。对话可单独切换。
       </p>
 
       <div className="space-y-4">
@@ -908,7 +924,7 @@ function AboutCard(): React.JSX.Element {
         </p>
       )}
       {!error && !result && (
-        <p className="mt-2 text-[11.5px] text-ink-3">会自动检查更新（成功后 24 小时内不重复，失败后约 1 小时重试）。</p>
+        <p className="mt-2 text-[11.5px] text-ink-3">每天自动检查一次，失败后约 1 小时重试。</p>
       )}
       {!error && result?.ok && result.hasUpdate && result.notes && (
         <details className="mt-2">

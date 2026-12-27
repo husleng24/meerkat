@@ -117,8 +117,10 @@ export function NavRail({ active, attentionSources, tracking, onNavigate }: Prop
   return (
     <nav
       aria-label="全局导航"
-      className={`flex w-[44px] shrink-0 flex-col items-center border-r border-rule bg-white pb-4 ${isMac ? 'pt-10' : 'pt-3'}`}
+      className={`relative flex w-[44px] shrink-0 flex-col items-center bg-white pb-4 ${isMac ? 'pt-10' : 'pt-3'}`}
     >
+      {/* The macOS traffic lights span both columns. Start the rule below them. */}
+      <span aria-hidden="true" className={`absolute bottom-0 right-0 w-px bg-rule ${isMac ? 'top-10' : 'top-0'}`} />
       <div className="flex flex-col gap-1">
         {ITEMS.map((item) => {
           const selected = active === item.id

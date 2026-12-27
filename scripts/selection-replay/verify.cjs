@@ -89,6 +89,15 @@ async function launch(width, height) {
     Object.defineProperty(navigator, 'clipboard', { value: { async writeText() { window.copies++ } } })
   })
   await page.locator('button[title^="设置"]').first().click()
+  const navigation = page.getByRole('navigation', { name: '设置分类' })
+  await navigation.waitFor()
+  const category = navigation.getByRole('combobox', { name: '设置分类' })
+  if (await category.isVisible()) {
+    await category.selectOption({ label: '选材策略' })
+    await category.focus()
+  } else {
+    await navigation.getByRole('button', { name: '选材策略' }).click()
+  }
   await page.getByRole('heading', { name: '选材策略' }).waitFor()
   await trigger().waitFor()
   assert.equal(await draft().inputValue(), '10')
@@ -379,7 +388,7 @@ async function interruption() {
 
 async function switchTopics() {
   const pick = async (name, id) => {
-    await button(name).click()
+    await page.getByRole('combobox', { name: '当前主题' }).selectOption({ label: name })
     await page.waitForFunction(id => localStorage.getItem('meerkat.topic') === id, id)
     assert.equal(await modal().count(), 0)
     assert.equal(await draft().inputValue(), '10')
