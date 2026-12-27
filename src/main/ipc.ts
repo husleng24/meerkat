@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { productRecheck, reviewProduct } from '../app/review-product'
+import { replaySessions } from './selection-replay'
 import { checkHistory } from '../app/check-history'
 import { previewEvidence, searchEvidence } from '../app/public-evidence'
 import { dispatchDelivery } from './delivery'
@@ -907,6 +908,12 @@ export function registerIpc(): void {
     s.domains.remove(parsed.data)
     return { ok: true }
   })
+
+  const replay = replaySessions(requireStore)
+  ipcMain.handle('selectionReplay:open', (event, raw) => replay.open(event.sender, raw))
+  ipcMain.handle('selectionReplay:materials', (event, raw) => replay.materials(event.sender, raw))
+  ipcMain.handle('selectionReplay:history', (event, raw) => replay.history(event.sender, raw))
+  ipcMain.handle('selectionReplay:close', (event, raw) => replay.close(event.sender, raw))
 
   ipcMain.handle('topics:list', () => {
     const s = requireStore()

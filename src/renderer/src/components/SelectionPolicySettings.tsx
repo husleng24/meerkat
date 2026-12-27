@@ -3,6 +3,7 @@ import type { Bucket, SelectionPolicy } from '../../../core/domain/types'
 import { BUCKETS, BUCKET_LABEL } from '../../../core/domain/types'
 import type { TopicPayload } from '../lib/ipc-types'
 import { resolveSelectionPolicy } from '../../../app/selection-policy'
+import { SelectionReplay } from './SelectionReplay'
 
 interface Props {
   topicId: string
@@ -104,6 +105,7 @@ function PolicyEditor({ topicId, topics, onTopicsChanged }: Props): React.JSX.El
         <button onClick={reset} className="text-[11px] text-ink-3 hover:text-ink">
           恢复默认
         </button>
+        {topic && <SelectionReplay topic={topic} />}
       </div>
 
       <div className="mt-3 text-[10.5px] text-ink-3">参与选材的板块</div>

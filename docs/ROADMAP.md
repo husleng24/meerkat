@@ -8,6 +8,8 @@
 
 ## v0.2.2 和下一次取舍
 
+根据 [Horizon 调研](section-research/HORIZON.md)提出的[只读选材对照与历史引用](GOAL-SELECTION-REPLAY.md)已完成[九项本地工程验收](verification/selection-replay/README.md)。读者可比较同批材料在两个上限下的去向，另查最近七期保存的引用。能否减少手查和漏报仍待真人验证，既定试用与评分口径保持不变。
+
 [公开依据选取与对照试用](GOAL-EVIDENCE-TRIAL.md)已完成[本地工程验收](verification/evidence-trial/README.md)。可以在做决定之前查找和复制一至两条依据。合并阅读组与个人条件组共用取证和作答工具，九种组合与离线复算均已演练。真人耗时、独立增益和复用仍待验证。
 
 [首次有效检查与无提醒复查](NEXT-GOAL.md)已完成[11 项本地工程验收](verification/check-history/README.md)。从「跟踪」能核对来源、完整时间和当时的版本，按周复查未检查、缺口和已读提醒。主持人可从无提醒项中离线抽一项。合成例里手查减少却漏报增加，实际试用也须同时检查这两个指标。

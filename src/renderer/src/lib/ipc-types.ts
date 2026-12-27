@@ -8,6 +8,8 @@ import type { CheckHistory, WeekRequest } from '../../../core/domain/check-histo
 import type { EventTimeline } from '../../../app/event-timeline'
 import type { StoryNotice } from '../../../app/story-reminder'
 import type { WeeklyReview } from '../../../app/weekly-review'
+import type { MaterialPage, ReplayFilter, ReplaySummary } from '../../../app/selection-replay'
+import type { HistoryPage } from '../../../app/selection-history'
 import type { SourceReplacement } from '../../../app/topics'
 import type { AddSourceResult, NewSourceInput } from '../../../app/source-edit'
 import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
@@ -589,6 +591,16 @@ export type PromptEvaluationPayload = PromptEvaluation
 
 type PromptWriteResult = { ok: true; profile: PromptProfilePayload } | { ok: false; error: string }
 
+type ReplayHandle = { topicId: string; id: string }
+type ReplaySearch = ReplayHandle & { query?: string; offset: number }
+
+export interface SelectionReplayBridge {
+  open(input: { topicId: string; maxItems: number }): Promise<ReplaySummary>
+  materials(input: ReplaySearch & { filter?: ReplayFilter }): Promise<MaterialPage>
+  history(input: ReplaySearch & { itemId?: string }): Promise<HistoryPage>
+  close(input: ReplayHandle): Promise<void>
+}
+
 export interface PromptsBridge {
   list: () => Promise<PromptProfilePayload[]>
   save: (input: PromptSaveInput) => Promise<PromptWriteResult>
@@ -727,6 +739,7 @@ export interface MeerkatBridge {
     remove: (id: string) => Promise<{ ok: boolean; error?: string }>
   }
   prompts?: PromptsBridge
+  selectionReplay?: SelectionReplayBridge
   topics?: {
     list: () => Promise<TopicPayload[]>
     create: (input: {

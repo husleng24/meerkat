@@ -9,6 +9,7 @@ import type {
   SearchResult,
   VideosBridge,
   PromptsBridge,
+  SelectionReplayBridge,
   PushBridge,
   DecisionsBridge,
   EventsBridge,
@@ -25,6 +26,12 @@ import type {
   SourcePack,
   StatsOverviewPayload
 } from '../renderer/src/lib/ipc-types'
+
+async function replayRequest<T>(channel: string, input: unknown): Promise<T> {
+  const result = await ipcRenderer.invoke('selectionReplay:' + channel, input)
+  if (result == null) throw new Error('无法读取本次试算，请重新试算')
+  return result
+}
 
 /**
  * 暴露给渲染进程的窄接口。
@@ -543,6 +550,13 @@ const api = {
       return () => ipcRenderer.removeListener('auth:changed', listener)
     }
   },
+
+  selectionReplay: {
+    open: (input) => replayRequest('open', input),
+    materials: (input) => replayRequest('materials', input),
+    history: (input) => replayRequest('history', input),
+    close: (input) => ipcRenderer.invoke('selectionReplay:close', input)
+  } satisfies SelectionReplayBridge,
 
   prompts: {
     list: () => ipcRenderer.invoke('prompts:list'),

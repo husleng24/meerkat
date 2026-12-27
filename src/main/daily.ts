@@ -13,7 +13,7 @@
  * 只能有一份实现，否则重跑出来的简报和正常跑出来的会慢慢对不上。
  */
 import { fetchSource } from '../adapters/sources'
-import { dedupeAll } from '../core/pipeline/dedupe'
+import { BRIEFED_TTL_MS, rankReusableItems } from '../app/reusable-items'
 import { createChatComposer, createNoopComposer } from '../adapters/llm/chat-composer'
 import { createProviderInstance, type ComposeTarget } from './providers'
 import { composeBrief, coverageOf, type BriefItem, type BriefSources } from '../app/compose-brief'
@@ -25,7 +25,7 @@ import { preparePublication, type Publication } from '../app/brief-save'
 import { RunCancelledError, isAbortError } from '../app/run-cancel'
 import { refreshStories, StoryRefreshFailure, type StoryBatch } from '../app/story-tracking'
 import { promptTextForTopic } from '../app/prompt-profile'
-import { applySelectionPolicy, resolveSelectionPolicy } from '../app/selection-policy'
+import { applySelectionPolicy, resolveSelectionPolicy, takeRanked } from '../app/selection-policy'
 import type { Store } from '../core/ports/store'
 import type { SelectionPolicy, Topic } from '../core/domain/types'
 
@@ -62,9 +62,6 @@ export interface RecomposeOutcome extends EditionOutcome {
   kind: 'recompose'
   reuse: ReturnType<typeof collectReusableItems>
 }
-
-/** 已推送记录保留 90 天，与 Python 原型的口径一致 */
-const BRIEFED_TTL_MS = 90 * 86_400_000
 
 export interface RunOptions {
   /** 主题：决定采哪些源、和谁比"昨天"、条目推给谁 */
@@ -185,15 +182,8 @@ export function collectReusableItems(
   now: number,
   policy = resolveSelectionPolicy(store.topics.get(topicId)?.selectionPolicy)
 ) {
-  const byId = new Map(store.sources.list().map((s) => [s.id, s.name]))
-
-  const staleIds = store.items.briefedIdsBefore(now - BRIEFED_TTL_MS, briefDay(now).start, topicId)
-
-  // One topic's duplicate may be another topic's only source.
-  const reports = store.items
-    .forTopicSince(topicId, now - policy.windowHours * 3_600_000)
-    .map((item) => ({ item, sourceName: byId.get(item.sourceId) ?? item.sourceId }))
-  const items = applySelectionPolicy(dedupeAll(reports).filter((it) => !staleIds.has(it.id)), policy)
+  const { byId, ranked } = rankReusableItems(store, topicId, now, policy)
+  const items = takeRanked(ranked, policy.maxItems)
 
   const counts = new Map<string, number>()
   for (const it of items) counts.set(it.sourceId, (counts.get(it.sourceId) ?? 0) + 1)

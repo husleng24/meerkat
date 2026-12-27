@@ -1,0 +1,132 @@
+{
+  "sample": "隔离合成数据库，真实 Electron 窗口，固定时钟，外部接口为替身",
+  "node": "v24.21.0",
+  "platform": "darwin",
+  "arch": "arm64",
+  "at": 1798336800000,
+  "sessions": [
+    {
+      "width": 1160,
+      "height": 825,
+      "checks": [
+        "越界及小数上限",
+        "同批上限 10 → 12",
+        "按标题查到撤回摘录和未入选原因",
+        "精确查回第 12 版的旧标题，排除相邻版本与其他主题",
+        "在当前窗口外按历史标题查证",
+        "按来源过滤并返回完整分页",
+        "空匹配不等于没有变化",
+        "查合并项与标题缺口",
+        "查此前已引用与板块未选",
+        "退出并保留草稿及入口焦点",
+        "模拟 IPC 中断后显示错误",
+        "同上限重试，无新增",
+        "修改输入立即移除旧结果，可重新计算",
+        "取消旧请求，关闭重开后晚到响应不覆盖新结果",
+        "切换主题，无来源且没有简报",
+        "有来源但窗口内无本地材料，返回原主题"
+      ],
+      "captures": [
+        "compare.png",
+        "withdrawal.png",
+        "history.png"
+      ],
+      "writesAndEffects": {
+        "writes": 0,
+        "blocked": 0,
+        "external": 0,
+        "scans": 0,
+        "mail": 0,
+        "notifications": 0,
+        "clipboard": 0,
+        "leaks": 0
+      },
+      "reads": 83,
+      "calls": {
+        "selectionReplay:open": 8,
+        "selectionReplay:materials": 18,
+        "selectionReplay:history": 5,
+        "selectionReplay:close": 7,
+        "prompts:list": 3,
+        "prompts:evaluations": 3,
+        "schedule:get": 3,
+        "sources:recommend": 3,
+        "sources:list": 3,
+        "topics:sourceIds": 3,
+        "brief:latest": 3
+      }
+    },
+    {
+      "width": 720,
+      "height": 520,
+      "checks": [
+        "重启，草稿与上轮结果均未恢复",
+        "同批上限 10 → 12",
+        "按标题查到撤回摘录和未入选原因",
+        "精确查回第 12 版的旧标题，排除相邻版本与其他主题",
+        "在当前窗口外按历史标题查证",
+        "退出并保留草稿及入口焦点"
+      ],
+      "captures": [
+        "focus.png",
+        "compare-narrow.png",
+        "withdrawal-narrow.png",
+        "history-narrow.png",
+        "history-end.png"
+      ],
+      "writesAndEffects": {
+        "writes": 0,
+        "blocked": 0,
+        "external": 0,
+        "scans": 0,
+        "mail": 0,
+        "notifications": 0,
+        "clipboard": 0,
+        "leaks": 0
+      },
+      "reads": 6,
+      "calls": {
+        "selectionReplay:open": 1,
+        "selectionReplay:materials": 2,
+        "selectionReplay:history": 4,
+        "selectionReplay:close": 1
+      }
+    }
+  ],
+  "electron": "44.11.3",
+  "tables": [
+    "brief_items",
+    "briefs",
+    "chat_messages",
+    "chat_threads",
+    "decision_notes",
+    "deliveries",
+    "domains",
+    "entities",
+    "event_notes",
+    "item_entities",
+    "item_flags",
+    "item_source_copies",
+    "items",
+    "manual_events",
+    "product_actions",
+    "product_check_events",
+    "product_preferences",
+    "prompt_evaluations",
+    "prompt_profile_versions",
+    "prompt_profiles",
+    "release_observations",
+    "release_scans",
+    "runs",
+    "settings",
+    "sources",
+    "stories",
+    "story_facts",
+    "story_items",
+    "story_updates",
+    "topic_sources",
+    "topics",
+    "video_creators",
+    "video_reports"
+  ]
+}

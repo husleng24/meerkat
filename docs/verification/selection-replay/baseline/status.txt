@@ -1,0 +1,12 @@
+## main...origin/main
+ M .gitignore
+ M docs/RELEASE.md
+ M docs/ROADMAP.md
+ M electron-builder.yml
+ M scripts/experimental/verify-default.cjs
+ D scripts/verify-result.json
+ M scripts/verify-sqlite.cjs
+ M tests/ipc-handlers.test.ts
+ M tests/keystore.test.ts
+?? docs/GOAL-SELECTION-REPLAY.md
+?? docs/section-research/HORIZON.md

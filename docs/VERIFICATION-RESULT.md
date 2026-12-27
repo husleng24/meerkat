@@ -1,5 +1,9 @@
 # Meerkat 桌面版验收记录
 
+## 2026-12-27　选材试算与历史引用 · 本地未发布
+
+[九项工程验收](verification/selection-replay/README.md)通过。155 个文件共 1,797 项测试通过，类型检查、构建、既有九组试用对照和默认规则隔离复核通过。macOS arm64 开发版使用合成库完成[两个窗口会话](verification/selection-replay/desktop/README.md)，33 张业务表内容未变。未验证其他平台、签名安装包和真人使用效果。B3 候选仍未达到门槛。
+
 ## 2026-12-26　主持人离线交接 · 本地未发布
 
 [八项工程验收](verification/trial-handoff/README.md)通过。152 个文件共 1,770 项测试通过，类型检查、构建、Node、两种架构开发版自检及九组试用对照通过。v38 数据库、提醒规则、原评分器保持不变。

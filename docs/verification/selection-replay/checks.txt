@@ -1,0 +1,58 @@
+2026-12-27　隔离副本运行摘录 · macOS 27.3 arm64
+Node v24.21.0　pnpm 11.1.2　Electron 44.11.3　Playwright Core 1.66.1
+基线 7f5f6f789fd0421032dc8af2ed1508f25642c05b
+v0.2.2 6b82257f616f09e4f0b94eee94458c91851c8438
+
+改动前源码重算与 baseline/prepare.json 逐字节一致。
+通过：两套规则，六次上限对照，七期、六期和无历史边界，逐表只读核对。
+Pacific/Honolulu 导出的 JSON 与 results.json 逐字节一致。
+临时预期将窗口份数 15 改为 16，退出码 1。
+选材复跑未通过，请核对「general 窗口份数」。
+
+本轮三个文件
+ Test Files  3 passed (3)
+      Tests  27 passed (27)
+选材用例 · Asia/Shanghai
+ Test Files  1 passed (1)
+      Tests  10 passed (10)
+选材用例 · America/Los_Angeles
+ Test Files  1 passed (1)
+      Tests  10 passed (10)
+已有八个文件
+ Test Files  8 passed (8)
+      Tests  90 passed (90)
+全量测试
+ Test Files  155 passed (155)
+      Tests  1797 passed (1797)
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+
+$ tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.tests.json --noEmit
+✓ built in 48ms
+✓ built in 6ms
+✓ built in 123ms
+已核对默认规则和桌面打包范围，未检出实验规则或入口 · 116 个文件
+
+桌面复跑
+桌面回放通过，窗口会话 2 业务表 33
+两次 flow.json 一致。
+A 甲 三张材料可交付
+A 乙 三张材料可交付
+A 丙 三张材料可交付
+B 甲 计时流程 窗口操作和重复重置通过
+B 乙 计时流程 窗口操作和重复重置通过
+B 丙 计时流程 窗口操作和重复重置通过
+C 甲 计时流程 窗口操作和重复重置通过
+C 乙 计时流程 窗口操作和重复重置通过
+C 丙 计时流程 窗口操作和重复重置通过
+C 丙 计时中断 窗口操作和重复重置通过
+C 丙 计时重开 窗口操作和重复重置通过
+C 甲 独立处置 窗口操作和重复重置通过
+C 乙 独立处置 窗口操作和重复重置通过
+C 丙 独立处置 窗口操作和重复重置通过
+C 丙 独立处置中断 窗口操作和重复重置通过
+C 丙 独立处置重开 窗口操作和重复重置通过
+matrix.json、旧例 score.json、对照 summary.json 与留存结果逐字节一致。
+合成复跑通过。四周抽样与完整汇总一致，手查 2/2 → 1/2，漏报 0/2 → 1/2，漏报增加。
+两个版本的逐例结果和判分均与首次一致。B3 门槛未通过。
+生产默认与 v0.2.2 的 40 条完整返回值和判分均一致。

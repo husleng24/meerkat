@@ -41,23 +41,33 @@ function clampInt(value: number | undefined, min: number, max: number, fallback:
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
-/** 先按板块过滤，再按关键词做小幅加减分，最后排序 */
-export function applySelectionPolicy<T extends Item>(items: T[], policy: SelectionPolicy): T[] {
+export interface RankedItem<T extends Item> {
+  item: T
+  boosted: string[]
+  suppressed: string[]
+}
+
+/** Rank once before applying the cap. Equal scores retain the deduplicator's order. */
+export function rankSelection<T extends Item>(items: T[], policy: SelectionPolicy): RankedItem<T>[] {
   const allowed = new Set<Bucket>(policy.buckets)
-  const boost = policy.boostKeywords.map((k) => k.toLowerCase())
-  const suppress = policy.suppressKeywords.map((k) => k.toLowerCase())
+  const adjusted = items.filter(item => allowed.has(item.bucket)).map(item => {
+    const text = policy.boostKeywords.length || policy.suppressKeywords.length
+      ? (item.title + ' ' + item.summary).toLowerCase() : ''
+    const matches = (keyword: string) => text.includes(keyword.toLowerCase())
+    const boosted = policy.boostKeywords.filter(matches)
+    const suppressed = policy.suppressKeywords.filter(matches)
+    let score = item.score
+    for (const _ of boosted) score += 1.5
+    for (const _ of suppressed) score -= 2.5
+    return { item: { ...item, score: Math.round(score * 100) / 100 }, boosted, suppressed }
+  })
+  return adjusted.sort((a, b) => b.item.score - a.item.score)
+}
 
-  const adjusted = items
-    .filter((it) => allowed.has(it.bucket))
-    .map((it) => {
-      let score = it.score
-      if (boost.length > 0 || suppress.length > 0) {
-        const blob = `${it.title} ${it.summary}`.toLowerCase()
-        for (const k of boost) if (blob.includes(k)) score += 1.5
-        for (const k of suppress) if (blob.includes(k)) score -= 2.5
-      }
-      return { ...it, score: Math.round(score * 100) / 100 }
-    })
+export function takeRanked<T extends Item>(ranked: RankedItem<T>[], maxItems: number): T[] {
+  return ranked.slice(0, maxItems).map(row => row.item)
+}
 
-  return adjusted.sort((a, b) => b.score - a.score).slice(0, policy.maxItems)
+export function applySelectionPolicy<T extends Item>(items: T[], policy: SelectionPolicy): T[] {
+  return takeRanked(rankSelection(items, policy), policy.maxItems)
 }

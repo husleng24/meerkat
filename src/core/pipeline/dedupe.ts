@@ -24,23 +24,25 @@ export function createDedupeState(): DedupeState {
   return { kept: [] }
 }
 
-function isDuplicate(item: Item, key: string, candidate: DedupedItem): boolean {
-  if (item.url === candidate.url) return true
-  if (isReleaseEntry(item.url) || isReleaseEntry(candidate.url)) return false
+export type MergeBasis = 'url' | 'title'
+export type MergeObserver = (entry: Sourced, representative: DedupedItem, basis: MergeBasis) => void
+
+function duplicateBasis(item: Item, key: string, candidate: DedupedItem): MergeBasis | undefined {
+  if (item.url === candidate.url) return 'url'
+  if (isReleaseEntry(item.url) || isReleaseEntry(candidate.url)) return undefined
   const k2 = titleKey(candidate.title)
-  if (!key || !k2) return false
-  if (Math.abs(key.length - k2.length) >= DEDUPE_MAX_LEN_DIFF) return false
-  return sequenceRatio(key, k2) > DEDUPE_RATIO && !conflictingChanges(item.title, candidate.title)
+  if (!key || !k2) return undefined
+  if (Math.abs(key.length - k2.length) >= DEDUPE_MAX_LEN_DIFF) return undefined
+  return sequenceRatio(key, k2) > DEDUPE_RATIO && !conflictingChanges(item.title, candidate.title) ? 'title' : undefined
 }
 
-/**
- * 吸收一条。返回是否被合并（true = 视为重复，未进入 kept）。
- * 纯逻辑但会修改 state，调用方按顺序 feed 即可。
- */
-export function absorb(state: DedupeState, entry: Sourced): boolean {
+/** Compare against retained entries only, in the original priority order. */
+export function absorb(state: DedupeState, entry: Sourced, onMerge?: MergeObserver): boolean {
   const key = titleKey(entry.item.title)
   for (const candidate of state.kept) {
-    if (!isDuplicate(entry.item, key, candidate)) continue
+    const basis = duplicateBasis(entry.item, key, candidate)
+    if (!basis) continue
+    onMerge?.(entry, candidate, basis)
     if (entry.sourceName !== candidate.sourceName && !candidate.alsoIn.includes(entry.sourceName)) {
       candidate.alsoIn.push(entry.sourceName)
     }
@@ -52,9 +54,9 @@ export function absorb(state: DedupeState, entry: Sourced): boolean {
 }
 
 /** Break score ties by source so concurrent fetch order never selects the representative. */
-export function dedupeAll(entries: Sourced[]): DedupedItem[] {
+export function dedupeAll(entries: Sourced[], onMerge?: MergeObserver): DedupedItem[] {
   const state = createDedupeState()
   const sorted = [...entries].sort((a, b) => b.item.score - a.item.score || a.item.sourceId.localeCompare(b.item.sourceId))
-  for (const e of sorted) absorb(state, e)
+  for (const e of sorted) absorb(state, e, onMerge)
   return state.kept
 }

@@ -41,14 +41,19 @@ export function buildBriefTrace(
   }
 }
 
-/** 读到旧数据/坏 JSON 时返回 undefined，而不是让整个简报打不开 */
+/** Existing readers use any well-formed entries even when parts of the trace are missing. */
 export function parseBriefTrace(raw: string | undefined): BriefTrace | undefined {
+  return inspectBriefTrace(raw)?.trace
+}
+
+/** Preserve evidence of dropped entries and defaulted fields for historical lookups. */
+export function inspectBriefTrace(raw: string | undefined): { trace: BriefTrace; complete: boolean } | undefined {
   if (!raw) return undefined
   try {
     const parsed = JSON.parse(raw) as Partial<BriefTrace>
     if (parsed?.version !== 1 || !Array.isArray(parsed.cited)) return undefined
     const attempt = parsed.kind === 'preview' && parsed.attempt
-    return {
+    const trace: BriefTrace = {
       version: 1,
       ...(attempt && typeof attempt.model === 'string' && typeof attempt.reason === 'string' &&
         Object.hasOwn(DRAFT_FAILURE_LABEL, attempt.reason)
@@ -76,6 +81,11 @@ export function parseBriefTrace(raw: string | undefined): BriefTrace | undefined
       ...(typeof parsed.notice === 'string' ? { notice: parsed.notice } : {}),
       ...(parsed.noChange === true ? { noChange: true } : {})
     }
+    const complete = parsed.cited.length === trace.cited.length &&
+      Number.isSafeInteger(parsed.candidates) && trace.candidates >= trace.cited.length &&
+      Number.isSafeInteger(parsed.droppedAsBriefed) && trace.droppedAsBriefed >= 0 &&
+      typeof parsed.filterOverridden === 'boolean'
+    return { trace, complete }
   } catch {
     return undefined
   }

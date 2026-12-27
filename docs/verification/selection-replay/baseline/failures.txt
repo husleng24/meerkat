@@ -1,0 +1,14 @@
+ FAIL  tests/selection-history.test.ts > 损坏的引用不能被当作完整记录中的未命中
+AssertionError: expected { version: 1, kind: 'model', …(6) } to not deeply equal { version: 1, kind: 'model', …(6) }
+ FAIL  tests/selection-replay-ui.test.tsx > 可独立试算，初值来自已保存策略，退出保留未保存的编辑并恢复焦点
+AssertionError: 缺少按钮 试算选材: expected undefined to be defined
+      Tests  2 failed (2)
+ FAIL  tests/selection-replay.test.ts > 在不重新成稿的情况下解释被上限挡住的第十二条，仍可查看撤回摘录
+TypeError: createSelectionReplay is not a function
+      Tests  1 failed (1)
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  tests/selection-replay.test.ts > 同 ID 不同原文且未合并时拒绝错误归位，不给两份材料同一席位
+AssertionError: expected [Function] to throw an error
+ FAIL  tests/selection-replay.test.ts > 异常长文本仍按完整标题查询，分页限制显示长度且不暴露带凭据的网址
+AssertionError: expected '示例示例示例示例示例示例示例示例示例示例示例示例示例示例示例示例示例示例示…' to have a length of 500 but got 10004
+      Tests  2 failed | 8 passed (10)
