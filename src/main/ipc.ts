@@ -21,7 +21,8 @@ import { summarizeProbe, type ProbeResult } from '../app/source-health'
 import { probeSource } from '../app/run-collect'
 import { productIds } from '../core/domain/product'
 import { previewProduct, productHistory, startProduct } from '../app/product-watch'
-import { isValidSchedule } from '../app/schedule'
+import { listStoryProgress } from '../app/story-progress'
+import { DEFAULT_SCHEDULE, isValidSchedule } from '../app/schedule'
 import { addSource, validateSource } from '../app/source-edit'
 import { applyImport, buildPack, parsePack, planImport } from '../app/source-pack'
 import { briefKind } from '../app/brief-trace'
@@ -213,7 +214,10 @@ const eventWatchTarget = z.object({
   key: z.string().min(1).max(200),
   topicId: topicIdSchema
 })
-const startWatchSchema = itemWatchTarget.extend({ watch: watchSchema, allowUncovered: z.boolean().optional() })
+const startWatchSchema = z.union([
+  itemWatchTarget.extend({ watch: z.literal('quick') }).strict(),
+  itemWatchTarget.extend({ watch: watchSchema, allowUncovered: z.boolean().optional() })
+])
 const productTarget = z.object({ productId: z.enum(productIds), topicId: topicIdSchema })
 const startProductSchema = productTarget.extend({ token: z.string().min(1).max(4096) })
 const productPageSchema = z.object({ id: z.string().min(1).max(80), offset: z.number().int().nonnegative() })
@@ -445,6 +449,7 @@ function runResult(out: DailyOutcome | RecomposeOutcome) {
     noChange: out.noChange,
     ...(out.notice ? { notice: out.notice } : {}),
     keptExisting: !out.save.write,
+    briefKind: out.briefKind,
     linkGood: out.linkCheck.good,
     linkTotal: out.linkCheck.total
   }
@@ -943,9 +948,7 @@ export function registerIpc(): void {
       id: parsed.data.id,
       name: parsed.data.name,
       domainId,
-      enabled: true,
-      hour: 8,
-      minute: 30,
+      ...DEFAULT_SCHEDULE,
       ...(parsed.data.editorialFocus?.trim()
         ? { editorialFocus: parsed.data.editorialFocus.trim() }
         : {}),
@@ -1261,7 +1264,7 @@ export function registerIpc(): void {
     return story ?? null
   })
 
-  ipcMain.handle('stories:list', () => requireStore().stories.summaries())
+  ipcMain.handle('stories:list', () => listStoryProgress(requireStore()))
 
   ipcMain.handle('stories:pendingPage', (_e, raw: unknown) => {
     const parsed = storyIdSchema.extend({ offset: z.number().int().nonnegative() }).safeParse(raw)

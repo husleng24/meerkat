@@ -1234,6 +1234,29 @@ describe('事件与个人记录共用稳定身份', () => {
   const note = (entityId: string, eventKey: string, text = '原判断') =>
     call('events:noteSave', { entityId, eventKey, note: text })
 
+  it('条目快捷跟踪拒绝未覆盖授权和附带规则，已启用原始来源时直接生效', () => {
+    const store = getStore()!
+    const topicId = 'quick-entry'
+    const sourceId = store.sources.list()[0]!.id
+    const itemId = report(topicId, 'a', 18, 'Orbit', sourceId)
+    const input = { itemId, topicId, watch: 'quick' }
+    store.topics.upsert({ ...store.topics.get('ai')!, id: topicId, name: '快捷跟踪测试' })
+    try {
+      expect(call('stories:start', input)).toMatchObject({ ok: false, coverage: { topicId } })
+      store.topics.setSources(topicId, [sourceId])
+      for (const extra of [{ allowUncovered: true }, { condition: '正式上线' }]) {
+        expect(call('stories:start', { ...input, ...extra }).ok).toBe(false)
+      }
+      expect(store.stories.list().some(s => s.topicId === topicId)).toBe(false)
+      const result = call('stories:start', input)
+      expect(result.ok).toBe(true)
+      expect(store.stories.get(result.storyId)).toMatchObject({ topicId, itemId, watch: { mode: 'progress' } })
+      expect(call('stories:start', input)).toMatchObject({ ok: true, existing: true, storyId: result.storyId })
+    } finally {
+      store.topics.remove(topicId)
+    }
+  })
+
   it('条目可直接跟踪，校验归属、条件和已保存判断，重复启动不会覆盖设置', async () => {
     const store = getStore()!
     const topicId = 'watch-entry'

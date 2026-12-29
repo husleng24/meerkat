@@ -39,6 +39,10 @@ global.setStep = next => { step = next }
 Date.now = () => step.at
 require('undici').fetch = async url => {
   const u = new URL(url)
+  if (step.feed && u.href === step.feed.url) {
+    effects.scans.push({ step: '首份简报', status: 200 })
+    return new Response(step.feed.xml, { headers: { 'content-type': 'application/rss+xml' } })
+  }
   const base = 'https://api.github.com/repos/' + step.repo + '/releases'
   const path = u.origin + u.pathname
   const list = path === base

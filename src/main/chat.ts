@@ -23,7 +23,7 @@ import { composeItemTimeline, type TimelineOutcome } from './item-timeline'
 import { collectRelatedItems } from '../app/event-timeline'
 import { bindEvent, findEvent } from '../app/event-identity'
 import { classifyIntent, hasAgentMention, stripMention, type AgentIntent } from '../app/agent-intent'
-import { watchTopicError } from '../app/story-coverage'
+import { watchTopicIssue } from '../app/story-coverage'
 import { currentStory, setStoryStatus, startWatch } from '../app/story-tracking'
 import { expandAliases } from './alias-expander'
 import { log } from './log'
@@ -215,8 +215,8 @@ async function sendCommentCommand(
   const initial = starting ? selected() : undefined
   let aliases: string[] | undefined
   if (initial) {
-    const error = watchTopicError(store, { ...target, event })
-    if (error) return { ok: false, error }
+    const issue = watchTopicIssue(store, { ...target, event })
+    if (issue) return { ok: false, error: issue.error }
     const item = initial.get(itemId)
     if (item) aliases = await expandAliases(deps, item, { model, signal })
     if (signal.aborted) return { ok: false, error: '已取消' }

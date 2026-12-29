@@ -26,6 +26,7 @@ export function useWatchCoverage(target: WatchTarget | undefined, mode: 'immedia
   return {
     scope,
     selected: scope?.topics.find((t) => t.id === scope.topicId),
+    show: (preview: WatchCoverage) => setScope(preview),
     change: (id: string) => scope && setScope({ ...scope, topicId: id }),
     reload: () => setRequestCount((count) => count + 1),
     clear: () => { setRequestCount(0); setScope(undefined) }

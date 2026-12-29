@@ -56,6 +56,8 @@ type PublicationInput = BriefCoverage & {
 }
 
 export interface Publication extends BriefStatus {
+  /** Present only when this run wrote an edition, including a local preview. */
+  briefKind?: BriefKind
   save: SaveDecision
   markedBriefed: number
   /** 只有这份内容可以发送。不能事后重读最新简报，那可能是另一轮的结果。 */
@@ -139,7 +141,7 @@ function publishBrief(store: Store, input: PublicationInput, draft: BriefOutcome
   store.briefs.save(brief)
   if (marked.length) store.items.markBriefed(marked, now, topicId)
   return {
-    save, ...status, markedBriefed: marked.length,
+    save, ...status, briefKind: draft.kind, markedBriefed: marked.length,
     ...(preview ? {} : { delivery: { date, markdown: draft.markdown, revision: briefRevision(brief) } })
   }
 }

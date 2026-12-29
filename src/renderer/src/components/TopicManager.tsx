@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DomainPayload, TopicPayload } from '../lib/ipc-types'
 import type { TopicsState } from '../lib/useTopics'
+import { NEW_TOPIC_SOURCE_LIMIT } from '../../../app/source-recommend'
+import { DEFAULT_SCHEDULE, describeSchedule } from '../../../app/schedule'
 
 interface Props {
+  focusCreate?: boolean
   topics: TopicPayload[]
   domains: DomainPayload[]
   activeId: string
@@ -20,6 +23,7 @@ interface Props {
  * 因为新建主题时必须有一个归属。
  */
 export function TopicManager({
+  focusCreate,
   topics,
   domains,
   activeId,
@@ -58,7 +62,7 @@ export function TopicManager({
       setNote(
         res.sourceCount && res.sourceCount > 0
           ? `已创建「${name}」，按推荐加入了 ${res.sourceCount} 个事实源`
-          : `已创建「${name}」，请在「事实源」中选择来源`
+          : `已创建「${name}」，请在「本主题订阅」中选择来源`
       )
       const select = onManageSources ?? onPick
       select(res.id)
@@ -107,6 +111,9 @@ export function TopicManager({
 
   return (
     <div>
+      <p className="mb-2 text-[12px] text-ink-2">
+        新主题最多加入 {NEW_TOPIC_SOURCE_LIMIT} 个推荐来源，默认{describeSchedule(DEFAULT_SCHEDULE)} 检查。创建后可调整订阅和排程。
+      </p>
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <input
           value={draftName}
@@ -115,6 +122,7 @@ export function TopicManager({
           onKeyDown={(e) => {
             if (e.key === 'Enter') void create()
           }}
+          autoFocus={focusCreate}
           aria-label="新主题名"
           placeholder="新主题名"
           className="min-w-0 flex-1 rounded-lg border border-rule bg-white px-3 py-2 text-[13px] outline-none focus:border-accent"

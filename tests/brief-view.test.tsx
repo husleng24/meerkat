@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, useMemo, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { parseBrief, type ParsedBrief } from '../src/renderer/src/lib/parseBrief'
 import { BriefView } from '../src/renderer/src/components/BriefView'
 import { useDecisions } from '../src/renderer/src/lib/useDecisions'
+import type { BriefTracePayload } from '../src/renderer/src/lib/ipc-types'
 import type { FlagsApi, ItemFlagState } from '../src/renderer/src/lib/useFlags'
 
 /**
@@ -33,14 +36,14 @@ const MD = `# AI 简报 · 2026-10-30（周五）
 - **丙事件（10-28）** 丙的正文。[C](https://example.com/c)
 `
 
-const brief: ParsedBrief = parseBrief(MD)
+const defaultBrief = parseBrief(MD)
 
 const BLANK: ItemFlagState = { isRead: false, isSaved: false, isHidden: false }
 
 /** 记录 toggle/markRead 的调用，断言"按 j 之后操作的是哪一条" */
 let calls: Array<[string, string]> = []
 
-function Harness(): React.JSX.Element {
+function Harness({ brief = defaultBrief, trace }: { brief?: ParsedBrief; trace?: BriefTracePayload }): React.JSX.Element {
   const [state, setState] = useState<Record<string, ItemFlagState>>({})
 
   const api = useMemo<FlagsApi>(() => {
@@ -59,7 +62,7 @@ function Harness(): React.JSX.Element {
   }, [state])
 
   const decisions = useDecisions(brief, api.idOf, 'ai', '2026-10-30')
-  return <BriefView brief={brief} date="2026-10-30" period="today" flags={api} decisions={decisions} comparison={null} previousDate="" />
+  return <BriefView brief={brief} trace={trace} date="2026-10-30" period="today" flags={api} decisions={decisions} comparison={null} previousDate="" />
 }
 
 let container: HTMLDivElement
@@ -90,6 +93,158 @@ afterEach(async () => {
     root.unmount()
   })
   container.remove()
+})
+
+describe('速览跳转', () => {
+  it('第二条速览按内容跨板块定位，同步高亮和快捷键，不打开外链或标记已读', async () => {
+    const brief = parseBrief(`## 三句话速览
+1. 暂无对应报道
+2. OpenAI 公开离线语音识别工具，代码已发布在 GitHub。
+3. OpenAI
+## 产品
+- **另一条消息** [甲](https://example.org/a)
+- **OpenAI 更新计费方式** [乙](https://example.org/b)
+## 开源
+- **OpenAI 开源离线语音识别工具** 代码托管在 GitHub。[丙](https://example.org/c)`)
+    await act(async () => root.render(<Harness brief={brief} />))
+    const rows = container.querySelectorAll<HTMLButtonElement>('section[aria-label="三句话速览"] button')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.textContent).toContain(brief.highlights[1])
+    const target = container.querySelector<HTMLElement>('#card-s1-i0')!
+    target.scrollIntoView = vi.fn()
+    await act(async () => rows[0]!.click())
+    expect(target.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
+    expect(document.activeElement).toBe(target)
+    expect(target.querySelector('article')?.classList.contains('border-accent')).toBe(true)
+    expect(target.querySelector('h3 button')?.getAttribute('aria-expanded')).toBe('true')
+    expect(target.textContent).toContain('代码托管在 GitHub')
+    expect(window.open).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    await key('s')
+    expect(calls).toEqual([['id-s1-i0', 'isSaved']])
+    await key('h')
+    await key('g')
+    await act(async () => rows[0]!.click())
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(2)
+    expect(target.textContent).toContain('已隐藏')
+    await key('h')
+    expect(target.querySelector('article')).not.toBeNull()
+  })
+
+  it('同一条速览引用多张卡片时可选择目标，不默认选第一张', async () => {
+    const summary = '1. [甲](https://example.com/a) 和 [丙](https://example.com/c)'
+    const brief = parseBrief(MD.replace('1. 第一条速览', summary))
+    await act(async () => root.render(<Harness brief={brief} />))
+    const options = container.querySelector('section[aria-label="三句话速览"] details')!
+    await act(async () => options.querySelector('summary')!.click())
+    const choices = options.querySelectorAll('button')
+    expect([...choices].map(button => button.textContent)).toEqual(['甲事件', '丙事件'])
+    await act(async () => choices[1]!.click())
+    expect(container.querySelectorAll('h3 button[aria-expanded="true"]')).toHaveLength(1)
+    expect(container.querySelector('#item-s1-i0')?.textContent).toContain('丙的正文')
+    await key('s')
+    expect(calls).toEqual([['id-s1-i0', 'isSaved']])
+  })
+})
+
+describe('紧凑阅读', () => {
+  it('长简报按原顺序保留 24 个标题，展开后可访问每一条原文', async () => {
+    const brief = parseBrief(readFileSync(join(__dirname, 'fixtures', 'brief-real.md'), 'utf8'))
+    const items = brief.sections.flatMap(section => section.items)
+    await act(async () => root.render(<Harness brief={brief} />))
+    const articles = [...container.querySelectorAll('article')]
+    expect(articles).toHaveLength(24)
+    expect(container.querySelectorAll('article a')).toHaveLength(0)
+    await act(async () => {
+      for (const article of articles) article.querySelector('h3 button')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    articles.forEach((article, index) => {
+      const item = items[index]!
+      expect(article.querySelector('h3')?.textContent).toContain(item.title)
+      expect([...article.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual([...new Set(item.links.map(link => link.url))])
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('收起时仅显示标题、来源和风险，展开或收起不改变已读标记', async () => {
+    const entry = container.querySelector('article')!
+    expect(entry.textContent).toContain('甲事件')
+    expect(entry.textContent).toContain('A')
+    expect(entry.textContent).toContain('缺少来源证据')
+    expect(entry.textContent).not.toContain('10-29')
+    expect(entry.textContent).not.toContain('甲的正文')
+    expect(entry.textContent).not.toContain('记下我的判断')
+    const title = entry.querySelector('h3 button') as HTMLButtonElement
+    await act(async () => title.click())
+    expect(entry.textContent).toContain('甲的正文')
+    expect(entry.textContent).toContain('记下我的判断')
+    await act(async () => title.click())
+    expect(title.getAttribute('aria-expanded')).toBe('false')
+    expect(calls).toEqual([])
+  })
+
+  it('仅按证据时间显示日期，区分推测与证据缺口，同名来源保留全部不同链接', async () => {
+    const brief = parseBrief(MD.replace('甲的正文。', '甲的正文。[A](https://example.com/a2)').replace('乙的正文', '预计下周上线').replace('丙的正文', '据称已经推出'))
+    const trace: BriefTracePayload = {
+      version: 1, kind: 'model', candidates: 2, droppedAsBriefed: 0, filterOverridden: false,
+      cited: ['a', 'a2'].map((slug, i) => ({
+        url: 'https://example.com/' + slug, urls: [], itemId: 'id-s0-i' + i, title: '原始标题' + i,
+        sourceName: '媒体甲', tier: 2, publishedAt: Date.UTC(2026, 9, 27, 20), score: 1, alsoIn: []
+      }))
+    }
+    await act(async () => root.render(<Harness brief={brief} trace={trace} />))
+    const [a, b, c] = container.querySelectorAll('article')
+    expect(container.textContent).toContain('模型整理')
+    expect(a!.textContent).toContain('媒体甲')
+    expect(a!.textContent).toContain('10-28')
+    expect(a!.textContent).not.toMatch(/事实|缺少来源证据|2 源|推测|传闻/)
+    expect(b!.textContent).toContain('含推测')
+    expect(b!.textContent).toContain('缺少来源证据')
+    expect(c!.textContent).toContain('传闻')
+    await act(async () => a!.querySelector('button')!.click())
+    expect([...a!.querySelectorAll('a')].map(link => link.href).sort()).toEqual(['https://example.com/a', 'https://example.com/a2'])
+    expect(a!.textContent).toContain('原始标题0')
+    expect(a!.textContent).toContain('原始标题1')
+    expect(a!.textContent).not.toContain('2 源')
+  })
+
+  it('同名链接只匹配部分证据时，页头和正文都保留缺口提示', async () => {
+    const brief = parseBrief('## 新闻\n- **甲** 正文 [甲](https://example.com/1) [甲](https://example.com/2)')
+    const trace: BriefTracePayload = {
+      version: 1, kind: 'model', candidates: 1, droppedAsBriefed: 0, filterOverridden: false,
+      cited: [{
+        url: 'https://example.com/1', urls: [], itemId: 'id-s0-i0', title: '原文',
+        sourceName: '甲', tier: 2, publishedAt: 0, score: 1, alsoIn: []
+      }]
+    }
+    await act(async () => root.render(<Harness brief={brief} trace={trace} />))
+    expect(container.querySelector('.brief-source')?.textContent).toContain('部分链接缺少来源证据')
+    expect(container.querySelector('article')?.textContent).toContain('部分链接缺少来源证据')
+    expect(container.textContent).not.toContain('仅来自')
+  })
+
+  it('对话面板按钮上的按键不会操作后台条目', async () => {
+    const panel = document.createElement('section')
+    panel.setAttribute('role', 'dialog')
+    const action = panel.appendChild(document.createElement('button'))
+    container.appendChild(panel)
+    action.focus()
+    await act(async () => {
+      for (const key of ['s', 'h', 'o']) action.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    })
+    expect(calls).toEqual([])
+    expect(window.open).not.toHaveBeenCalled()
+  })
+
+  it('移动只改变选中项，组合键不移动，回车可展开选中条目', async () => {
+    await key('j')
+    expect(container.querySelector('[aria-expanded="true"]')).toBeNull()
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })) })
+    await key('s')
+    expect(calls).toEqual([['id-s0-i1', 'isSaved']])
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+    expect(container.querySelector('#item-s0-i1')!.textContent).toContain('乙的正文')
+  })
 })
 
 describe('BriefView 键盘模型', () => {

@@ -71,8 +71,29 @@ async function showChoice(record: ProductAction, changes?: BasisChange[]) {
   return open
 }
 
+it('优先处理当前待核事项，判断、进展与统计按阅读顺序呈现，产品决定单独计数', async () => {
+  const open = vi.fn()
+  const gap = { id: 'product', title: 'Claude Code', reason: '来源暂时不可用' }
+  vi.stubGlobal('meerkat', { reviewWeek: async () => ({
+    ...week, productActions: [action], productGaps: [gap],
+    productUpdates: [{
+      storyId: 'product', at: action.at, batchId: action.at, kind: 'progress', reason: '正式发布',
+      evidence: { title: '正式发布 v2.1.353', sourceName: '官方', url: later.url, itemId: 'v2.1.353' }
+    }]
+  }) })
+  await act(async () => root.render(<ReviewPage onGoToday={vi.fn()} onOpenProduct={open} />))
+  const text = host.textContent!
+  const order = ['来源暂时不可用', '保留离线测试窗口', '有待观察', '官方发布与更正', '产品决定1']
+  for (const item of order) expect(text).toContain(item)
+  for (const [i, item] of order.entries()) if (i > 0) expect(text.indexOf(item)).toBeGreaterThan(text.indexOf(order[i - 1]!))
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '回到复核')!.click())
+  expect(open).toHaveBeenCalledWith(gap.id)
+})
+
 it('旧处置只有链接时保留缺失提示，后补原文单独展示，回到对应跟踪项', async () => {
   const open = await showChoice(action, [{ ...prior, kind: 'edited', quote: '补写离线安装步骤' }])
+  expect(host.textContent).toContain('产品决定1')
+  expect(host.textContent).not.toContain('还没有判断记录')
   expect(host.textContent).toContain('当时未保存原文')
   expect(host.textContent).toContain('我的判断 · 保留离线测试窗口')
   expect(host.textContent).toContain('在用版本 2.1.347')

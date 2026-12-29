@@ -1,88 +1,97 @@
-import type { BriefItem, BriefLink } from '../lib/parseBrief'
-import type { BriefTraceEntryPayload } from '../lib/ipc-types'
+import type { BriefItem } from '../lib/parseBrief'
 import type { DecisionEditor } from '../lib/useDecisions'
-import { CLAIM_LABEL, classifyClaim } from '../../../app/trust'
+import type { readingEvidence } from '../../../app/brief-cards'
+import { replaceLinks } from '../../../app/brief-links'
+import { briefDay } from '../../../app/brief-identity'
+import { classifyClaim } from '../../../app/trust'
 import { WatchControl } from './WatchControl'
 import { useWatchCoverage } from '../lib/useWatchCoverage'
 
-/**
- * 同一来源常被引用多次（模型给的是不同 URL）。
- * 直接并排渲染会变成 "TechCrunch TechCrunch TechCrunch"，
- * 所以按来源名归组、只保留一个可点链接，用 ×N 表达次数。
- */
-function groupLinks(links: BriefLink[]): Array<{ label: string; url: string; count: number }> {
-  const byLabel = new Map<string, { label: string; url: string; count: number }>()
-  for (const l of links) {
-    const hit = byLabel.get(l.label)
-    if (hit) hit.count += 1
-    else byLabel.set(l.label, { label: l.label, url: l.url, count: 1 })
-  }
-  return [...byLabel.values()]
-}
+type Evidence = ReturnType<typeof readingEvidence>
 
 interface Props {
   item: BriefItem
-  /** 这期引用到的来源证据；旧简报没有 */
-  trace?: BriefTraceEntryPayload
+  evidence: Evidence
   editor?: DecisionEditor
   tracking?: { topicId: string; itemId: string }
   selected: boolean
+  /** Undefined until first opened. Collapsing preserves watch drafts and in-flight requests. */
+  expanded: boolean | undefined
   saved: boolean
   hidden: boolean
   read: boolean
-  lead?: boolean
   onSelect: () => void
+  onToggle: () => void
   onToggleSave?: () => void
   onToggleHide?: () => void
-  onOpen: () => void
   onRead?: () => void
-  /** 有 itemId 时才给评论入口 */
   onComment?: (topicId?: string) => void
+  onOpenStory?: (id: string) => void
 }
 
-/**
- * 一条简报。
- *
- * 悬浮卡片：白底 + 1px 边框定轮廓，悬停时加一层很淡的靛蓝投影并上浮 1px。
- * 选中态用靛蓝描边 + 浅底，不用左侧色条——色条是廉价的强调。
- */
+const linkStyle = 'text-accent hover:underline underline-offset-2'
+
+function ReadingMeta({ item, evidence }: Pick<Props, 'item' | 'evidence'>) {
+  const { primary, links, missing } = evidence
+  const claim = classifyClaim(item.title, item.body)
+  const published = primary?.publishedAt
+  const date = published !== undefined && Number.isFinite(new Date(published).getTime()) ? briefDay(published).date : ''
+  const source = primary?.sourceName || links[0]?.label
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] font-normal leading-5 text-ink-2">
+      {source && <span className="max-w-[22ch] truncate" title={source}>{source}</span>}
+      {date && <time dateTime={date} title={date + ' 发布'} className="tabular-nums text-ink-3">{date.slice(5)}</time>}
+      {claim !== 'fact' && (
+        <span className={claim === 'rumor' ? 'text-red-700' : 'text-amber-800'} title="按措辞识别，请核对原文">
+          {claim === 'rumor' ? '传闻' : '含推测'}
+        </span>
+      )}
+      {(!primary || missing > 0) && (
+        <span className="text-amber-800">{primary ? '部分链接缺少来源证据' : '缺少来源证据'}</span>
+      )}
+    </span>
+  )
+}
+
+function Sources({ evidence, onRead }: Pick<Props, 'evidence' | 'onRead'>) {
+  const { links, entries } = evidence
+  return (
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-ink-2">{links.length ? '原文' : '没有可核对的原文链接'}</span>
+        {links.map(({ label, url }, i) => (
+          <a key={url} href={url} target="_blank" rel="noreferrer" onClick={onRead} className={linkStyle}>
+            {links.length > 1 && (i + 1) + '. '}{label || url} ↗
+          </a>
+        ))}
+      </div>
+      {entries.length > 0 && (
+        <details className="mt-2 leading-5 text-ink-2">
+          <summary className="w-fit cursor-pointer hover:text-ink">来源依据</summary>
+          {entries.map(entry => (
+            <div key={entry.itemId} className="mt-1.5 border-l-2 border-rule pl-2">
+              <p className="text-ink">{entry.title}</p>
+              <p>{entry.sourceName}（{tierLabel(entry.tier)}）{entry.alsoIn.length > 0 && ' · 合并报道 ' + entry.alsoIn.join('、')}</p>
+            </div>
+          ))}
+        </details>
+      )}
+    </>
+  )
+}
+
 export function ItemCard({
-  item,
-  trace,
-  editor,
-  tracking,
-  selected,
-  saved,
-  hidden,
-  read,
-  lead = false,
-  onSelect,
-  onToggleSave,
-  onToggleHide,
-  onOpen,
-  onRead,
-  onComment
+  item, evidence, editor, tracking, selected, expanded, saved, hidden, read,
+  onSelect, onToggle, onToggleSave, onToggleHide, onRead, onComment, onOpenStory
 }: Props): React.JSX.Element {
-  const decision = editor?.decision
-  const draft = editor?.draft
   const coverage = useWatchCoverage(tracking, 'lazy')
   const topicId = coverage.selected?.id ?? tracking?.topicId
 
-  const claim = classifyClaim(item.title, item.body)
-  const claimStyle =
-    claim === 'rumor'
-      ? 'bg-red-50 text-red-700'
-      : claim === 'inference'
-        ? 'bg-amber-50 text-amber-700'
-        : 'bg-cream text-ink-2'
-
   if (hidden) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-dashed border-rule bg-white/60 px-4 py-2.5 text-[12px] text-ink-3">
+      <div className="flex items-center gap-2 px-4 py-2.5 text-xs text-ink-3">
         <span className="truncate">已隐藏 · {item.title}</span>
-        <button onClick={onToggleHide} className="ml-auto shrink-0 font-medium text-accent hover:underline">
-          撤销
-        </button>
+        <button onClick={onToggleHide} className="ml-auto shrink-0 text-accent hover:underline">撤销</button>
       </div>
     )
   }
@@ -94,172 +103,128 @@ export function ItemCard({
       data-item-title={item.title}
       data-topic-id={topicId}
       onClick={onSelect}
-      className={[
-        'card card-hover group relative cursor-default px-[18px]',
-        // 选中态要"一眼看到"：加一圈 3px 的靛蓝光晕，不改边框宽度（避免布局抖动）
-        selected ? 'border-accent bg-accent-soft/45 shadow-[0_0_0_3px_rgba(79,70,229,0.14)]' : '',
-        lead ? 'py-[18px]' : 'py-[15px]'
-      ].join(' ')}
+      onFocus={onSelect}
+      className={`border-l-2 [overflow-wrap:anywhere] ${selected ? 'border-accent bg-accent-soft/35' : 'border-transparent'}`}
     >
-      <h3
-        className={[
-          'max-w-[62ch] font-bold leading-[1.55] tracking-[-0.015em] transition-colors',
-          lead ? 'text-[15.5px]' : 'text-[15px]',
-          read ? 'text-ink-2' : 'text-ink'
-        ].join(' ')}
-      >
-        {item.title}
-      </h3>
-
-      <p
-        className={[
-          'mt-1.5 max-w-[66ch] leading-[1.75] text-[#39424f]',
-          lead ? 'text-[14px]' : 'text-[13.8px]'
-        ].join(' ')}
-      >
-        {item.body}
-      </p>
-
-      <footer className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-3">
-        <span
-          className={`rounded-full px-2 py-0.5 text-[10px] ${claimStyle}`}
-          title="按措辞规则标注，不等于事实核查；传闻/推断请回看来源"
+      <h3>
+        <button
+          type="button"
+          aria-expanded={expanded ?? false}
+          onClick={onToggle}
+          className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent-soft/40 focus-visible:outline-offset-[-2px]"
         >
-          {CLAIM_LABEL[claim]}
-        </span>
-        {item.links.length > 0 && (
-          <span className="rounded-full bg-cream px-2 py-0.5 tabular-nums text-ink-2">{item.links.length} 源</span>
-        )}
-        <span className="flex flex-wrap items-center gap-x-2.5">
-          {groupLinks(item.links).map((l) => (
-            <a
-              key={l.label}
-              href={l.url}
-              target="_blank"
-              rel="noreferrer"
-              onClick={onRead}
-              className="text-accent/90 hover:text-accent hover:underline"
-            >
-              {l.count > 1 ? `${l.label} ×${l.count}` : l.label}
-            </a>
-          ))}
-        </span>
-        <span className="ml-auto flex items-center gap-3">
-          {onComment && (
-            <IconButton label="评论 · @agent 整理时间线" onClick={() => onComment(topicId)}>
-              💬
-            </IconButton>
-          )}
-          <span className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            {onToggleSave && (
-              <IconButton label={saved ? '取消收藏' : '收藏 (s)'} active={saved} onClick={onToggleSave}>
-                {saved ? '★' : '☆'}
-              </IconButton>
-            )}
-            <IconButton label="打开原文 (o)" onClick={onOpen}>
-              ↗
-            </IconButton>
-            {onToggleHide && (
-              <IconButton label="隐藏 (h)" onClick={onToggleHide}>
-                ✕
-              </IconButton>
-            )}
+          <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 @min-[570px]:flex-row @min-[570px]:items-baseline @min-[570px]:justify-between">
+            <span className={`text-[14.5px] font-semibold leading-[1.55] ${read ? 'text-ink-2' : 'text-ink'}`}>{item.title}</span>
+            <span className="flex items-center gap-1.5 @min-[570px]:shrink-0 @min-[570px]:max-w-[45%]">
+              {saved && <span aria-label="已收藏" className="text-accent">★</span>}
+              <ReadingMeta item={item} evidence={evidence} />
+            </span>
           </span>
-          {saved && <span className="font-medium text-accent/80">★ 已收藏</span>}
-          {read && <span className="text-accent/70">已读</span>}
-          {item.dateLabel && <span className="tabular-nums tracking-[0.04em]">{item.dateLabel}</span>}
-        </span>
-      </footer>
-
-      {trace && (
-        <details
-          className="mt-2 border-t border-cream/70 pt-2 text-[11px] leading-5 text-ink-2"
-          onClick={(e) => {
-            e.stopPropagation()
-            onSelect()
-          }}
-        >
-          <summary className="cursor-pointer select-none text-ink-2 hover:text-ink">来源依据</summary>
-          <p className="mt-1.5">
-            {trace.sourceName}（{tierLabel(trace.tier)}）· {relativeTime(trace.publishedAt)}
-            {trace.alsoIn.length > 0
-              ? ` · 另有 ${trace.alsoIn.length} 个来源合并：${trace.alsoIn.join('、')}`
-              : ' · 单一来源'}
-          </p>
-          <p className="mt-0.5 text-ink-2">这是它进入候选池的来源；最终取舍由本期编辑重点决定。</p>
-        </details>
-      )}
-
-      {editor && (
-        <div
-          className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-t border-cream/70 pt-2 text-[11px] leading-5 text-ink-2"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {draft ? (
-            <div className="w-full">
-              <textarea
-                autoFocus
-                rows={2}
-                maxLength={2000}
-                value={draft.note}
-                onChange={(e) => editor.edit(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') editor.cancel()
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void editor.save()
-                }}
-                placeholder="我的判断：这件事会改变什么？我准备做什么？"
-                className="w-full resize-y rounded-lg border border-accent/40 bg-white px-2.5 py-1.5 text-[11.5px] leading-relaxed outline-none"
-              />
-              <div className="mt-1 flex items-center gap-2">
-                <button
-                  disabled={editor.busy}
-                  onClick={() => void editor.save()}
-                  className="rounded bg-ink px-2 py-1 text-[10.5px] text-paper hover:opacity-90 disabled:opacity-40"
-                >
-                  保存判断
-                </button>
-                <button onClick={editor.cancel} className="text-[10.5px] text-ink-3 hover:text-ink">
-                  取消
-                </button>
-                {decision && (
-                  <button
-                    disabled={editor.busy}
-                    onClick={() => void editor.remove()}
-                    className="ml-auto text-[10.5px] text-ink-3 hover:text-alert disabled:opacity-40"
-                  >
-                    删除
-                  </button>
-                )}
-                {draft.error && <span className="text-alert">{draft.error}</span>}
-              </div>
+          <svg aria-hidden="true" viewBox="0 0 16 16" className={`h-4 w-4 shrink-0 text-ink-3 ${expanded ? 'rotate-180' : ''}`}>
+            <path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5" fill="none" />
+          </svg>
+        </button>
+      </h3>
+      {expanded && (
+        <div className="px-4 pb-3 text-xs text-ink-2">
+          {item.body && <p className="mb-3 text-[14px] leading-[1.75] text-ink">{replaceLinks(item.body, (_, label) => label)}</p>}
+          <Sources evidence={evidence} onRead={onRead} />
+          {editor && (
+            <div className="mt-3 flex flex-wrap items-start justify-between gap-2 border-t border-rule pt-2.5 leading-5">
+              <Judgment editor={editor} />
             </div>
-          ) : editor.resume ? (
-            <button onClick={editor.open} className="text-[10.5px] text-accent hover:underline">
-              同一条目已有草稿 · 在这里继续编辑
-            </button>
-          ) : decision ? (
-            <div className="flex w-full items-start gap-2">
-              <span className="shrink-0 font-medium text-accent">我的判断</span>
-              <span className="min-w-0 flex-1 whitespace-pre-wrap text-ink-2">{decision.note}</span>
-              <button
-                onClick={editor.open}
-                className="shrink-0 text-[10.5px] text-ink-3 hover:text-accent"
-              >
-                编辑
-              </button>
-            </div>
-          ) : (
-            <button
-              onClick={editor.open}
-              className="text-[10.5px] text-ink-3 hover:text-accent"
-            >
-              ＋ 记下我的判断
-            </button>
           )}
-          {tracking && !draft && <WatchControl key={tracking.topicId} target={tracking} coverage={coverage} judgment={decision?.note} />}
         </div>
       )}
+      <div hidden={!expanded || !!editor?.draft} className="px-4 pb-3 text-xs text-ink-2">
+        {tracking && expanded !== undefined && (
+          <WatchControl
+            key={JSON.stringify([tracking.topicId, tracking.itemId])}
+            target={tracking}
+            coverage={coverage}
+            judgment={editor?.decision?.note}
+            onOpenStory={onOpenStory}
+          />
+        )}
+        {expanded && (
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+            {onComment && <button onClick={() => onComment(topicId)} title="评论 · @agent 整理时间线" className="hover:text-accent">评论</button>}
+            {onToggleSave && <button title={saved ? "取消收藏" : "收藏 (s)"} onClick={onToggleSave} className="hover:text-accent">{saved ? '取消收藏' : '收藏'}</button>}
+            {onToggleHide && <button title="隐藏 (h)" onClick={onToggleHide} className="hover:text-accent">隐藏</button>}
+            {read && <span className="ml-auto">已读</span>}
+          </div>
+        )}
+      </div>
     </article>
+  )
+}
+
+function Judgment({ editor }: { editor: DecisionEditor }) {
+  const { draft, decision } = editor
+  return (
+    <>
+      {draft ? (
+        <div className="w-full">
+          <textarea
+            autoFocus
+            rows={2}
+            maxLength={2000}
+            value={draft.note}
+            onChange={(e) => editor.edit(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') editor.cancel()
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void editor.save()
+            }}
+            placeholder="我的判断：这件事会改变什么？我准备做什么？"
+            className="w-full resize-y rounded-lg border border-accent/40 bg-white px-2.5 py-1.5 text-[13px] leading-relaxed outline-none"
+          />
+          <div className="mt-1 flex items-center gap-2">
+            <button
+              disabled={editor.busy}
+              onClick={() => void editor.save()}
+              className="rounded bg-ink px-2 py-1 text-xs text-paper hover:opacity-90 disabled:opacity-40"
+            >
+              保存判断
+            </button>
+            <button onClick={editor.cancel} className="text-xs text-ink-3 hover:text-ink">
+              取消
+            </button>
+            {decision && (
+              <button
+                disabled={editor.busy}
+                onClick={() => void editor.remove()}
+                className="ml-auto text-xs text-ink-3 hover:text-alert disabled:opacity-40"
+              >
+                删除
+              </button>
+            )}
+            {draft.error && <span className="text-alert">{draft.error}</span>}
+          </div>
+        </div>
+      ) : editor.resume ? (
+        <button onClick={editor.open} className="text-xs text-accent hover:underline">
+          同一条目已有草稿 · 在这里继续编辑
+        </button>
+      ) : decision ? (
+        <div className="flex w-full items-start gap-2">
+          <span className="shrink-0 font-medium text-accent">我的判断</span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap text-ink-2">{decision.note}</span>
+          <button
+            onClick={editor.open}
+            className="shrink-0 text-xs text-ink-3 hover:text-accent"
+          >
+            编辑
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={editor.open}
+          className="text-xs text-ink-3 hover:text-accent"
+        >
+          ＋ 记下我的判断
+        </button>
+      )}
+    </>
   )
 }
 
@@ -269,41 +234,4 @@ function tierLabel(tier: number): string {
   if (tier === 3) return '社区'
   if (tier === 4) return '聚合'
   return '来源'
-}
-
-function relativeTime(ts: number | undefined): string {
-  if (ts === undefined) return '时间未知'
-  const hours = Math.max(0, (Date.now() - ts) / 3_600_000)
-  if (hours < 1) return '刚刚'
-  if (hours < 24) return `${Math.floor(hours)} 小时前`
-  return `${Math.floor(hours / 24)} 天前`
-}
-
-function IconButton({
-  children,
-  label,
-  active,
-  onClick
-}: {
-  children: React.ReactNode
-  label: string
-  active?: boolean
-  onClick: () => void
-}): React.JSX.Element {
-  return (
-    <button
-      title={label}
-      aria-label={label}
-      onClick={(e) => {
-        e.stopPropagation()
-        onClick()
-      }}
-      className={[
-        'grid h-6 w-6 place-items-center rounded-md text-[12px] transition-colors',
-        active ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-cream hover:text-ink'
-      ].join(' ')}
-    >
-      {children}
-    </button>
-  )
 }

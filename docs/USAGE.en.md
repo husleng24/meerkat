@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [简体中文](USAGE.md) · [Data and privacy](DATA.en.md) · [Development and troubleshooting](DEVELOPMENT.en.md)
 
-This guide covers [v0.2.2](releases/v0.2.2.md). The interface and linked topic guides are in Chinese. Look for the labels in parentheses. In the development build, Settings (设置) groups controls under 简报, 应用 and 帮助, with a dropdown in narrow windows. Features exclusive to that build are listed at the end.
+This guide covers the stable release, [v0.2.2](releases/v0.2.2.md). The interface and linked topic guides are in Chinese. If your sidebar has five destinations (今日, 跟踪, 周回顾, 资料库 and 设置), start with [the development build](#in-the-development-build).
 
 ## Generate your first brief
 
@@ -17,11 +17,11 @@ You can use Meerkat without an account. With no model key, you can still fetch h
 | Question | Where to look |
 | --- | --- |
 | Was this in the last edition? | Click Compare (与上期对比). Meerkat matches links and similar headlines. It can miss an item when both change. “Absent from the previous edition” (上期未列出) tells you only that the two lists differ. |
-| Which source supports this sentence? | Open the source count at the top and inspect the sentence citations (每句引用明细). On a card, expand 来源依据 to read the original. |
+| Which source supports this sentence? | Open the source count at the top and inspect the sentence citations (每句引用明细). Use the links on a card to read the originals and expand 来源依据 to check source details. |
 | What would change my mind? | Use 记下我的判断 on a card. Record the impact, next step and evidence you need. For example, “Retest once the vendor confirms SAML support for self-hosted deployments.” |
 | Where is an older story? | Browse past editions by date in 历史简报. Search (搜索) covers headlines and summaries with source, section and date filters. Read, saved and hidden states persist locally. |
 
-Rules label items as fact, inference or rumor. An optional model check (语义核对（模型）) suggests matching sources. Citation coverage counts sentences linked to evidence. Open the source to check whether it supports the claim. See [Reading the evidence indicators](TRUST.md).
+In v0.2.2, rules label items as fact, inference or rumor. An optional model check (语义核对（模型）) suggests matching sources. Citation coverage counts sentences linked to evidence. Open the source to check whether it supports the claim. See [Reading the evidence indicators](TRUST.md).
 
 Use `Ctrl` on Windows or `⌘` on macOS with `1` through `9` to switch topics, `K` to search or `J` to toggle brief chat.
 
@@ -29,7 +29,7 @@ Use `Ctrl` on Windows or `⌘` on macOS with `1` through `9` to switch topics, `
 
 ### Follow a story
 
-On an item or event, choose 有实质进展再告诉我, confirm the topic and click 开始跟踪 (Start tracking).
+In v0.2.2, choose 有实质进展再告诉我 on an item or event, confirm the topic and click 开始跟踪 (Start tracking). The [development build](#in-the-development-build) supports one-click tracking from brief items.
 
 For a specific trigger, open 设置提醒 → 满足条件, name the product, scope and action, and check the preview before saving. Try “Orbit 自托管正式版支持 SAML” for SAML support in Orbit’s stable self-hosted release. You can also watch for evidence against a saved judgment (出现反证) or save updates for the weekly review (每周汇总).
 
@@ -87,7 +87,7 @@ To use the changes, open 设置 → 手动运行 (运行与导出 in the develop
 
 ## Ask questions, group coverage and explore videos
 
-- **Ask about an edition** in the bottom-right panel and pick a configured provider. Each topic has one conversation per day. The model receives the brief and thread history. Unselected raw material stays out of this chat. See [Brief chat](AI-CHAT.md).
+- **Ask about an edition** by opening chat at the bottom right (bottom of the sidebar in the development build). Pick a configured provider. Each topic has one conversation per day. The model receives the brief and thread history. Unselected raw material stays out of this chat. See [Brief chat](AI-CHAT.md).
 - **Investigate an item** by selecting text to ask a question. Within a news card, you can also choose Track (跟踪). In a comment, try `@agent 请整理这件事的时间线` to request a timeline. Expand the [timeline](EVENT-TIMELINE.md) for sources, gaps and open questions. With no model or invalid citations, reports appear grouped by date.
 - **Browse by company or person** in Entities (实体). Meerkat recognizes official OpenAI and Anthropic sites and GitHub release links alongside aliases. For example, it can file a Claude Code release under Anthropic even when the title is just a version number. Add aliases to improve matching. Merge related events or choose 拆分事件 to split one. Restore automatic grouping with 恢复自动事件. Event and item judgments remain separate.
 - **Explore a video** in 视频解读. Add a YouTube creator by `@handle` or channel URL and choose from the latest 12 videos. Captions are required. Meerkat does no audio transcription. A model can suggest what to watch, timestamps and chapters. The transcript comes from the captions. Copy the report or export Markdown.
@@ -101,7 +101,23 @@ To use the changes, open 设置 → 手动运行 (运行与导出 in the develop
 
 ## In the development build
 
-These actions are unavailable in the v0.2.2 installers.
+These changes are not in the v0.2.2 installers. See the [development build screenshots](verification/desktop-reading/README.md).
+
+**On first launch**, try the local example (查看本地示例). It works offline and saves nothing. Choose one of four interests, review the sources and data sharing, then click 生成第一份简报. You can also create a custom topic (自定义主题) or skip setup. You need a connection to fetch headlines and read originals, but no model key.
+
+| Destination | What to do |
+| --- | --- |
+| Today (今日) | Start with pending updates and check status for the selected topic. If a check is pending (尚未检查) or incomplete (检查不完整), inspect coverage in 检查详情 and rerun the topic with 重新采集本主题 if needed. 查看依据 shows the evidence. 稍后再看 keeps the update pending. |
+| Tracking (跟踪) | Manage alerts for products and events. Open 复核与记录 on a tracked product to check release evidence. Expand 设置个人条件 to enter your environment and retest criteria. |
+| Weekly review (周回顾) | For outstanding checks (当前待核事项), click 回到复核. Below, review the last seven days of product decisions, notes and updates. Marking an update seen keeps it in this history. |
+| Library (资料库) | Switch between search (搜索), past briefs (历史简报), videos (视频解读) and entities (实体). Click 今日 to return to the latest edition. |
+| Settings (设置) | Under 常用, choose feeds for one topic in 本主题订阅. Add, troubleshoot or import shared sources in 管理全部事实源. Find selection and style under 更多设置 and diagnostics under 帮助. Narrow windows use a dropdown. |
+
+**Read a brief.** When a three-point overview is available, click an arrow to jump to an item or expand a group to choose one. Unmatched lines stay as plain text. Click a headline in the compact list for details and original links. Expanding an item leaves its read status unchanged. Wording can trigger speculation (含推测) or rumor (传闻) labels. Missing evidence gets a separate warning. Check the original even when no warning appears.
+
+**Track in one click.** Expand an item and click 有实质进展再告诉我. If the topic is clear and covers all original sources, Meerkat saves the alert and checks it on the next run. Otherwise, review the topic and coverage before clicking 开始跟踪. With no overlap, switch topics or choose 仅跟踪其他来源 to follow other sources only. The topic needs at least one enabled source. Use 管理跟踪 to adjust alerts. See the [tracking guide](WATCH.md).
+
+### Check history and evidence
 
 - **Investigate a quiet week**. Open 检查历史 on a tracked product. Browse Monday through Sunday in the device’s time zone to find missed checks, incomplete scans or alerts. Expand a check for release evidence and the last complete scan. This date range differs from Weekly review.
 - **Copy one or two pieces of evidence**. Select public excerpts in 复核与记录, preview and choose 复制选中依据. Your decision and reading state stay unchanged.

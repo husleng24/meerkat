@@ -8,7 +8,7 @@ import { MIGRATIONS } from '../src/adapters/store-sqlite/schema'
 import { migrate } from '../src/adapters/store-sqlite/db'
 import { reportVersionKey } from '../src/core/pipeline/change'
 import { watchTopics } from '../src/app/story-coverage'
-import { startWatch, refreshStories } from '../src/app/story-tracking'
+import { createStoryFromItem, startWatch, refreshStories } from '../src/app/story-tracking'
 import { runCollect, COLLECT_DEFAULTS } from '../src/app/run-collect'
 import type { Item, StoryWatch } from '../src/core/domain/types'
 
@@ -31,6 +31,52 @@ function setup(file = ':memory:') {
 }
 beforeEach(() => setup())
 afterEach(() => store.close())
+
+it('一键跟踪在写入时重新核对全部原始来源，覆盖减少则只返回确认范围', () => {
+  store.items.upsertMany([report('b', '另一份报道')])
+  const input = { topicId: 'a', itemId: 'same', watch: 'quick' } as const
+  store.topics.setSources('a', ['a', 'b'])
+  expect(watchTopics(store, input).topics.find(t => t.id === 'a')).toMatchObject({ covered: 2, total: 2 })
+  store.topics.setSources('a', ['a'])
+  expect(startWatch(store, input)).toMatchObject({
+    ok: false, coverage: { topicId: 'a', topics: expect.arrayContaining([
+      expect.objectContaining({ id: 'a', covered: 1, total: 2 })
+    ]) }
+  })
+  expect(store.stories.list()).toHaveLength(0)
+  expect(startWatch(store, { ...input, watch })).toMatchObject({ ok: true })
+})
+
+it('快捷开启只针对指定主题，无来源、无原始报道或唯一覆盖主题在别处时均不创建', () => {
+  const input = { topicId: 'b', itemId: 'same', watch: 'quick' } as const
+  expect(watchTopics(store, input).topicId).toBe('a')
+  expect(startWatch(store, input)).toMatchObject({ ok: false, coverage: { topicId: 'b' } })
+  expect(startWatch(store, { ...input, topicId: 'ai' })).toMatchObject({ ok: false })
+  expect(startWatch(store, { ...input, topicId: 'missing' })).toMatchObject({ ok: false })
+  expect(startWatch(store, { ...input, itemId: 'missing' })).toMatchObject({ ok: false })
+  expect(store.stories.list()).toHaveLength(0)
+})
+
+it('全覆盖才一键创建默认进展跟踪，重复操作不恢复暂停、不重写规则或创建新记录', () => {
+  const input = { topicId: 'a', itemId: 'same', watch: 'quick' } as const
+  const { storyId } = startWatch(store, input)
+  expect(store.stories.get(storyId!)).toMatchObject({ itemId: 'same', topicId: 'a', watch, status: 'active' })
+  for (const rule of [{ mode: 'weekly' }, { mode: 'condition', condition: '正式上线' }] as const) {
+    store.stories.update(storyId!, { status: 'paused', watch: rule })
+    expect(startWatch(store, input)).toMatchObject({ ok: true, storyId, existing: true })
+    expect(store.stories.get(storyId!)).toMatchObject({ status: 'paused', watch: rule })
+  }
+  expect(store.stories.list()).toHaveLength(1)
+})
+
+it('一键开启不隐式升级旧关键词提醒', () => {
+  const target = { topicId: 'a', itemId: 'same' }
+  const legacy = createStoryFromItem(store, target)!
+  store.stories.create(legacy)
+  const previous = store.stories.get(legacy.id)
+  expect(startWatch(store, { ...target, watch: 'quick' })).toMatchObject({ ok: true, existing: true, storyId: legacy.id })
+  expect(store.stories.get(legacy.id)).toEqual(previous)
+})
 
 it('旧库保留已删除的原来源，补齐开启时已有的同址来源，排除后来的转载', () => {
   const db = new Database(':memory:')
@@ -190,7 +236,7 @@ it('真实采集时每项来源统计均携带稳定标识，支持只查询本�
 
 it('当前主题未订阅原来源时阻止静默创建，显式选择有其他源的主题后可跟踪', () => {
   const input = { itemId: 'same', topicId: 'b', watch }
-  expect(startWatch(store, input)).toMatchObject({ ok: false })
+  expect(startWatch(store, input)).toMatchObject({ ok: false, coverage: { topicId: 'b' } })
   expect(startWatch(store, { ...input, allowUncovered: true })).toMatchObject({ ok: true })
   expect(startWatch(store, { ...input, topicId: 'ai', allowUncovered: true })).toMatchObject({ ok: false })
 })

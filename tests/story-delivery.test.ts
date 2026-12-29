@@ -138,8 +138,8 @@ it('原址更正与首发同一毫秒观测到，投递标识仍与各自已提�
       runStoriesAfterCollect(store, { topicId: 'ai', now: now + i, observedAt, itemIds: [item.id] })
     }
     const calls = ui.send.mock.calls.filter(([channel]) => channel === 'stories:notice')
-    expect(calls.map(([, notices]) => notices)).toEqual([now, now + 1].map(batchId =>
-      expect.arrayContaining([{ storyId: 'a', batchId, at: observedAt, itemId: item.id, title: item.title }])
+    expect(calls.map(([, notices]) => notices)).toEqual([item.title, item.title + ' · 更正公告，尚未上线'].map((title, index) =>
+      expect.arrayContaining([{ storyId: 'a', batchId: now + index, at: observedAt, itemId: item.id, title }])
     ))
     expect(store.stories.updates('a')).toMatchObject([
       { kind: 'correction', batchId: now + 1, at: observedAt }, { kind: 'progress', batchId: now, at: observedAt }

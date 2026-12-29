@@ -1,5 +1,11 @@
-import type { ItemOrigins, Source, Story, StoryBasis, StorySubject, StoryUpdate } from './types'
+import type { ItemOrigins, Source, Story, StoryBasis, StorySubject, StoryUpdate, StoryWatch } from './types'
 import type { Fact } from './story-claim'
+
+/** Only a reviewed rule can explicitly permit tracking without the original sources. */
+export type ItemWatchInput = {
+  topicId: string
+  itemId: string
+} & ({ watch: 'quick'; allowUncovered?: never } | { watch: StoryWatch; allowUncovered?: boolean })
 
 /** Only the coverage requirement changes when a user chooses critical sources. */
 export function requiredSources(members: ItemOrigins[], critical?: string[]): Set<string> {

@@ -82,7 +82,13 @@ async function click(text: string): Promise<void> {
 
 const editor = () => host.querySelector<HTMLTextAreaElement>('textarea[placeholder^="我的判断"]')
 
+async function openCard(index = 0): Promise<void> {
+  const heading = host.querySelectorAll<HTMLButtonElement>('article h3 button[aria-expanded]')[index]!
+  if (heading.getAttribute('aria-expanded') === 'false') await act(async () => heading.click())
+}
+
 async function draft(note = '草稿甲'): Promise<void> {
+  if (!editor()) await openCard()
   if (!editor()) await click('记下我的判断')
   const input = editor()!
   await act(async () => {
@@ -99,9 +105,51 @@ describe('设置入口', () => {
     await render()
     await click('去设置接模型')
     expect(active()?.id).toBe('model-keys')
-    await click('今日简报')
+    await click('今日')
     await click('设置')
     expect(active()?.querySelector('h2')?.textContent).toBe('主题')
+  })
+
+  it('从来源管理切回主题订阅时保持设置草稿和当前主题', async () => {
+    await render()
+    await click('设置')
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="新主题名"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '未完成')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('管理全部事实源')
+    expect(location.hash).toBe('#sources')
+    expect(host.textContent).toContain('新增事实源')
+    expect(host.querySelector('nav[aria-label="全局导航"] [aria-current]')?.textContent).toBe('设置')
+    await click('本主题订阅')
+    expect(location.hash).toBe('#settings')
+    expect(active()?.querySelector('h2')?.textContent).toBe('本主题的事实源')
+    await click('主题与领域')
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="新主题名"]')?.value).toBe('未完成')
+  })
+
+  it('自定义主题跳过首跑，直达已有主题创建表单', async () => {
+    const complete = vi.fn(async () => ({ ok: true }))
+    const start = vi.fn()
+    Object.assign(api, { onboarding: { get: async () => ({ shouldShow: true }), complete, start } })
+    await render()
+    await click('自定义主题')
+    expect(start).not.toHaveBeenCalled()
+    expect(complete).toHaveBeenCalledWith({ skipped: true })
+    expect(active()?.querySelector('h2')?.textContent).toBe('主题')
+    expect(document.activeElement).toBe(host.querySelector('input[aria-label="新主题名"]'))
+  })
+
+  it.each(['add', 'edit'])('来源深链 %s 仍直达全局管理的目标表单', async (action) => {
+    api.sources.list = vi.fn().mockResolvedValue([{
+      id: 'test', name: '开发日志', kind: 'rss', bucketHint: 'product', enabled: true, failStreak: 2
+    }])
+    history.replaceState(null, '', '#sources/' + action)
+    await render()
+    expect(host.querySelector('nav[aria-label="设置分类"] [aria-current]')?.textContent).toBe('管理全部事实源')
+    if (action === 'add') expect(host.querySelector('[placeholder="例如：我的博客"]')).not.toBeNull()
+    else expect(host.textContent).toContain('编辑：开发日志')
   })
 
   it('从外发待处理提示直达当前交付记录', async () => {
@@ -289,7 +337,7 @@ describe('简报的期次与类型', () => {
       messages: async () => [{ id: 'msg', threadId: 'thread', role: 'user', content: '上一版的问题', createdAt: 1 }]
     } })
     await render()
-    expect(host.querySelector('header')?.textContent).toContain('2026年12月17日')
+    expect(host.querySelector('main header')?.textContent).toContain('2026年12月17日')
     expect(host.querySelector('h1')?.textContent).toBe('最新简报')
     expect(host.querySelector('h1')?.classList.contains('sr-only')).toBe(false)
     expect(ensure).toHaveBeenCalledTimes(1)
@@ -310,6 +358,7 @@ describe('简报的期次与类型', () => {
     await render()
     expect(host.querySelector('article')?.textContent).toContain('文章a1')
     expect(host.textContent).not.toContain('去设置接模型')
+    await click('资料库')
     await click('历史简报')
     const row = Array.from(host.querySelectorAll('button')).find(el => el.textContent?.includes('历史稿'))
     expect(row?.textContent).toContain('当前')
@@ -344,7 +393,7 @@ describe('简报页头', () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
     api.briefLatest.mockResolvedValue(shortBrief())
     await render()
-    const header = host.querySelector('header')!
+    const header = host.querySelector('main header')!
     const title = header.querySelector('h1')!.parentElement!
     const time = title.querySelector('time')
     expect(title.textContent).toContain('主题a')
@@ -384,7 +433,7 @@ describe('简报页头', () => {
       ...shortBrief(), previous: { date: '2026-12-16', markdown: edition('b').markdown }
     })
     await render()
-    const header = host.querySelector('header')!
+    const header = host.querySelector('main header')!
     expect(header.textContent).toContain('2026年12月17日')
     expect(header.textContent).toContain('近 48 小时')
     expect(header.textContent).toContain('简讯新增 1 条')
@@ -423,7 +472,7 @@ describe('简报页头', () => {
       urlToId: { [main.url]: main.itemId, [other.url]: other.itemId }
     })
     await render()
-    const header = host.querySelector('header')!
+    const header = host.querySelector('main header')!
     expect(header.textContent).not.toContain('仅来自')
     expect(header.textContent).toContain('引用 3 个来源')
     await click('引用 3 个来源')
@@ -439,7 +488,7 @@ describe('简报页头', () => {
       trace: makeTrace({ cited: trace!.cited, candidates: 3, sourceCount: 46 })
     })
     await render()
-    const header = host.querySelector('header')!
+    const header = host.querySelector('main header')!
     expect(header.textContent).toContain('46 个信息源')
     expect(header.textContent).toContain('精选 3 条')
     expect(header.querySelector('button[aria-label="2 条缺少来源证据，来源与引用"]')?.textContent).toBe('2 条缺少来源证据')
@@ -450,7 +499,7 @@ describe('简报页头', () => {
       sourceCount: 3, failedSources: 2, notice: '覆盖不全，共 3 个源，2 个信息源抓取失败 · 简讯 · 新增 1 条'
     }))
     await render()
-    expect(host.querySelector('header')?.textContent).toContain('简讯新增 1 条')
+    expect(host.querySelector('main header')?.textContent).toContain('简讯新增 1 条')
     expect(host.textContent?.match(/新增 1 条/g)).toHaveLength(1)
     const warning = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('覆盖不全'))
     expect(warning?.textContent).toContain('2 个抓取失败')
@@ -468,12 +517,43 @@ describe('简报页头', () => {
     })
     await render()
     expect(host.textContent).toContain(notice)
-    expect(host.querySelector('header')?.textContent).toContain('1 条缺少来源证据')
+    expect(host.querySelector('main header')?.textContent).toContain('1 条缺少来源证据')
     expect(host.textContent).not.toMatch(/新增|仅来自|与上期对比/)
   })
 })
 
 describe('简报的阅读状态', () => {
+  it('历史稿经周回顾回到今日显示最新一期，搜索快捷键定位资料库', async () => {
+    const date = '2026-12-16'
+    Object.assign(api, {
+      briefByDate: async () => ({ ...edition('a', 2), date }),
+      briefList: async () => [{ date, createdAt: 1, kind: 'model', model: 'test', summary: '过往简报' }]
+    })
+    history.replaceState(null, '', '#timeline')
+    await render()
+    await click(date)
+    expect(host.textContent).toContain('正在回看 ' + date)
+    await click('周回顾')
+    await click('今日')
+    expect(host.textContent).not.toContain('正在回看')
+    expect(host.textContent).toContain('文章a1')
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'k' })) })
+    expect(location.hash).toBe('#search')
+    expect(document.activeElement).toBe(host.querySelector('input[placeholder^="搜索"]'))
+    expect(host.querySelector('nav[aria-label="全局导航"] [aria-current]')?.textContent).toBe('资料库')
+  })
+
+  it('搜索深链保留关键词，已在搜索页时快捷键把焦点移回输入框', async () => {
+    history.replaceState(null, '', '#search/' + encodeURIComponent('产品 更新'))
+    await render()
+    const field = host.querySelector<HTMLInputElement>('input[placeholder^="搜索"]')!
+    expect(field.value).toBe('产品 更新')
+    field.blur()
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { metaKey: true, key: 'k' })) })
+    expect(document.activeElement).toBe(field)
+    expect(field.value).toBe('产品 更新')
+  })
+
   it('历史证据仍能查看和打开原文，失效条目不提供收藏、隐藏、评论或判断入口', async () => {
     const url = 'https://example.org/a1'
     const cited = [{ itemId: 'a1', title: '文章a1', url, urls: [url], sourceName: '旧来源', tier: 1, score: 1, alsoIn: [] }]
@@ -481,8 +561,9 @@ describe('简报的阅读状态', () => {
     await render()
     const card = host.querySelector('article')!
     expect(card.textContent).toContain('旧来源')
+    await openCard()
     expect(card.querySelector('a')?.href).toBe(url)
-    expect(Array.from(card.querySelectorAll('button'), (b) => b.title)).toEqual(['打开原文 (o)'])
+    expect([...card.querySelectorAll('button')]).toEqual([card.querySelector('h3 button[aria-expanded="true"]')])
     expect(host.textContent).not.toContain('已读 0 / 1')
   })
 
@@ -517,7 +598,7 @@ describe('简报的阅读状态', () => {
       expect(host.textContent).not.toMatch(/今天没有|明天再看|请检查来源后重试/)
       expect(host.textContent).toContain(noChange ? '本期简报没有新条目' : '覆盖不全')
     } else {
-      expect(host.querySelector('header')?.textContent).toContain('2026年12月16日')
+      expect(host.querySelector('main header')?.textContent).toContain('2026年12月16日')
       expect(host.textContent).toContain('抓取不完整')
     }
     const buttons = Array.from(host.querySelectorAll('button'), (b) => b.textContent)
@@ -526,8 +607,8 @@ describe('简报的阅读状态', () => {
     expect(buttons).not.toContain('立即采集')
     await click('回到最新')
     expect(host.querySelector('h1')?.textContent).toBe('今日简报')
-    expect(host.querySelector('header h1')?.classList.contains('sr-only')).toBe(true)
-    expect(host.querySelector('header')?.textContent).toContain('主题a')
+    expect(host.querySelector('main header h1')?.classList.contains('sr-only')).toBe(true)
+    expect(host.querySelector('main header')?.textContent).toContain('主题a')
     await click('重新检查')
     expect(runNow.mock.calls).toEqual([['a']])
   })
@@ -543,6 +624,7 @@ describe('简报的阅读状态', () => {
     await draft('第一张输入')
     expect(cards[0]!.querySelector('textarea')?.value).toBe('第一张输入')
     const staleSave = [...cards[0]!.querySelectorAll('button')].find(b => b.textContent === '保存判断')!
+    await openCard(1)
     const resume = [...cards[1]!.querySelectorAll('button')].find(b => b.textContent?.includes('继续编辑'))
     expect(resume).toBeDefined()
     await act(async () => resume!.click())
@@ -596,6 +678,7 @@ describe('简报的阅读状态', () => {
       ...first, createdAt: 2, markdown: first.markdown.replace('- **文章', '- **新增报道** 预告。\n\n- **文章')
     })
     await act(async () => api.emitBriefUpdated())
+    await openCard(1)
     expect(host.querySelectorAll('article')[1]!.querySelector('textarea')?.value).toBe('草稿甲')
     await click('保存判断')
     Object.assign(api.decisions, { remove: async () => ({ ok: false, error: '删除被拒绝' }) })
@@ -628,10 +711,12 @@ describe('简报的阅读状态', () => {
     expect(editor()?.value).toBe(note)
     await click('主题b')
     await click('主题a')
+    await openCard()
     expect(editor()?.value).toBe(note)
     await click('取消')
     await click('主题b')
     await click('主题a')
+    await openCard()
     expect(editor()).toBeNull()
   })
 
@@ -688,11 +773,13 @@ describe('简报的阅读状态', () => {
     expect(host.textContent).not.toContain('https://example.org/share')
     expect(api.share.stop).toHaveBeenCalled()
     await click('主题a')
+    await openCard()
     expect(editor()?.value).toBe('草稿甲')
     await click('保存判断')
     expect(api.decisions.save).toHaveBeenCalledWith({ itemId: 'a1', note: '草稿甲' })
     await click('主题b')
     await click('主题a')
+    await openCard()
     expect(editor()).toBeNull()
   })
 
@@ -706,6 +793,7 @@ describe('简报的阅读状态', () => {
     api.briefLatest.mockResolvedValue(edition('a', 2))
     await act(async () => api.emitBriefUpdated())
     expect(host.textContent).toContain('文章a2')
+    await openCard()
     expect(editor()).toBeNull()
     expect(host.textContent).not.toContain('https://example.org/share')
     expect(host.textContent).not.toContain('每句引用明细')
@@ -720,7 +808,8 @@ describe('桌面数据读取', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Electron/40')
     await render()
     expect(host.textContent).toContain('简报加载失败')
-    await click('事实源')
+    await click('设置')
+    await click('管理全部事实源')
     expect(host.textContent).toContain('事实源加载失败')
   })
 
@@ -729,7 +818,8 @@ describe('桌面数据读取', () => {
     await render()
     expect(host.textContent).toContain('预览样例')
     expect(host.textContent).toContain('手机阅读')
-    await click('事实源')
+    await click('设置')
+    await click('管理全部事实源')
     expect(host.textContent).toContain('预览样例')
   })
 
@@ -747,7 +837,8 @@ describe('桌面数据读取', () => {
     let refresh!: () => void
     Object.assign(api.sources, { onUpdated: (cb: () => void) => { refresh = cb } })
     await render()
-    await click('事实源')
+    await click('设置')
+    await click('管理全部事实源')
     api.sources.list = vi.fn().mockResolvedValue([{
       id: 's', name: '官方公告', bucketHint: 'product', kind: 'rss', enabled: true,
       failStreak: 1, lastError: '已连接，未能解析订阅内容'
@@ -761,7 +852,8 @@ describe('桌面数据读取', () => {
   it('源列表错误可重试，真实空列表也不会替换成样例', async () => {
     api.sources.list.mockRejectedValueOnce(new Error('读取失败'))
     await render()
-    await click('事实源')
+    await click('设置')
+    await click('管理全部事实源')
     expect(host.textContent).toContain('事实源加载失败')
     expect(host.textContent).not.toContain('预览样例')
     await click('重试')

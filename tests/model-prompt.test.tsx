@@ -30,7 +30,7 @@ describe('仅聚合提示', () => {
     const onOpenSettings = vi.fn()
     const onDismiss = vi.fn()
     const el = await render(<ModelPrompt onOpenSettings={onOpenSettings} onDismiss={onDismiss} />)
-    expect(el.textContent).toContain('仅聚合')
+    expect(el.textContent).toContain('仅聚合标题、来源和链接')
     expect(el.textContent).toContain('三句话速览')
 
     await act(async () => {

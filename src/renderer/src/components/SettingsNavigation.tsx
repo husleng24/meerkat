@@ -1,20 +1,21 @@
 const groups = [
   {
-    name: '简报',
+    name: '常用',
     pages: [
       ['topics', '主题与领域'],
-      ['sources', '事实源'],
-      ['selection', '选材策略'],
-      ['style', '简报风格'],
+      ['sources', '本主题订阅'],
+      ['all-sources', '管理全部事实源'],
       ['schedule', '每日排程'],
-      ['run', '运行与导出']
+      ['model-keys', '模型与密钥']
     ]
   },
   {
-    name: '应用',
+    name: '更多设置',
     pages: [
+      ['selection', '选材策略'],
+      ['style', '简报风格'],
+      ['run', '运行与导出'],
       ['delivery-settings', '每日推送'],
-      ['model-keys', '模型与密钥'],
       ['account', '账号']
     ]
   },

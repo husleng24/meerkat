@@ -14,7 +14,7 @@ interface Props {
   onPickTopic: (id: string) => void
   startRun: (topicId: string) => Promise<RunNowPayload>
   complete: (input: { skipped: true }) => Promise<boolean>
-  onDone: (target?: 'sources') => void
+  onDone: (target?: 'sources' | 'custom') => void
 }
 
 function formatElapsed(seconds: number): string {
@@ -23,12 +23,7 @@ function formatElapsed(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-/**
- * 首启引导：单屏选方向 → 运行 → 完成/失败。
- *
- * 不放在 shell 里，也不做多屏向导：
- * 首屏只问一个产品配置（方向），源和模型都推迟。
- */
+/** Viewing an example never completes onboarding or starts a collection. */
 export function Onboarding({
   mode,
   sourcePreviews,
@@ -106,14 +101,14 @@ export function Onboarding({
     }
   }
 
-  const skip = async (): Promise<void> => {
+  const skip = async (target?: 'custom'): Promise<void> => {
     if (busy) return
     setBusy(true)
     try {
       await complete({ skipped: true })
     } finally {
       setBusy(false)
-      onDone(count === 0 ? 'sources' : undefined)
+      onDone(target ?? (count === 0 ? 'sources' : undefined))
     }
   }
 
@@ -133,7 +128,15 @@ export function Onboarding({
       ? Math.max(0, result.nSources - result.nOk)
       : 0
   const hasLinkCheck = typeof result?.linkTotal === 'number' && result.linkTotal > 0
-  const empty = result?.noChange === true && !result.notice && failedSources === 0
+  const kind = result?.briefKind
+  const empty = kind === 'no-change' || (kind === undefined && result?.noChange === true && !result.notice && failedSources === 0)
+  const outcome = result?.keptExisting ? '已保留当天已有的简报'
+    : empty ? EMPTY_BRIEF_HEADING
+    : kind === 'incomplete' ? '检查不完整'
+    : kind === 'preview' ? '本次结果仅供本地预览'
+    : kind === 'short' ? '已生成本地简讯'
+    : kind === 'aggregate' ? '第一份简报好了 · 仅聚合'
+    : '第一份简报好了'
   const progressPct =
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.done / progress.total) * 100))
@@ -145,8 +148,8 @@ export function Onboarding({
       <div className="lumen-glow" />
 
       <main
-        className={`relative z-10 mx-auto flex w-full max-w-[728px] flex-1 flex-col px-6 pb-10 ${
-          IS_MAC ? 'pt-16' : 'pt-10'
+        className={`relative z-10 mx-auto flex w-full max-w-[728px] flex-1 flex-col px-6 pb-6 [@media(max-height:620px)]:pb-3 ${
+          IS_MAC ? 'pt-12' : 'pt-6 [@media(max-height:620px)]:pt-3'
         }`}
       >
         <div className={phase === 'choose' ? '' : 'w-full max-w-[620px]'}>
@@ -160,35 +163,39 @@ export function Onboarding({
 
           {phase === 'choose' && (
             <>
-              <h1
-                id="onboarding-title"
-                className="mt-9 text-[28px] font-bold leading-[1.45] tracking-[-0.02em] text-ink"
-              >
-                每天 5 分钟，
-                <br />
-                知道你在意的领域昨天真正变了什么
+              <h1 id="onboarding-title" className="mt-6 text-[25px] font-bold leading-snug tracking-tight [@media(max-height:620px)]:mt-3">
+                从每日简报开始，跟踪你在意的变化
               </h1>
-              <p className="mt-3.5 text-[13.5px] leading-[1.75] text-ink-2">
-                Meerkat 抓取公开信号源，只保留 48 小时内真正变化的内容，写成一份能读完的中文简报。
-                <br />
-                简报和判断保存在本机，不需要账号。
+              <p className="mt-2 text-[13px] leading-6 text-ink-2">
+                无需密钥即可阅读标题和原文、跟踪进展、记录判断。接入模型后可生成三句话速览和解读。
               </p>
+              <details aria-label="本地示例" className="mt-3 rounded-xl border border-rule bg-white px-4 py-3 text-[13px] [@media(max-height:620px)]:py-1.5">
+                <summary className="cursor-pointer font-medium text-accent">查看本地示例 · 从进展到判断</summary>
+                <div className="mt-3 space-y-1 border-t border-rule pt-3 leading-6 text-ink-2">
+                  <p className="text-[11.5px] text-ink-3">虚构示例 · 不联网、不保存</p>
+                  <p className="font-semibold text-ink">青禾笔记 2.1 正式发布，离线编辑结束测试</p>
+                  <p>发布说明只提到桌面版，手机版仍待核实。</p>
+                  <p>我的判断 · 继续等，确认手机版也支持后再让团队切换。</p>
+                </div>
+              </details>
 
               {replay && (
-                <p className="mt-3 text-[11.5px] text-ink-3">
-                  这是引导预览，不会创建主题、不会改动设置，也不会跑采集。
+                <p className="mt-3 text-[12px] text-ink-2">
+                  这是引导预览，不会创建主题、修改设置或启动采集。
                 </p>
               )}
 
-              <section className="mt-8" aria-labelledby="directions-title">
-                <h2 id="directions-title" className="text-[13.5px] font-semibold text-ink">
-                  先盯哪个方向？
-                </h2>
-                <p className="mt-1 text-[11.5px] text-ink-3">
-                  选一个方向生成第一份简报，之后可以再添加主题。
-                </p>
-
-                <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <section className="mt-5 [@media(max-height:620px)]:mt-2" aria-labelledby="directions-title">
+                <div className="flex items-center justify-between">
+                  <h2 id="directions-title" className="text-[14px] font-semibold">先盯哪个方向？</h2>
+                  {!replay && (
+                    <button type="button" onClick={() => void skip('custom')} disabled={busy}
+                      className="text-[12px] text-accent hover:underline disabled:opacity-40">
+                      自定义主题
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {ONBOARDING_DIRECTIONS.map((d) => {
                     const on = picked.id === d.id
                     const preview = sourcePreviews?.[d.id]
@@ -200,7 +207,8 @@ export function Onboarding({
                         onClick={() => setPicked(d)}
                         disabled={busy}
                         className={[
-                          'relative flex min-h-[98px] flex-col items-start rounded-[14px] border px-4 py-3.5 text-left transition-colors disabled:opacity-60',
+                          'relative flex min-h-[86px] min-w-0 flex-col items-start rounded-xl border px-4 py-2.5 text-left transition-colors disabled:opacity-60',
+                          '[@media(max-height:620px)]:min-h-0 [@media(max-height:620px)]:py-1.5',
                           on
                             ? 'border-accent bg-[#f7f8ff]'
                             : 'border-rule bg-white hover:border-accent/40'
@@ -227,7 +235,7 @@ export function Onboarding({
                         </span>
                         <span className="text-[13.5px] font-semibold text-ink">{d.name}</span>
                         <span className="mt-1 text-[11.5px] leading-[1.5] text-ink-3">{d.desc}</span>
-                        <span className="mt-auto max-w-full truncate pt-2.5 text-[11px] tabular-nums text-ink-2">
+                        <span className="mt-auto max-w-full truncate pt-2.5 text-[11px] tabular-nums text-ink-2 [@media(max-height:620px)]:pt-0.5">
                           {preview ? [`${preview.count} 个源`, ...preview.examples].join(' · ') : '示例'}
                         </span>
                       </button>
@@ -236,14 +244,14 @@ export function Onboarding({
                 </div>
               </section>
 
-              <details className="mt-4 text-[11.5px] text-ink-2">
+              <details className="mt-4 text-[11.5px] text-ink-2 [@media(max-height:620px)]:mt-2">
                 <summary className="cursor-pointer leading-relaxed">
-                  检测到可用密钥时，首份简报会自动将候选素材交给外部模型。查看密钥来源和数据去向
+                  采集需要联网。检测到可用密钥且需要模型时，会自动将候选素材交给外部模型。查看数据去向
                 </summary>
                 <DataDisclosure />
               </details>
 
-              <div className="mt-4 flex items-center gap-4">
+              <div className="mt-4 flex items-center gap-4 [@media(max-height:620px)]:mt-2">
                 {!replay && (
                   <button
                     type="button"
@@ -257,18 +265,19 @@ export function Onboarding({
                 <button
                   type="button"
                   onClick={() => void run()}
+                  aria-describedby="onboarding-action-hint"
                   disabled={busy || (!replay && count === 0)}
                   className="ml-auto h-11 rounded-[11px] bg-ink px-6 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
                   {replay ? '关闭预览' : '生成第一份简报'}
                 </button>
               </div>
-              <p className="mt-3 text-right text-[11px] text-ink-3">
+              <p id="onboarding-action-hint" className="mt-3 text-right text-[11px] text-ink-3 [@media(max-height:620px)]:mt-1">
                 {replay
                   ? '回看模式：只展示，不写任何数据。'
                   : count === 0
                     ? '该方向没有可用源，请改选方向或先添加事实源。'
-                    : '第一份大约需要 1–2 分钟，不接模型也能出「仅聚合」版。'}
+                    : '生成完成、跳过或自定义主题后，已有排程将恢复运行。'}
               </p>
             </>
           )}
@@ -329,11 +338,13 @@ export function Onboarding({
           {phase === 'done' && (
             <>
               <h1 className="mt-9 text-[24px] font-bold leading-[1.35] tracking-[-0.02em] text-ink">
-                {empty ? EMPTY_BRIEF_HEADING : '第一份简报好了'}
+                {outcome}
               </h1>
               <p className="mt-3 text-[13.5px] leading-[1.75] text-ink-2">
                 「{picked.name}」{result?.date && ` · ${result.date}`}
-                {empty ? '。可在「今日简报」重新检查。' : ` · ${result?.nKept ?? 0} 条。可在报头点「更新」，或在设置里调整定时采集。`}
+                {empty || kind === 'incomplete'
+                  ? '。可在「今日」重新检查。'
+                  : '。打开条目即可核对原文、记录判断或开启跟踪。'}
               </p>
 
               <div className="mt-7 rounded-[14px] border border-rule bg-white p-5">
@@ -350,7 +361,7 @@ export function Onboarding({
                     <div className="text-[21px] font-bold leading-none tabular-nums text-ink">
                       {result?.nKept ?? 0}
                     </div>
-                    <div className="mt-1.5 text-[10.5px] text-ink-3">条内容</div>
+                    <div className="mt-1.5 text-[10.5px] text-ink-3">条入库素材</div>
                   </div>
                   <div className="flex-1 border-l border-rule pl-5">
                     <div className="text-[21px] font-bold leading-none tabular-nums text-ink">
@@ -366,7 +377,7 @@ export function Onboarding({
                   </p>
                 )}
 
-                {!result?.notice && degraded && (
+                {!result?.notice && degraded && (kind === undefined || kind === 'aggregate') && (
                   <div className="mt-4 flex items-start gap-2.5 rounded-[10px] bg-cream px-3 py-2.5">
                     <span className="mt-0.5 inline-block rounded-[5px] bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold leading-[1.4] text-accent">
                       仅聚合
@@ -379,7 +390,7 @@ export function Onboarding({
 
                 {!result?.notice && failedSources > 0 && (
                   <p className="mt-3 text-[11.5px] leading-[1.65] text-ink-3">
-                    {failedSources} 个源这次没成功，可在「事实源」页看原因。
+                    {failedSources} 个源这次没成功，可在「设置」的「管理全部事实源」查看原因。
                   </p>
                 )}
               </div>
@@ -390,7 +401,7 @@ export function Onboarding({
                   onClick={() => onDone()}
                   className="ml-auto h-11 rounded-[11px] bg-ink px-6 text-[13px] font-semibold text-paper transition-opacity hover:opacity-90"
                 >
-                  {empty ? '查看采集结果' : '去读简报'}
+                  {empty || kind === 'incomplete' ? '查看采集结果' : kind === 'preview' ? '查看本地预览' : '去读简报'}
                 </button>
               </div>
             </>

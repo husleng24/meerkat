@@ -220,6 +220,7 @@ describe('卡片标记的最终状态', () => {
   it('点开第二个证据仍标读同一张卡，不按第二个链接单独标读', async () => {
     const { first, bridge } = desktop()
     await act(async () => root.render(<App />))
+    await act(async () => host.querySelector<HTMLButtonElement>('article h3 button')!.click())
     const anchor = host.querySelector<HTMLAnchorElement>('article a[href$="/second"]')!
     anchor.addEventListener('click', (event) => event.preventDefault())
     await act(async () => anchor.click())

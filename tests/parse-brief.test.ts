@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseBrief } from '../src/renderer/src/lib/parseBrief'
+import { resolveHighlights } from '../src/app/brief-cards'
 
 const md = readFileSync(join(__dirname, 'fixtures', 'brief-real.md'), 'utf8')
 
@@ -17,6 +18,32 @@ describe('parseBrief：真实简报', () => {
   it('三句话速览解析成 3 条', () => {
     expect(parsed.highlights).toHaveLength(3)
     expect(parsed.highlights[0]).toContain('Gemini 4 Carbon')
+  })
+
+  it('速览可对应多张正文卡片，复用当期位置，不要求持久化条目 ID', () => {
+    const items = parsed.sections.flatMap(s => s.items)
+    const rows = resolveHighlights(parsed.highlights, items)
+    expect(rows.map(row => row.targets.map(t => t.key))).toEqual([
+      [items[0]!.key], [items[1]!.key], [items[9]!.key, items[10]!.key]
+    ])
+  })
+
+  it('优先按链接定位，区分同页发布记录，未命中的链接不回退到相似标题', () => {
+    const cards = parseBrief(`## 产品
+- **服务升级** [更新](https://example.org/changelog#v1)
+- **开放注册** [更新](https://example.org/changelog#v2)`).sections[0]!.items
+    const targets = resolveHighlights([
+      '[服务升级](https://example.org/changelog?utm_source=feed#v2)',
+      '[开放注册](https://example.org/changelog#v3)',
+      '服务升级。'
+    ], cards)
+    expect(targets.map(row => row.targets)).toEqual([[cards[1]], [], [cards[0]]])
+  })
+
+  it('机构名冲突时相同的通用措辞不足以定位卡片', () => {
+    const cards = parseBrief('## 产品\n- **Anthropic 预计下月推出新功能** [原文](https://example.org/a)').sections[0]!.items
+    const rows = resolveHighlights(['OpenAI 预计下月推出新功能', 'Anthropic 预计下月推出新功能，敬请关注'], cards)
+    expect(rows.map(row => row.targets)).toEqual([[], cards])
   })
 
   it('板块数量与顺序', () => {

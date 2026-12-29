@@ -88,15 +88,26 @@ function ConditionForm({ view, save, busy }: { view: Recheck; save: (input: Revi
 
 type Draft = { token: string; note: string; selected?: Recheck['choices'][number] }
 
-function ActionForm({ view, save, busy }: { view: Recheck; save: (input: ReviewCommand) => Promise<boolean>; busy: boolean }) {
+function ActionForm({ view, save, busy, pendingCount, onShowPending }: {
+  view: Recheck; save: (input: ReviewCommand) => Promise<boolean>; busy: boolean
+  pendingCount: number; onShowPending?: () => void
+}) {
   const [draft, setDraft] = useState<Draft>()
+  const [recorded, setRecorded] = useState(false)
   const { note, selected, token } = draft ?? { note: '', token: view.token }
   const stale = token !== view.token
   const removed = selected && !view.choices.some(row => row.releaseId === selected.releaseId &&
     row.observedAt === selected.observedAt && row.quote === selected.quote)
-  const change = (value: Partial<Draft>) => setDraft({ token, selected, note, ...value })
+  const change = (value: Partial<Draft>) => {
+    setRecorded(false)
+    setDraft({ token, selected, note, ...value })
+  }
   const submit = async (disposition: Disposition) => {
-    if (await save({ id: view.id, token, disposition, note, releaseId: selected?.releaseId })) setDraft(undefined)
+    setRecorded(false)
+    if (await save({ id: view.id, token, disposition, note, releaseId: selected?.releaseId })) {
+      setDraft(undefined)
+      setRecorded(true)
+    }
   }
   return (
     <fieldset disabled={busy} className="mt-2 border-t border-rule pt-2">
@@ -130,7 +141,12 @@ function ActionForm({ view, save, busy }: { view: Recheck; save: (input: ReviewC
             className="rounded-lg border border-rule bg-white px-3 py-1.5 text-ink hover:border-accent disabled:opacity-50"
             onClick={() => void submit(id as Disposition)}>{label}</button>
         ))}
-        <span className="text-ink-3">记录到周回顾，保留待看状态</span>
+        {recorded ? <span role="status" className="text-ink">
+          已记录到周回顾
+          {pendingCount > 0 && onShowPending && <button className="ml-2 text-accent hover:underline" onClick={onShowPending}>
+            查看待看（{pendingCount}）
+          </button>}
+        </span> : <span className="text-ink-3">记录到周回顾，保留待看状态</span>}
       </div>
     </fieldset>
   )
@@ -181,7 +197,7 @@ function useRecheck(id: string) {
     setBusy(true)
     try {
       const result = await api.reviewProduct(command)
-      setMessage(result.ok ? ('preference' in command ? '条件已保存' : '已记录到周回顾') : result.error ?? '保存失败')
+      setMessage(result.ok ? ('preference' in command ? '条件已保存' : '') : result.error ?? '保存失败')
       retry()
       return result.ok
     } catch { setMessage('保存结果未知，请刷新核对'); retry(); return false }
@@ -223,8 +239,8 @@ export function ProductConditions({ id }: { id: string }) {
   </section>
 }
 
-export function ProductRecheck({ story, focusRequest, readChecks }: {
-  story: StoryPayload; focusRequest?: { id: string }; readChecks?: ReadChecks
+export function ProductRecheck({ story, focusRequest, readChecks, onShowPending }: {
+  story: StoryPayload; focusRequest?: { id: string }; readChecks?: ReadChecks; onShowPending?: () => void
 }) {
   const { view, busy, failed, message, save, refresh, retry } = useRecheck(story.id)
   const [open, setOpen] = useState(false)
@@ -287,7 +303,7 @@ export function ProductRecheck({ story, focusRequest, readChecks }: {
         {preference.environment && <p>部署环境 · {preference.environment}</p>}
         {preference.requirement && <p>重测条件 · {preference.requirement}</p>}
         <ConditionForm key={JSON.stringify(preference)} view={view} save={save} busy={busy || failed} />
-        {!waiting && <ActionForm view={view} save={save} busy={busy || failed} />}
+        {!waiting && <ActionForm view={view} save={save} busy={busy || failed} pendingCount={story.pendingCount} onShowPending={onShowPending} />}
         {view.sources.length > 0 || view.lastAction?.basis ? <CopyEvidence view={view} />
           : <p className="mt-2 text-ink-3">获得官方依据后，可记录处置和复制说明。</p>}
       </>}

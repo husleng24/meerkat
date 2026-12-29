@@ -1,6 +1,7 @@
 import { UpdateNotice } from './UpdateNotice'
 
 interface Props {
+  children?: React.ReactNode
   active: string
   attentionSources: number
   tracking?: { active: number; quiet: number; pendingCount: number }
@@ -42,22 +43,6 @@ function TrackingIcon(): React.JSX.Element {
     </svg>
   )
 }
-function SearchIcon(): React.JSX.Element {
-  return (
-    <svg {...iconProps}>
-      <circle cx="7" cy="7" r="4.2" />
-      <path d="m10.2 10.2 3 3" />
-    </svg>
-  )
-}
-function ClockIcon(): React.JSX.Element {
-  return (
-    <svg {...iconProps}>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M8 4.8V8l2.2 1.4" />
-    </svg>
-  )
-}
 function LayersIcon(): React.JSX.Element {
   return (
     <svg {...iconProps}>
@@ -66,27 +51,11 @@ function LayersIcon(): React.JSX.Element {
     </svg>
   )
 }
-function VideoIcon(): React.JSX.Element {
-  return (
-    <svg {...iconProps}>
-      <rect x="2.2" y="4" width="8.6" height="8" rx="1.6" />
-      <path d="m10.8 7.2 3-1.6v4.8l-3-1.6" />
-    </svg>
-  )
-}
 function ReviewIcon(): React.JSX.Element {
   return (
     <svg {...iconProps}>
       <rect x="3" y="2.4" width="10" height="11.2" rx="1.6" />
       <path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3.2" />
-    </svg>
-  )
-}
-function EntityIcon(): React.JSX.Element {
-  return (
-    <svg {...iconProps}>
-      <circle cx="8" cy="5" r="2.2" />
-      <path d="M3.5 13.2c.4-2.5 2.1-3.9 4.5-3.9s4.1 1.4 4.5 3.9" />
     </svg>
   )
 }
@@ -99,73 +68,90 @@ function GearIcon(): React.JSX.Element {
   )
 }
 
+const LIBRARY = [
+  ['search', '搜索'], ['timeline', '历史简报'], ['videos', '视频解读'], ['entities', '实体']
+] as const
+
+export function isLibrary(id: string): boolean {
+  return LIBRARY.some(([page]) => page === id)
+}
+
+export function LibraryNavigation({ active, onNavigate }: Pick<Props, 'active' | 'onNavigate'>): React.JSX.Element {
+  return (
+    <nav aria-label="资料库" className="flex gap-1">
+      {LIBRARY.map(([id, label]) => (
+        <button key={id} type="button" onClick={() => onNavigate(id)}
+          aria-current={active === id ? 'page' : undefined}
+          className={['rounded-lg px-3 py-1.5 text-[13px]',
+            active === id ? 'bg-accent-soft font-semibold text-accent' : 'text-ink-2 hover:bg-white hover:text-ink'
+          ].join(' ')}>
+          {label}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
 const ITEMS: RailItem[] = [
-  { id: 'today', label: '今日简报', icon: <HomeIcon /> },
+  { id: 'today', label: '今日', icon: <HomeIcon /> },
   { id: 'stories', label: '跟踪', icon: <TrackingIcon /> },
-  { id: 'search', label: '搜索', icon: <SearchIcon /> },
-  { id: 'timeline', label: '历史简报', icon: <ClockIcon /> },
-  { id: 'sources', label: '事实源', icon: <LayersIcon /> },
-  { id: 'videos', label: '视频解读', icon: <VideoIcon /> },
   { id: 'review', label: '周回顾', icon: <ReviewIcon /> },
-  { id: 'entities', label: '实体', icon: <EntityIcon /> },
+  { id: 'search', label: '资料库', icon: <LayersIcon /> },
   { id: 'settings', label: '设置', icon: <GearIcon /> }
 ]
 
-/** 最左侧的常驻导航栏：所有全局入口一眼可见，不需要先点开菜单。 */
-export function NavRail({ active, attentionSources, tracking, onNavigate }: Props): React.JSX.Element {
+export function NavRail({ active, attentionSources, tracking, onNavigate, children }: Props): React.JSX.Element {
   const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
+  const current = isLibrary(active) ? 'search' : active === 'sources' ? 'settings' : active
   return (
-    <nav
-      aria-label="全局导航"
-      className={`relative flex w-[44px] shrink-0 flex-col items-center bg-white pb-4 ${isMac ? 'pt-10' : 'pt-3'}`}
+    <div
+      className={`relative flex w-[64px] shrink-0 flex-col items-center gap-1 bg-white pb-4 ${isMac ? 'pt-10' : 'pt-3'}`}
     >
       {/* The macOS traffic lights span both columns. Start the rule below them. */}
       <span aria-hidden="true" className={`absolute bottom-0 right-0 w-px bg-rule ${isMac ? 'top-10' : 'top-0'}`} />
-      <div className="flex flex-col gap-1">
-        {ITEMS.map((item) => {
-          const selected = active === item.id
+      <nav aria-label="全局导航" className="flex flex-col gap-1">
+        {ITEMS.map(({ id, label, icon }) => {
+          const status = id === 'stories' ? tracking : undefined
+          const title = status
+            ? `跟踪 · ${status.active} 个进行中 · ${status.pendingCount} 条进展待看`
+            : id === 'today' ? '今日简报' : label
           return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onNavigate(item.id)}
-              aria-label={item.label}
-              aria-current={selected ? 'page' : undefined}
-              title={
-                item.id === 'stories' && tracking
-                  ? `跟踪 · ${tracking.active} 个进行中 · ${tracking.pendingCount} 条进展待看`
-                  : item.label
-              }
-              className={[
-                'relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
-                selected ? 'bg-accent-soft text-accent' : 'text-ink-3 hover:bg-cream hover:text-ink'
-              ].join(' ')}
-            >
-              {item.icon}
-              {item.id === 'stories' && tracking && tracking.quiet > 0 && (
-                <span
-                  aria-label={`${tracking.quiet} 个跟踪很久没有新进展`}
-                  className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-alert ring-2 ring-white"
-                />
+            <div key={id} className="relative">
+              <button
+                type="button" onClick={() => onNavigate(id)}
+                aria-label={label} aria-current={current === id ? 'page' : undefined} title={title}
+                className={[
+                  'flex h-[54px] w-[52px] flex-col items-center justify-center gap-1 rounded-lg text-[11px] transition-colors',
+                  current === id ? 'bg-accent-soft font-semibold text-accent' : 'text-ink-2 hover:bg-cream hover:text-ink'
+                ].join(' ')}
+              >
+                {icon}
+                {label}
+                {status && status.quiet > 0 && (
+                  <span aria-label={`${status.quiet} 个跟踪很久没有新进展`}
+                    className="absolute left-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-alert ring-2 ring-white" />
+                )}
+                {status && status.pendingCount > 0 && (
+                  <span aria-label={`${status.pendingCount} 条进展待看`} className="absolute right-0 top-0 min-w-[15px] rounded-full bg-accent px-1 text-[10px] leading-[15px] text-white">
+                    {status.pendingCount > 9 ? '9+' : status.pendingCount}
+                  </span>
+                )}
+              </button>
+              {id === 'settings' && attentionSources > 0 && (
+                <button type="button" onClick={() => onNavigate('sources')}
+                  aria-label={`${attentionSources} 个事实源需关注`} title={`检查 ${attentionSources} 个需关注的事实源`}
+                  className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full hover:bg-alert/10">
+                  <span className="h-2 w-2 rounded-full bg-alert ring-2 ring-white" />
+                </button>
               )}
-              {item.id === 'stories' && tracking && tracking.pendingCount > 0 && (
-                <span aria-label={`${tracking.pendingCount} 条进展待看`} className="absolute -bottom-0.5 -right-0.5 min-w-[13px] rounded-full bg-ink px-1 text-center text-[8px] leading-[13px] text-paper">
-                  {tracking.pendingCount > 9 ? '9+' : tracking.pendingCount}
-                </span>
-              )}
-              {item.id === 'sources' && attentionSources > 0 && (
-                <span
-                  aria-label={`${attentionSources} 个事实源需关注`}
-                  className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-alert ring-2 ring-white"
-                />
-              )}
-            </button>
+            </div>
           )
         })}
-      </div>
-      <div className="mt-auto pt-3">
+      </nav>
+      <div className="mt-auto flex flex-col items-center gap-3 pt-3">
         <UpdateNotice />
+        {children}
       </div>
-    </nav>
+    </div>
   )
 }

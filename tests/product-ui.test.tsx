@@ -183,6 +183,48 @@ it('历史读取失败可重试，空历史不显示虚构版本', async () => {
   expect(host.textContent).toContain('暂无发布记录')
 })
 
+it('保存处置后可就近展开原待看列表，只对已展示的单条进展确认，失败只重试标记', async () => {
+  const progress = {
+    storyId: 'code', batchId: 17, changeKey: 'release', at, kind: 'progress' as const, previous: '',
+    reason: '最近正式发布', evidence: { itemId: 'entry', title: 'Claude Code v2.1.0', summary: '',
+      url: release.url, sourceName: '官方', release: observation }
+  }
+  const correction = { ...progress, changeKey: 'correction', kind: 'correction' as const,
+    subject: { version: 'v2.0.8' }, reason: 'v2.0.8 已被官方撤回' }
+  const entry = { ...observation, quote: '正式公告', truncated: false }
+  const view = { id: 'code', product: 'claude-code', token: 'rev', verifiedAt: at,
+    preference: { version: '', condition: 'versions', environment: '', requirement: '' },
+    assessment: { state: 'none', reason: '仅合并版本' }, sources: [entry], choices: [entry], newer: [], changes: [] }
+  let notify!: () => void
+  const reviewProduct = vi.fn().mockResolvedValue({ ok: true })
+  let pending = [progress, correction]
+  vi.stubGlobal('meerkat', { stories: {
+    list: async () => [{ ...productStory, pending, pendingCount: pending.length }],
+    recheck: async () => view, reviewProduct, markRead, onUpdated(fn: () => void) { notify = fn }
+  } })
+  await act(async () => root.render(<StoryProvider><StoriesPage onOpen={vi.fn()} /></StoryProvider>))
+  await click('稍后再看')
+  await click('复核与记录')
+  await click('继续等')
+  expect(host.textContent).toContain('已记录到周回顾')
+  await click('查看待看（2）')
+  expect(markRead).not.toHaveBeenCalled()
+  expect(host.querySelectorAll('[aria-label="待看进展"]')).toHaveLength(1)
+  expect([...host.querySelectorAll('button')].filter(b => b.textContent === '标为已看')).toHaveLength(2)
+  markRead.mockRejectedValueOnce(new Error('保存失败')).mockImplementationOnce(async () => {
+    pending = [correction]
+    notify()
+    return true
+  })
+  await click('标为已看')
+  expect(host.textContent).toContain('未能标为已看')
+  await click('标为已看')
+  expect(markRead).toHaveBeenLastCalledWith({ storyId: 'code', batchId: 17, changeKey: 'release' })
+  expect(reviewProduct).toHaveBeenCalledTimes(1)
+  expect(button('查看待看（1）')).toBeDefined()
+  expect(host.textContent).toContain('v2.0.8 已被官方撤回')
+})
+
 it('正式发布时间和发现时间分开展示，正常扫描耗时不触发缺口，长说明可展开', async () => {
   const evidence = {
     itemId: 'entry', title: release.title, url: release.url, sourceName: '官方',

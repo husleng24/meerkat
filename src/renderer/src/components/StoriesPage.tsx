@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { StoryPayload, TopicPayload } from '../lib/ipc-types'
 import { useStories } from '../lib/useStories'
-import { PendingUpdates } from './PendingProgress'
+import { PendingUpdates, WatchCheck, type PendingHandle } from './PendingProgress'
 import { EvidenceSource, StoryUpdateView, storyTime } from './StoryUpdateView'
+import { progressHeadline } from '../../../app/story-progress'
 import { requiredSources, storyUpdateKey } from '../../../core/domain/story'
 import type { Source } from '../../../core/domain/types'
 import { WatchControl } from './WatchControl'
@@ -16,7 +17,7 @@ interface Props {
   topics?: TopicPayload[]
   activeTopic?: string
   onOpenProduct?: (id: string) => void
-  /** 打开发起跟踪的那条评论串 */
+  /** Open the thread from which the watch was created. */
   onOpen: (story: StoryPayload) => void
   focusStory?: { id: string }
 }
@@ -29,41 +30,6 @@ function ago(ts: number | undefined): string {
   if (diff < 3_600_000) return '刚刚'
   if (diff < DAY) return `${Math.floor(diff / 3_600_000)} 小时前`
   return `${Math.floor(diff / DAY)} 天前`
-}
-
-const outcomes = {
-  progress: '已记录新进展',
-  noReport: '未发现新的相关报道',
-  unchanged: '重复或较早的报道，未改变已知进展',
-  belowThreshold: '有相关变化，尚未达到提醒条件',
-  insufficient: '有相关材料，证据不足以确认进展',
-  noJudgment: '缺少判断，无法核对反证',
-  unsupported: '无法核对当前判断或条件，请修改判断或编辑提醒',
-  unverified: '暂时无法确认是否有进展'
-}
-
-function WatchCheck({ story }: { story: StoryPayload }) {
-  const { check, status, lastMatchAt, watch } = story
-  if (!check) {
-    if (status !== 'active') return null
-    return <p className="text-ink-3">{lastMatchAt === undefined ? '等待首次检查' : '无法回溯上次有效检查，等待按当前设置检查'}</p>
-  }
-  const scope = story.productId ? '官方来源' : watch?.criticalSourceIds?.length ? '关键来源' : '原始来源'
-  // Product checks verify through the start of the scan, which precedes completion.
-  const incomplete = story.productId ? !!story.coverageWarning || check.verifiedAt === undefined : check.verifiedAt !== check.at
-  const result = story.productId && (check.outcome === 'unchanged' || check.outcome === 'noReport')
-    ? '未发现新的正式发布或更正' : outcomes[check.outcome]
-  return (
-    <p className="flex flex-wrap gap-x-2">
-      <span>最近检查 {storyTime.format(check.at)}</span>
-      <span>{scope} {check.total ? `${check.covered}/${check.total}` : '未知'}</span>
-      {(check.outcome !== 'unsupported' || !story.coverageWarning) && <span>{result}</span>}
-      {incomplete && (
-        <span className="text-amber-800">{check.verifiedAt === undefined
-          ? '暂无有效检查' : '上次有效检查 ' + storyTime.format(check.verifiedAt)}</span>
-      )}
-    </p>
-  )
 }
 
 function EarlierUpdates({ id, pendingKeys }: { id: string; pendingKeys: Set<string> }): React.JSX.Element {
@@ -96,13 +62,26 @@ function EarlierUpdates({ id, pendingKeys }: { id: string; pendingKeys: Set<stri
   )
 }
 
+function StoryChanges({ story, focusStory }: { story: StoryPayload; focusStory?: Props['focusStory'] }) {
+  const pending = useRef<PendingHandle>(null)
+  const recent = story.updates[0]
+  const pendingKeys = new Set(story.pending.map(storyUpdateKey))
+  return <>
+    <PendingUpdates ref={pending} story={story} />
+    {recent && !pendingKeys.has(storyUpdateKey(recent)) && <StoryUpdateView update={recent} />}
+    {story.hasEarlier && <EarlierUpdates id={story.id} pendingKeys={pendingKeys} />}
+    {story.productId && <ProductRecheck story={story} readChecks={window.meerkat?.stories?.checkHistory}
+      focusRequest={focusStory} onShowPending={() => pending.current?.reveal()} />}
+  </>
+}
+
 export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], activeTopic, onOpenProduct }: Props): React.JSX.Element {
   const { stories, tab, setTab, tabs, loading, failed, retry } = useStories()
   const [statusError, setStatusError] = useState('')
   const [expandedProduct, setExpandedProduct] = useState<string>()
   const api = window.meerkat?.stories
 
-  // 同一条通知只定位一次。后续刷新和手动切换分组不应抢走焦点。
+  // A refresh or manual tab change must not refocus a handled notification.
   const handled = useRef<Props['focusStory']>(undefined)
   useEffect(() => {
     if (!focusStory || handled.current === focusStory) return
@@ -174,11 +153,11 @@ export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], act
           const toggleHistory = () => setExpandedProduct(expanded ? undefined : s.id)
           const latest = s.latest
           const recent = s.updates?.[0]
-          const pendingKeys = new Set(s.pending.map(storyUpdateKey))
+          const headline = s.pending.length ? progressHeadline(s, s.pending[0]) : s.title
           const required = requiredSources(s.members ?? [], s.watch?.criticalSourceIds)
           return (
           <li key={s.id} id={'story-' + s.id} tabIndex={-1} className="rounded-xl border border-rule bg-white px-4 py-3 focus:border-accent">
-            <div className="flex items-start gap-2">
+            <div className="flex flex-wrap items-start gap-2">
               <span
                 className={[
                   'mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full',
@@ -188,10 +167,11 @@ export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], act
               <button
                 onClick={product ? toggleHistory : () => (s.nodeCount > 0 ? void openTimeline(s) : onOpen(s))}
                 aria-expanded={product ? expanded : undefined}
-                className="min-w-0 flex-1 text-left"
+                className="min-w-0 flex-1 basis-56 text-left"
                 title={product ? '查看发布历史' : s.nodeCount > 0 ? '打开完整时间线' : '打开这条跟踪的评论串'}
               >
-                <div className="truncate text-[12.5px] font-medium text-ink hover:text-accent">{s.title}</div>
+                <div className="break-words text-[14px] font-semibold leading-5 text-ink hover:text-accent">{headline}</div>
+                {headline !== s.title && <div className="mt-1 truncate text-[11px] text-ink-2">跟踪对象 · {s.title}</div>}
                 {!s.watch && <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-2">
                   {s.latestEvent ? (
                     <>
@@ -282,10 +262,7 @@ export function StoriesPage({ onOpen, focusStory, sources = [], topics = [], act
                 <p className="text-amber-800">原判断已移除，请重新保存判断或调整提醒方式</p>
               )}
               {s.coverageWarning && <p className="text-amber-800">覆盖不全 · {s.coverageWarning}</p>}
-              <PendingUpdates story={s} />
-              {recent && !pendingKeys.has(storyUpdateKey(recent)) && <StoryUpdateView update={recent} />}
-              {s.hasEarlier && <EarlierUpdates id={s.id} pendingKeys={pendingKeys} />}
-              {product && <ProductRecheck story={s} readChecks={api?.checkHistory} focusRequest={focusStory?.id === s.id ? focusStory : undefined} />}
+              <StoryChanges story={s} focusStory={focusStory?.id === s.id ? focusStory : undefined} />
               {product && expanded && <ProductHistory id={s.id} />}
             </div>
           </li>

@@ -90,27 +90,25 @@ export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoTo
   return (
     <div className="mx-auto max-w-[860px] px-8 pb-24 pt-7">
       <p className="mb-5 text-[12px] text-ink-3">
-        {review.from} 至 {review.through}（北京时间） · 最近 7 天，同一主题每天只计最后一期。
+        {review.from} 至 {review.through}（北京时间） · 最近 7 天
       </p>
 
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {[
-          ['内容判断', decisions.length],
-          ['事件判断', eventNotes.length],
-          ['有判断的天数', review.activeDays],
-          ['主题简报期数', review.briefCount],
-          ['无新条目的简报', review.noChangeCount]
-        ].map(([label, value]) => (
-          <div key={label} className="card px-4 py-3">
-            <p className="text-[10.5px] text-ink-3">{label}</p>
-            <p className="mt-1 text-[20px] font-semibold tabular-nums text-ink">{value}</p>
-          </div>
-        ))}
-      </div>
-
-      {(productActions.length > 0 || productGaps.length > 0) && (
+      {productGaps.length > 0 && (
         <section className="mb-5 space-y-2.5 text-[12px] leading-5 text-ink-2">
-          <h2 className="font-semibold text-ink">本周选择与待核事项</h2>
+          <h2 className="text-[14px] font-semibold text-ink">当前待核事项 · {productGaps.length}</h2>
+          {productGaps.map(gap => (
+            <article key={gap.id} className="rounded-xl bg-amber-50 px-5 py-3">
+              <p className="text-amber-800">{gap.title} · {gap.reason}</p>
+              <p>最近完整检查 · {gap.verifiedAt !== undefined ? storyTime.format(gap.verifiedAt) : '尚无'}
+                <button className="ml-3 text-accent" onClick={() => onOpenProduct?.(gap.id)}>回到复核</button>
+              </p>
+            </article>
+          ))}
+        </section>
+      )}
+      {productActions.length > 0 && (
+        <section className="mb-5 space-y-2.5 text-[12px] leading-5 text-ink-2">
+          <h2 className="text-[14px] font-semibold text-ink">本周产品决定</h2>
           {productActions.map((action, index) => (
             <article className="card break-words px-5 py-4" key={index}>
               <div className="flex flex-wrap items-baseline gap-2">
@@ -128,38 +126,11 @@ export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoTo
               <DecisionEvidence action={action} changes={action.changes} />
             </article>
           ))}
-          {productGaps.map(gap => (
-            <article key={gap.id} className="card px-5 py-3">
-              <p className="text-amber-800">{gap.title} · {gap.reason}</p>
-              <p>最近完整检查 · {gap.verifiedAt ? storyTime.format(gap.verifiedAt) : '尚无'}
-                <button className="ml-3 text-accent" onClick={() => onOpenProduct?.(gap.id)}>回到复核</button>
-              </p>
-            </article>
-          ))}
         </section>
       )}
-      {productUpdates.length > 0 && (
-        <section className="mb-5 space-y-2.5">
-          <h2 className="text-[12px] font-semibold text-ink">官方发布与更正</h2>
-          {productUpdates.map(update => <StoryUpdateView key={storyUpdateKey(update)} update={update} />)}
-        </section>
-      )}
-
-      {storyUpdates.length > 0 && (
-        <section className="mb-5 space-y-2.5">
-          <h2 className="text-[12px] font-semibold text-ink">跟踪进展 · 每周汇总</h2>
-          {storyUpdates.map((update) => (
-            <article key={storyUpdateKey(update)} className="card px-5 py-4">
-              <h3 className="text-[13px] font-semibold text-ink">{update.storyTitle}</h3>
-              <StoryUpdateView update={update} />
-            </article>
-          ))}
-        </section>
-      )}
-
       {eventNotes.length > 0 && (
         <section className="mb-5">
-          <h2 className="mb-2 text-[12px] font-semibold text-ink">事件判断</h2>
+          <h2 className="mb-2 text-[14px] font-semibold text-ink">事件判断</h2>
           <div className="space-y-2.5">
             {eventNotes.map((n) => (
               <article key={n.eventKey} className="card px-5 py-4">
@@ -223,7 +194,7 @@ export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoTo
           <div>
             <p className="text-[13px] font-medium text-ink">最近 7 天还没有判断记录</p>
             <p className="mt-2 max-w-[44ch] text-[11.5px] leading-relaxed text-ink-3">
-              在今天的内容下面点「＋ 记下我的判断」，写一句“这件事会改变什么”。下周这里就会出现可回看的东西。
+              展开简报条目，点「＋ 记下我的判断」。保存后即可在这里回看当时的理由。
             </p>
             <button onClick={onGoToday} className="mt-4 rounded-lg border border-cream px-3 py-1.5 text-[12px] text-ink-2 hover:border-accent">
               回到今日简报
@@ -231,8 +202,8 @@ export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoTo
           </div>
         </div>
       ) : decisions.length > 0 && (
-        <div className="space-y-2.5">
-          <h2 className="text-[12px] font-semibold text-ink">内容判断</h2>
+        <div className="mb-5 space-y-2.5">
+          <h2 className="text-[14px] font-semibold text-ink">内容判断</h2>
           {decisions.map((d) => (
             <article key={d.itemId} className="card px-5 py-4">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -256,7 +227,42 @@ export function ReviewPage({ onGoToday, storyRevision, onOpenProduct }: { onGoTo
         </div>
       )}
 
-      <p className="mt-4 text-[10.5px] text-ink-3">判断按最后更新时间统计，仅显示本机记录。</p>
+      {productUpdates.length > 0 && (
+        <section className="mb-5 space-y-2.5">
+          <h2 className="text-[14px] font-semibold text-ink">官方发布与更正</h2>
+          {productUpdates.map(update => <StoryUpdateView key={storyUpdateKey(update)} update={update} />)}
+        </section>
+      )}
+
+      {storyUpdates.length > 0 && (
+        <section className="mb-5 space-y-2.5">
+          <h2 className="text-[14px] font-semibold text-ink">跟踪进展 · 每周汇总</h2>
+          {storyUpdates.map((update) => (
+            <article key={storyUpdateKey(update)} className="card px-5 py-4">
+              <h3 className="text-[13px] font-semibold text-ink">{update.storyTitle}</h3>
+              <StoryUpdateView update={update} />
+            </article>
+          ))}
+        </section>
+      )}
+
+      <footer className="mt-5 border-t border-rule pt-4 text-[11.5px] text-ink-2">
+        <dl className="flex flex-wrap gap-x-5 gap-y-1">
+          {[
+            ['产品决定', productActions.length],
+            ['内容判断', decisions.length],
+            ['事件判断', eventNotes.length],
+            ['有判断的天数', review.activeDays],
+            ['主题简报期数', review.briefCount],
+            ['无新条目的简报', review.noChangeCount]
+          ].map(([label, value]) => (
+            <div key={label} className="flex gap-1">
+              <dt>{label}</dt><dd className="font-semibold tabular-nums text-ink">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 text-ink-3">仅统计本机记录。判断按最后更新时间统计，产品决定按记录时间统计。同一主题每天只计最后一期简报。</p>
+      </footer>
     </div>
   )
 }

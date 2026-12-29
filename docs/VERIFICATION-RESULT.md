@@ -1,5 +1,9 @@
 # Meerkat 桌面版验收记录
 
+## 2026-12-28　从今日进展到周回顾 · 本地未发布
+
+[桌面阅读验收与前后截图](verification/desktop-reading/README.md)覆盖首启、进展、速览、跟踪、复核、导航和设置。Windows 开发版四组隔离回放、类型检查和构建通过。Node 25 下 1,845 项通过，11 项失败与基线一致。Node 24 下 1,854 项通过，2 项因 Windows 拒绝创建符号链接未完成。真人阅读用时与跨周收益待验证。
+
 ## 2026-12-27　选材试算与历史引用 · 本地未发布
 
 [九项工程验收](verification/selection-replay/README.md)通过。155 个文件共 1,797 项测试通过，类型检查、构建、既有九组试用对照和默认规则隔离复核通过。macOS arm64 开发版使用合成库完成[两个窗口会话](verification/selection-replay/desktop/README.md)，33 张业务表内容未变。未验证其他平台、签名安装包和真人使用效果。B3 候选仍未达到门槛。

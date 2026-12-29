@@ -5,11 +5,11 @@ import { watchConditionError } from './story-claim'
 import { requestedMembers, storyJudgment, targetItemIds } from './story-target'
 import { bindEvent, captureMissingBaselines, storedEvent } from './event-identity'
 import type { EntityEventCluster } from './entity-events'
-import { enabledTopicSources, isCurrentStory } from '../core/domain/story'
+import { enabledTopicSources, isCurrentStory, type ItemWatchInput } from '../core/domain/story'
 import { prepareStoryBatch, type StoryBatch } from './story-batch'
 import { extractKeywords } from './event-timeline'
 import { cleanAliases } from './aliases'
-import { watchTopicError } from './story-coverage'
+import { watchTopicIssue } from './story-coverage'
 import { recordReminder, STALE_AFTER_MISSES, type StoryChanges, type StoryReminder } from './story-reminder'
 
 export { STALE_AFTER_MISSES, type StoryBatch }
@@ -90,18 +90,14 @@ export function configureWatch(store: Store, id: string, watch: StoryWatch) {
   return { ok: true, storyId: id, title: story.title }
 }
 
-interface WatchInput {
-  allowUncovered?: boolean
-  topicId: string
-  itemId: string
+type WatchInput = ItemWatchInput & {
   event?: EntityEventCluster & { entityId: string }
   threadId?: string
-  watch: StoryWatch
 }
 
 /** Entry points share one subscription. Starting it again leaves preferences intact. */
 export function startWatch(store: Store, input: WatchInput) {
-  const { event, itemId, topicId, watch } = input
+  const { event, itemId, topicId } = input
   const target = { itemId, topicId, eventKey: event?.key }
   if (!store.topics.get(topicId)) return { ok: false, error: '主题已不存在' }
   const existing = currentStory(store, target)
@@ -112,7 +108,10 @@ export function startWatch(store: Store, input: WatchInput) {
     return { ok: true, existing: true, storyId: existing.id, title: existing.title }
   }
   const members = requestedMembers(store, input)
-  const error = watchTopicError(store, input, members) ?? watchError(store, target, watch)
+  const issue = watchTopicIssue(store, input, members)
+  if (issue) return { ok: false, error: issue.error, coverage: issue.coverage }
+  const watch: StoryWatch = input.watch === 'quick' ? { mode: 'progress' } : input.watch
+  const error = watchError(store, target, watch)
   if (error) return { ok: false, error }
   const thread = commentThread(store, target)
   const story = createStoryFromItem(store, {

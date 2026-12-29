@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { auditClaimCoverage, auditTrust, bindClaimCitations, classifyClaim, splitClaims } from '../src/app/trust'
 
 describe('信任层', () => {
+  it('整条缺证据与部分链接缺证据单独计数', () => {
+    const item = { title: '标题', body: '正文', sourceNames: ['甲'], hasTrace: true }
+    expect(auditTrust([item, { ...item, missingLinks: 2 }, { ...item, hasTrace: false, missingLinks: 1 }]))
+      .toMatchObject({ total: 3, partial: 1, unsupported: 1, unsupportedRate: 33, sources: 1 })
+  })
+
   it('按措辞区分传闻、推断和事实', () => {
     expect(classifyClaim('Reportedly, OpenAI will ship a model')).toBe('rumor')
     expect(classifyClaim('OpenAI 据称正在测试新模型')).toBe('rumor')

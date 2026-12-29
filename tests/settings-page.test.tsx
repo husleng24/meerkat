@@ -357,6 +357,9 @@ it('窄窗切换分类后，诊断反馈与简报导出分别留在各自的页�
   await show('a')
   const chooser = host.querySelector<HTMLSelectElement>('select[aria-label="设置分类"]')!
   expect(chooser).not.toBeNull()
+  expect([...chooser.options].slice(0, 5).map(o => o.textContent)).toEqual([
+    '主题与领域', '本主题订阅', '管理全部事实源', '每日排程', '模型与密钥'
+  ])
   const target = [...chooser.options].find(o => o.textContent === '排查问题')!
   await act(async () => {
     chooser.value = target.value

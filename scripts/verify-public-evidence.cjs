@@ -70,7 +70,7 @@ async function capture(name, position) {
 async function launch(phase) {
   app = await _electron.launch({
     cwd: process.cwd(), executablePath: developmentElectron(), env: { ...env, CHECK_PHASE: phase },
-    args: [join(__dirname, 'evidence-trial/desktop.cjs'), '--user-data-dir=' + home, '--use-mock-keychain',
+    args: [join(__dirname, 'evidence-trial/desktop.cjs'), '--user-data-dir=' + home, '--use-mock-keychain', '--force-device-scale-factor=1',
       '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--host-resolver-rules=MAP * ~NOTFOUND']
   })

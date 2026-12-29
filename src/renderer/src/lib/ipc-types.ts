@@ -14,7 +14,7 @@ import type { SourceReplacement } from '../../../app/topics'
 import type { AddSourceResult, NewSourceInput } from '../../../app/source-edit'
 import type { ReviewedDecision, SourceRemovalImpact, TopicRemovalImpact } from '../../../core/ports/store'
 import type { StorySummary } from '../../../core/ports/store'
-import type { PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../../../core/domain/story'
+import type { ItemWatchInput, PendingStoryUpdate, StoryUpdateId, StoryUpdateInfo } from '../../../core/domain/story'
 import type { EvidencePage, EvidenceSearch, EvidencePreview, EvidenceSelection, ProductHistoryEntry, ProductPreview } from '../../../core/domain/product'
 import type { ProductTarget } from '../../../app/product-watch'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
@@ -170,6 +170,8 @@ export interface WatchResult {
   title?: string
   error?: string
   existing?: boolean
+  /** The request needs user confirmation against this updated scope. */
+  coverage?: WatchCoverage
 }
 
 /** One committed change per story and collection, with no private notes. */
@@ -194,7 +196,7 @@ export interface StoriesBridge {
   >
   productHistory: (input: { id: string; offset: number }) => Promise<{ entries: ProductHistoryEntry[]; hasMore: boolean }>
   coverage: (input: WatchTarget) => Promise<WatchCoverage | null>
-  start: (input: { itemId: string; topicId: string; watch: StoryWatch; allowUncovered?: boolean }) => Promise<WatchResult>
+  start: (input: ItemWatchInput) => Promise<WatchResult>
   configure: (input: { id: string; watch: StoryWatch }) => Promise<WatchResult>
   needsReview: () => Promise<StoryReviewPayload[]>
   setStatus: (input: { id: string; status: 'active' | 'paused' | 'archived' }) => Promise<StoryReviewPayload | null>
@@ -672,6 +674,7 @@ export interface RunNowPayload {
   noChange?: boolean
   notice?: string
   keptExisting?: boolean
+  briefKind?: BriefKind
   /** 链接校验通过数 / 总数；没有链接时为 0 */
   linkGood?: number
   linkTotal?: number

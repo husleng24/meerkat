@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ParsedBrief } from '../lib/parseBrief'
+import { flushSync } from 'react-dom'
+import type { BriefItem, ParsedBrief } from '../lib/parseBrief'
 import type { BriefData } from '../lib/useBriefData'
 import type { BriefComparison } from '../lib/compareBriefs'
 import type { FlagsApi } from '../lib/useFlags'
 import { evidenceByUrl } from '../lib/itemIds'
 import type { useDecisions } from '../lib/useDecisions'
-import type { BriefPayload, BriefTraceEntryPayload } from '../lib/ipc-types'
+import type { BriefPayload } from '../lib/ipc-types'
 import { ItemCard } from './ItemCard'
 import { CompareStrip } from './CompareStrip'
 import { renderBriefDocument } from '../lib/briefHtml'
+import { resolveHighlights, readingEvidence } from '../../../app/brief-cards'
 import { coverageWarning, shortLabel } from '../../../app/no-change'
 import { auditClaimCoverage, auditTrust, bindClaimCitations, type TrustAudit, type TrustItem } from '../../../app/trust'
 import type { SemanticBindingPayload } from '../lib/ipc-types'
@@ -18,6 +20,8 @@ interface Props {
   flags: FlagsApi
   decisions: ReturnType<typeof useDecisions>
   trace?: BriefPayload['trace']
+  kind?: BriefData['kind']
+  onOpenStory?: (id: string) => void
   comparison: BriefComparison | null
   previousDate: string
   date: string
@@ -53,6 +57,7 @@ function editionNotice(trace: Props['trace']) {
 function sourceSummary(audit: TrustAudit) {
   if (audit.unsupported === null) return '旧简报无来源证据'
   if (audit.unsupported) return `${audit.unsupported} 条缺少来源证据`
+  if (audit.partial) return '部分链接缺少来源证据'
   if (audit.sources === 1 && audit.topShare === 100) return `仅来自 ${audit.topSource}`
   const top = audit.topShare >= 60 ? ` · ${audit.topSource} 占 ${audit.topShare}%` : ''
   return `引用 ${audit.sources} 个来源${top}`
@@ -69,6 +74,7 @@ function readMeta(meta: string) {
 const editionDate = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: 'long', day: 'numeric', weekday: 'short', timeZone: 'UTC'
 })
+const editionMethod = { model: '模型整理', aggregate: '本地聚合', short: '本地简讯', preview: '本地预览', 'no-change': '', incomplete: '' }
 const editionHeading = { history: '历史简报', today: '今日简报', latest: '最新简报' }
 
 /** Key by edition revision so open panels, sharing and model results stay with their own brief. */
@@ -77,6 +83,8 @@ export function BriefView({
   flags,
   decisions,
   trace,
+  kind = trace?.kind,
+  onOpenStory,
   comparison,
   previousDate,
   date,
@@ -90,30 +98,28 @@ export function BriefView({
   const day = Date.parse(date)
   const dateLine = Number.isFinite(day) ? editionDate.format(day) : date || brief.title
   const allItems = useMemo(() => brief.sections.flatMap((s) => s.items), [brief])
+  const highlights = useMemo(() => resolveHighlights(brief.highlights, allItems), [brief.highlights, allItems])
   const { idOf } = flags
   const evidence = useMemo(() => evidenceByUrl(trace), [trace])
-  const traceFor = useCallback(
-    (item: (typeof allItems)[number]): BriefTraceEntryPayload | undefined => {
-      const entries = item.links.flatMap(({ url }) => evidence.get(url) ?? [])
-      const id = idOf(item.key)
-      return entries.find((entry) => entry.itemId === id) ?? entries[0]
-    },
-    [evidence, idOf]
-  )
   const [cursor, setCursor] = useState(0)
+  const [expanded, setExpanded] = useState<Map<string, boolean>>(() => new Map())
+  function toggleCard(key: string) {
+    setExpanded(current => new Map(current).set(key, !current.get(key)))
+  }
   const [panel, setPanel] = useState<'sources' | 'compare' | null>(null)
+  const cards = useMemo(() => new Map(allItems.map((item, index) => [item.key, {
+    index, item, evidence: readingEvidence(item, evidence, idOf(item.key))
+  }])), [allItems, evidence, idOf])
   const audit = useMemo(() => {
-    // Reading state uses one primary item, but every cited link contributes to the source count.
-    const items: TrustItem[] = allItems.map(({ title, body, links }) => ({
-      title,
-      body,
-      sourceNames: links.flatMap(({ url, label }) =>
-        evidence.get(url)?.flatMap(entry => [entry.sourceName, ...entry.alsoIn]) ?? [label]
-      ),
-      hasTrace: links.some(({ url }) => evidence.has(url))
+    const items: TrustItem[] = Array.from(cards.values(), ({ item, evidence }) => ({
+      title: item.title,
+      body: item.body,
+      sourceNames: evidence.sourceNames,
+      hasTrace: !!evidence.primary,
+      missingLinks: evidence.missing
     }))
-    return auditTrust(items)
-  }, [allItems, evidence])
+    return auditTrust(items, !!trace)
+  }, [cards, trace])
   const claimCoverage = useMemo(
     () =>
       auditClaimCoverage(
@@ -212,14 +218,27 @@ export function BriefView({
     const item = allItems[index]
     if (!item) return
     setCursor(index)
-    document.getElementById(`card-${item.key}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const card = listRef.current?.querySelector<HTMLElement>(`#card-${item.key}`)
+    card?.focus({ preventScroll: true })
+    card?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [allItems])
+
+  function jumpToCard(key: string) {
+    const index = cards.get(key)?.index
+    if (index === undefined) return
+    // The scroll target must have its expanded height before centering.
+    if (!flags.of(idOf(key)).isHidden && !expanded.get(key)) {
+      flushSync(() => toggleCard(key))
+    }
+    jumpTo(index)
+  }
 
   const openFirstLink = useCallback(
     (key: string) => {
       const it = allItems.find((i) => i.key === key)
       const url = it?.links[0]?.url
-      if (url) window.open(url, '_blank', 'noopener,noreferrer')
+      if (!url) return
+      window.open(url, '_blank', 'noopener,noreferrer')
       flags.markRead(flags.idOf(key))
     },
     [allItems, flags]
@@ -227,8 +246,9 @@ export function BriefView({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="dialog"]'))) return
       const current = allItems[cursor]
       if (!current) return
 
@@ -300,10 +320,10 @@ export function BriefView({
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [today, topicName, dateLine, brief.meta, added, sourceLabel, canCompare, refreshing, shareBusy])
+  }, [today, topicName, dateLine, brief.meta, kind, added, sourceLabel, canCompare, refreshing, shareBusy])
 
   return (
-    <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-24 pt-8 max-[760px]:px-[22px] @container">
+    <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-16 pt-4 max-[760px]:px-[22px] @container">
       <header className="mb-4 border-b border-ink/10 pb-2">
         <div ref={headingRef} data-period={period} className="brief-heading text-[12px] text-ink-2">
           <div className="brief-title flex min-w-0 items-center gap-3 [grid-area:heading] @max-[289px]:gap-1.5">
@@ -343,11 +363,12 @@ export function BriefView({
           <div className="brief-meta">
             <div className="brief-facts">
               {!today && timing}
+              {kind && editionMethod[kind] && <span>{editionMethod[kind]}</span>}
               {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
               {meta.sources && <span>{meta.sources} 个<span className="@max-[443px]:hidden">信息</span>源</span>}
               {meta.picked && <span>精选 {meta.picked} 条</span>}
             </div>
-            <div className="brief-source" data-warning={audit.unsupported !== 0 || audit.topShare >= 60}>
+            <div className="brief-source" data-warning={audit.unsupported !== 0 || audit.partial > 0 || audit.topShare >= 60}>
               <button
                 type="button"
                 className="brief-disclosure"
@@ -413,7 +434,7 @@ export function BriefView({
                 {audit.topSource ? ` · ${audit.topSource} ${audit.topShare}%` : ''}
                 {audit.topShare >= 60 && <span className="ml-1 text-amber-700">集中</span>}
               </span>
-              <span>事实 {audit.fact} · 推断 {audit.inference} · 传闻 {audit.rumor}</span>
+              <span>按措辞识别 · 含推测 {audit.inference} · 传闻 {audit.rumor}，请核对原文</span>
               <span title="正文句子沿用条目链接，仍需核对原文">
                 正文引用覆盖 {claimCoverage.rate}% · {claimCoverage.cited}/{claimCoverage.claims} 句
               </span>
@@ -422,6 +443,7 @@ export function BriefView({
                 {audit.unsupported === null
                   ? '旧简报无来源证据'
                   : `缺少来源证据 ${audit.unsupported}/${audit.total} · ${audit.unsupportedRate ?? 0}%`}
+                {audit.partial > 0 && ` · 另有 ${audit.partial} 条的部分链接缺少来源证据`}
               </span>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3">
@@ -493,19 +515,16 @@ export function BriefView({
           <CompareStrip
             comparison={comparison}
             previousDate={previousDate}
-            onJump={(key) => jumpTo(allItems.findIndex((item) => item.key === key))}
+            onJump={jumpToCard}
           />
         )}
       </header>
 
-      {brief.highlights.length > 0 && (
-        <section className="card px-[22px] py-1">
-          {brief.highlights.map((h, i) => (
-            <div key={i} className="flex gap-4 border-t border-rule py-[15px] first:border-t-0">
-              <span className="w-[26px] shrink-0 pt-px text-[17px] font-extrabold leading-[1.35] tabular-nums tracking-[-0.02em] text-accent">
-                {i + 1}
-              </span>
-              <span className="max-w-[62ch] text-[14.5px] leading-[1.7] tracking-[-0.008em] text-ink">{h}</span>
+      {highlights.length > 0 && (
+        <section aria-label="三句话速览" className="overflow-hidden rounded-xl border border-rule bg-white/85 px-4">
+          {highlights.map((row, i) => (
+            <div key={i} className="border-t border-rule first:border-t-0">
+              <HighlightRow {...row} number={i + 1} onJump={jumpToCard} />
             </div>
           ))}
         </section>
@@ -514,33 +533,37 @@ export function BriefView({
       {brief.sections.map((section) => {
         const visible = section.items.filter((i) => !flags.of(flags.idOf(i.key)).isHidden).length
         return (
-          <section key={section.heading} className="mt-5">
+          <section key={section.items[0]?.key ?? section.heading} className="mt-5">
             <h2 className="mb-2.5 flex items-center gap-2 pl-0.5 text-[13px] font-bold text-ink">
               {section.heading.replace(/^[\u2460-\u2473]\s*/, '')}
               <span className="text-[11px] font-medium tabular-nums text-ink-3">{visible}</span>
             </h2>
-            <div className="flex flex-col gap-2.5">
-              {section.items.map((item, idx) => {
-                const globalIndex = allItems.findIndex((i) => i.key === item.key)
+            <div className="overflow-hidden rounded-xl border border-rule bg-white/85 divide-y divide-rule">
+              {section.items.map((item) => {
+                const { index: globalIndex, evidence: cardEvidence } = cards.get(item.key)!
                 const id = flags.idOf(item.key)
                 const f = flags.of(id)
                 return (
                   <div
                     key={id ? `${id}:${item.key}` : item.key}
                     id={`card-${item.key}`}
-                    className="rise"
-                    style={{ animationDelay: `${Math.min(globalIndex, 12) * 40}ms` }}
+                    tabIndex={-1}
+                    className="scroll-mt-4 focus-visible:outline-offset-[-2px]"
+                    onKeyDown={e => {
+                      if (e.target === e.currentTarget && e.key === 'Enter' && !f.isHidden) toggleCard(item.key)
+                    }}
                   >
                     <ItemCard
                       item={item}
-                      trace={traceFor(item)}
+                      evidence={cardEvidence}
+                      expanded={expanded.get(item.key)}
+                      onToggle={() => toggleCard(item.key)}
+                      onOpenStory={onOpenStory}
                       selected={globalIndex === cursor}
                       saved={f.isSaved}
                       hidden={f.isHidden}
                       read={f.isRead}
-                      lead={idx === 0}
                       onSelect={() => setCursor(globalIndex)}
-                      onOpen={() => openFirstLink(item.key)}
                       {...(id
                         ? {
                             editor: decisions(id, item.key),
@@ -587,6 +610,54 @@ export function BriefView({
         )}
       </div>
     </div>
+  )
+}
+
+function HighlightRow({ text, targets, number, onJump }: {
+  text: string
+  targets: BriefItem[]
+  number: number
+  onJump: (key: string) => void
+}): React.JSX.Element {
+  const content = (
+    <>
+      <span className="w-4 shrink-0 pt-px text-[15px] font-bold leading-[1.35] tabular-nums tracking-[-0.02em] text-accent">
+        {number}
+      </span>
+      <span className="min-w-0 text-[14px] leading-[1.6] [overflow-wrap:anywhere] tracking-[-0.008em]">{text}</span>
+    </>
+  )
+  const row = 'flex w-full gap-2.5 py-2.5 text-left text-ink'
+  const [target] = targets
+  if (!target) return <div className={row}>{content}</div>
+  const action = `${row} cursor-pointer rounded-lg hover:text-accent focus-visible:outline-accent`
+  if (targets.length === 1) {
+    return (
+      <button type="button" className={action} title={`跳转到「${target.title}」`} onClick={() => onJump(target.key)}>
+        {content}
+        <span aria-hidden="true" className="ml-auto shrink-0 self-center text-accent">↓</span>
+      </button>
+    )
+  }
+  return (
+    <details>
+      <summary className={action}>
+        {content}
+        <span className="ml-auto shrink-0 self-center text-[11px] text-accent">{targets.length} 张卡片</span>
+      </summary>
+      <div className="flex flex-col gap-1 pb-3 pl-[26px]">
+        {targets.map(item => (
+          <button
+            key={item.key}
+            type="button"
+            className="rounded-lg py-1 text-left text-[13px] text-accent hover:underline"
+            onClick={() => onJump(item.key)}
+          >
+            {item.title}
+          </button>
+        ))}
+      </div>
+    </details>
   )
 }
 

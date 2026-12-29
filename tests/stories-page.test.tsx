@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { StoriesPage } from '../src/renderer/src/components/StoriesPage'
+import { TodayTracking, topicProgress } from '../src/renderer/src/components/PendingProgress'
 import type { StoryPayload } from '../src/renderer/src/lib/ipc-types'
 import { StoryProvider } from '../src/renderer/src/lib/useStories'
 
@@ -54,6 +55,73 @@ afterEach(async () => {
 })
 
 describe('跟踪总览', () => {
+  const at = Date.UTC(2026, 11, 18, 3)
+  const check = { at, verifiedAt: at, covered: 1, total: 1, basis: { ruleRevision: 1 }, outcome: 'unchanged' as const }
+  const watch = { mode: 'progress' } as const
+  const pending = {
+    storyId: 'st-1', batchId: at - 10, at: at - 10, changeKey: 'first', reason: '已开放',
+    previous: '仅测试', kind: 'progress' as const,
+    evidence: { itemId: 'entry', title: '离线编辑正式发布', summary: '', url: 'https://example.org', sourceName: '公告' }
+  }
+  const today = (rows: StoryPayload[]) => <TodayTracking progress={topicProgress(rows, 'ai')}
+    refreshing={false} onOpen={vi.fn()} onSources={vi.fn()} onManage={vi.fn()} onRefresh={vi.fn()} />
+
+  it('首页常驻摘要分别计算完整检查、缺口和待查，不用来源数或其他主题补齐', async () => {
+    const product = story({ watch, productId: 'claude-code', check: { ...check, verifiedAt: at - 500 } })
+    const rows = [
+      product,
+      story({ id: 'missing', watch, check: { ...check, verifiedAt: at - 3600000, covered: 1, total: 3 } }),
+      story({ id: 'fresh', watch, lastMatchAt: undefined }),
+      story({ id: 'weekly', watch: { mode: 'weekly' }, coverageWarning: '仅周汇总' }),
+      story({ id: 'outside', topicId: 'other', watch, coverageWarning: '别的主题' })
+    ]
+    vi.stubGlobal('meerkat', { stories: { list: async () => rows } })
+    const el = await render(today(rows))
+    expect(el.textContent).toContain('1 项已检查')
+    expect(el.textContent).toContain('1 项检查不完整')
+    expect(el.textContent).toContain('1 项尚未检查')
+    expect(el.textContent).not.toMatch(/仅周汇总|别的主题|暂无待看进展/)
+    await act(async () => el.querySelector<HTMLButtonElement>('button[aria-label="检查详情"]')!.click())
+    expect(el.textContent).toContain('10:00')
+    expect(el.textContent).toContain('原始来源 1/3')
+    expect(el.textContent).toContain('等待首次检查')
+    await act(async () => root!.render(<StoryProvider>{today([product])}</StoryProvider>))
+    expect(el.textContent).toContain('1 项已检查')
+    expect(el.textContent).toContain('暂无待看进展')
+    await act(async () => root!.render(<StoryProvider>{today([])}</StoryProvider>))
+    expect(el.textContent).toContain('暂无跟踪')
+    await act(async () => root!.render(<StoryProvider>{today([rows[3]!])}</StoryProvider>))
+    expect(el.textContent).toContain('每周汇总')
+    expect(el.textContent).not.toContain('暂无跟踪')
+  })
+
+  it('重复检查不遮住尚未读的首次发布，待看标题区别于跟踪原题与最新原材料', async () => {
+    const rows = [story({ watch, check, title: '仍在测试', pending: [pending], pendingCount: 1, updates: [pending] })]
+    vi.stubGlobal('meerkat', { stories: { list: async () => rows } })
+    const el = await render(today(rows))
+    expect(el.querySelector('h3')?.textContent).toContain(pending.evidence.title)
+    expect(el.textContent).toContain('1 条进展待看')
+    expect(el.textContent).not.toContain('暂无待看进展')
+    const card = el.querySelector('[aria-label="待看进展"]')!
+    expect(card.textContent).not.toContain('1 条待看')
+    expect(card.querySelector('summary')?.textContent).toContain('查看依据 · 公告')
+    expect([...card.querySelectorAll('button')].map(button => button.textContent?.trim())).toEqual(['稍后再看', '标为已看'])
+    await act(async () => root!.render(<StoryProvider><StoriesPage onOpen={vi.fn()} /></StoryProvider>))
+    expect(el.querySelector('button[title="打开完整时间线"]')?.textContent).toContain(pending.evidence.title)
+    expect(el.textContent).toContain('跟踪对象 · 仍在测试')
+    expect(el.textContent).toContain('最近检查')
+    expect(el.textContent).not.toContain('未改变已知进展')
+  })
+
+  it('读取失败时可重试，不能当作空列表或无待看', async () => {
+    const list = vi.fn().mockRejectedValueOnce(new Error('不可用')).mockResolvedValue([])
+    vi.stubGlobal('meerkat', { stories: { list } })
+    const el = await render(today([]))
+    expect(el.textContent).toContain('暂时无法确认')
+    expect(el.textContent).not.toMatch(/暂无跟踪|暂无待看/)
+    await act(async () => el.querySelector('button')!.click())
+    expect(el.textContent).toContain('暂无跟踪')
+  })
   it('区分最近采集与上次有效检查，保留覆盖范围与静默原因', async () => {
     const at = Date.UTC(2026, 11, 18, 3)
     const check = { at, verifiedAt: at - 3_600_000, covered: 1, total: 2, basis: { ruleRevision: 1 } }

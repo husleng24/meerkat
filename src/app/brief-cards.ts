@@ -1,8 +1,49 @@
 /** 卡片计数和阅读操作共用相同的条目映射。 */
 import type { Brief, BriefTrace, BriefTraceEntry } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
+import { canonicalItemUrl, titleKey } from '../core/pipeline/text'
+import { overlap, tokenize } from '../core/pipeline/text-match'
+import { replaceLinks } from './brief-links'
 import { parseBriefTrace } from './brief-trace'
-import { parseBrief, type ParsedBrief } from './parse-brief'
+import { parseBrief, type BriefItem, type ParsedBrief } from './parse-brief'
+
+/** Navigation is local to this edition. A highlight can summarize several cards and is never a citation. */
+export function resolveHighlights(highlights: string[], items: BriefItem[]) {
+  if (!highlights.length) return []
+  const cards = items.map(item => ({
+    item,
+    title: titleKey(item.title),
+    urls: item.links.map(link => canonicalItemUrl(link.url)),
+    terms: new Set([...tokenize(item.title), ...tokenize(replaceLinks(item.body, () => ' '))])
+  }))
+  return highlights.map(line => {
+    const urls = new Set<string>()
+    const text = replaceLinks(line, (url, label) => {
+      urls.add(canonicalItemUrl(url))
+      return label || url
+    })
+    if (urls.size) {
+      const linked = cards.filter(card => card.urls.some(url => urls.has(url)))
+      return { text, targets: linked.map(card => card.item) }
+    }
+
+    const title = titleKey(text)
+    const exact = cards.filter(card => title && card.title === title)
+    if (exact.length) return { text, targets: exact.map(card => card.item) }
+
+    // Require several distinct terms and a substantial share of the sentence, not just a shared brand.
+    const terms = tokenize(text)
+    const minimum = Math.max(3, Math.ceil(terms.size / 3))
+    // Similar phrasing can describe unrelated products. Require a shared identifier when both give one.
+    const identifier = (term: string) => /^[a-z][a-z0-9]{2,}$/.test(term)
+    const names = [...terms].filter(identifier)
+    const matches = cards.filter(card => {
+      if (overlap(terms, card.terms) < minimum) return false
+      return !names.length || names.some(name => card.terms.has(name)) || ![...card.terms].some(identifier)
+    })
+    return { text, targets: matches.map(card => card.item) }
+  })
+}
 
 /** 同一地址可能先后引用不同版本，历史证据独立于条目是否仍在库中。 */
 export function evidenceByUrl(trace?: BriefTrace) {
@@ -15,6 +56,18 @@ export function evidenceByUrl(trace?: BriefTrace) {
     }
   }
   return evidence
+}
+
+/** Preserve every distinct citation. A shared label or a merged source is not a second link. */
+export function readingEvidence(item: BriefItem, byUrl: ReadonlyMap<string, BriefTraceEntry[]>, itemId?: string) {
+  const links = [...new Map(item.links.map(link => [link.url, link])).values()]
+  const entries = [...new Set(links.flatMap(link => byUrl.get(link.url) ?? []))]
+  const primary = entries.find(entry => entry.itemId === itemId) ?? entries[0]
+  const sourceNames = links.flatMap(link =>
+    byUrl.get(link.url)?.flatMap(entry => [entry.sourceName, ...entry.alsoIn]) ?? [link.label]
+  )
+  const missing = links.filter(link => !byUrl.has(link.url)).length
+  return { links, entries, primary, sourceNames, missing }
 }
 
 /** 只处理卡片正文的证据，速览、今日一句、编辑说明不产生额外阅读条目。 */

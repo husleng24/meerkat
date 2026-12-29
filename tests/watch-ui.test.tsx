@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import App from '../src/renderer/src/App'
 import { EventPage } from '../src/renderer/src/components/EventPage'
 import { StoryProvider } from '../src/renderer/src/lib/useStories'
-import type { BriefPayload, StoryNoticePayload } from '../src/renderer/src/lib/ipc-types'
+import type { BriefPayload, StoryNoticePayload, WatchCoverage, WatchResult } from '../src/renderer/src/lib/ipc-types'
 
 const url = 'https://example.org/orbit'
 const at = Date.UTC(2026, 11, 18)
@@ -54,7 +54,7 @@ function desktop() {
       })),
       needsReview: async () => [],
       list: vi.fn(async (): Promise<unknown[]> => []),
-      start: vi.fn(async () => ({ ok: true, storyId: 's2' })),
+      start: vi.fn(async (): Promise<WatchResult> => ({ ok: true, storyId: 's2' })),
       configure: vi.fn(async () => ({ ok: true, storyId: 's1' })),
       setStatus: vi.fn(async ({ id }: { id: string; status: string }) => ({ id })),
       onOpen: (cb: typeof open) => { open = cb },
@@ -94,6 +94,16 @@ function button(label: string) {
   return found!
 }
 const click = (label: string) => act(async () => button(label).click())
+async function expandReport() {
+  const toggle = host.querySelector<HTMLButtonElement>('article h3 button[aria-expanded="false"]')
+  expect(toggle).not.toBeNull()
+  await act(async () => toggle!.click())
+}
+async function collapseReport() {
+  const toggle = host.querySelector<HTMLButtonElement>('article h3 button[aria-expanded="true"]')!
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+}
 const input = () => host.querySelector<HTMLInputElement>('input[aria-label="等待的变化"]')!
 async function setCondition(value: string) {
   await act(async () => {
@@ -152,6 +162,7 @@ it('未成稿时仍能看到结束前的待看，历史简报和周汇总不混�
   expect(host.textContent).not.toContain('发布日志获取失败')
   await click('查看跟踪')
   expect(document.activeElement?.id).toBe('story-s1')
+  await click('资料库')
   await click('历史简报')
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('2026-12-12'))!.click())
   expect(host.querySelector('[aria-label="本主题跟踪"]')).toBeNull()
@@ -206,22 +217,176 @@ it.each(['today', 'timeline'])('从 %s 的有效卡片直接跟踪，异步更�
   if (nav === 'timeline') {
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('2026-12-12'))!.click())
   }
+  await expandReport()
   await click('有实质进展再告诉我')
-  expect(api.stories.start).not.toHaveBeenCalled()
-  expect(host.textContent).toContain('AI 综合')
-  expect(host.textContent).toContain('覆盖 1/1 个原始来源')
-  await click('开始跟踪')
-  expect(api.stories.start).toHaveBeenCalledWith({ itemId: 'a', topicId: 'ai', watch: { mode: 'progress' } })
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ itemId: 'a', topicId: 'ai', watch: 'quick' })
+  expect(api.stories.coverage).not.toHaveBeenCalled()
+  expect(host.querySelector('article')?.textContent).toContain('已跟踪')
   api.stories.list.mockResolvedValue([{ ...story, eventKey: undefined, watch: { mode: 'progress' } }])
   await act(async () => updated())
   expect(host.querySelector('article')?.textContent).toContain('跟踪中')
   expect(api.stories.list).toHaveBeenCalledTimes(2)
+  await click('管理跟踪')
+  expect(document.activeElement?.id).toBe('story-s1')
+})
+
+it('覆盖减少时先确认来源，再按手动选择提交', async () => {
+  api.stories.start.mockResolvedValueOnce({
+    ok: false, error: '请确认跟踪范围',
+    coverage: { topicId: 'ai', topics: [{ id: 'ai', name: 'AI 综合', covered: 1, total: 2, sourceCount: 3 }] }
+  })
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await click('有实质进展再告诉我')
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ itemId: 'a', topicId: 'ai', watch: 'quick' })
+  expect(host.textContent).toContain('AI 综合')
+  expect(host.textContent).toContain('覆盖 1/2 个原始来源')
+  expect(host.textContent).toContain('请确认跟踪范围')
+  await click('开始跟踪')
+  expect(api.stories.start).toHaveBeenLastCalledWith({ itemId: 'a', topicId: 'ai', watch: { mode: 'progress' } })
+})
+
+it('设置条件时原始来源停用，保留草稿并按最新范围要求确认', async () => {
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await click('设置提醒')
+  await click('满足条件')
+  await setCondition('自托管正式版')
+  api.stories.start.mockResolvedValueOnce({
+    ok: false, error: '当前主题未覆盖原始来源',
+    coverage: { topicId: 'ai', topics: [{ id: 'ai', name: 'AI 综合', covered: 0, total: 1, sourceCount: 2 }] }
+  })
+  await click('开始跟踪')
+  expect(host.textContent).toContain('覆盖 0/1 个原始来源')
+  expect(button('开始跟踪').disabled).toBe(true)
+  expect(input().value).toBe('自托管正式版')
+  await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="仅跟踪其他来源"]')!.click())
+  await click('开始跟踪')
+  expect(api.stories.start).toHaveBeenLastCalledWith({
+    itemId: 'a', topicId: 'ai', allowUncovered: true, watch: { mode: 'condition', condition: '自托管正式版' }
+  })
+})
+
+it('一键跟踪拒绝后不显示成功，可明确重试', async () => {
+  api.stories.start.mockRejectedValueOnce(new Error('通信中断'))
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await click('有实质进展再告诉我')
+  expect(host.querySelector('article [role="alert"]')?.textContent).toContain('重试')
+  expect(host.querySelector('article')?.textContent).not.toContain('已跟踪')
+  await click('有实质进展再告诉我')
+  expect(api.stories.start).toHaveBeenCalledTimes(2)
+  expect(host.querySelector('article')?.textContent).toContain('已跟踪')
+})
+
+it('收起条目后收到跟踪失败，重新展开仍可查看原因并重试', async () => {
+  const response = Promise.withResolvers<WatchResult>()
+  api.stories.start.mockReturnValueOnce(response.promise)
+  await act(async () => root.render(<App />))
+  expect(host.querySelector('article')?.textContent).not.toContain('设置提醒')
+  expect(api.stories.coverage).not.toHaveBeenCalled()
+  await expandReport()
+  await click('有实质进展再告诉我')
+  await collapseReport()
+  await act(async () => response.resolve({ ok: false, error: '原始报道已不存在' }))
+  await expandReport()
+  expect(host.querySelector('article [role="alert"]')?.textContent).toBe('原始报道已不存在')
+  expect(button('有实质进展再告诉我').disabled).toBe(false)
+  expect(api.stories.start).toHaveBeenCalledTimes(1)
+})
+
+it('快捷跟踪请求期间展开不重复提交，折叠期间返回的来源缺口仍要求确认', async () => {
+  const response = Promise.withResolvers<WatchResult>()
+  api.stories.start.mockReturnValueOnce(response.promise)
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await click('有实质进展再告诉我')
+  await collapseReport()
+  await expandReport()
+  expect(button('有实质进展再告诉我').disabled).toBe(true)
+  await collapseReport()
+  await act(async () => response.resolve({
+    ok: false, error: '请确认跟踪范围',
+    coverage: { topicId: 'ai', topics: [{ id: 'ai', name: 'AI 综合', covered: 1, total: 2, sourceCount: 2 }] }
+  }))
+  await expandReport()
+  expect(host.textContent).toContain('覆盖 1/2 个原始来源')
+  expect(button('开始跟踪').disabled).toBe(false)
+  expect(api.stories.start).toHaveBeenCalledTimes(1)
+})
+
+it('读取来源时折叠条目，条件草稿和稍后返回的范围都保留', async () => {
+  const response = Promise.withResolvers<WatchCoverage>()
+  api.stories.coverage.mockReturnValueOnce(response.promise)
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await click('设置提醒')
+  await click('满足条件')
+  await setCondition('自托管正式版')
+  await collapseReport()
+  await act(async () => response.resolve(await desktop().stories.coverage()))
+  await expandReport()
+  expect(input().value).toBe('自托管正式版')
+  expect(button('满足条件').getAttribute('aria-pressed')).toBe('true')
+  expect(host.textContent).toContain('覆盖 1/1 个原始来源')
+  expect(api.stories.coverage).toHaveBeenCalledTimes(1)
+  expect(api.stories.start).not.toHaveBeenCalled()
+})
+
+it('主题没有启用来源时提示去订阅，不能授权跟踪其他来源', async () => {
+  api.stories.start.mockResolvedValueOnce({
+    ok: false, error: '当前主题没有启用的信息源',
+    coverage: { topicId: 'ai', topics: [{ id: 'ai', name: 'AI', sourceCount: 0, covered: 0, total: 1 }] }
+  })
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await click('有实质进展再告诉我')
+  expect(host.textContent).toContain('请先为主题启用信息源')
+  expect(host.querySelector('[aria-label="仅跟踪其他来源"]')).toBeNull()
+  expect(button('开始跟踪').disabled).toBe(true)
+  await click('取消')
+  expect(api.stories.start).toHaveBeenCalledTimes(1)
+})
+
+it('已暂停的条目只能查看跟踪，展开不会恢复或覆盖设置', async () => {
+  api.stories.list.mockResolvedValue([{ ...story, status: 'paused', eventKey: undefined }])
+  await act(async () => root.render(<App />))
+  await expandReport()
+  const card = host.querySelector('article')!
+  expect(card.textContent).toContain('已暂停')
+  expect(card.textContent).not.toContain('有实质进展再告诉我')
+  await click('管理跟踪')
+  expect(document.activeElement?.id).toBe('story-s1')
+  expect(api.stories.setStatus).not.toHaveBeenCalled()
+  expect(api.stories.start).not.toHaveBeenCalled()
+  expect(api.stories.configure).not.toHaveBeenCalled()
+})
+
+it('连点只发送一条请求，切换主题后旧回执不会开启新主题跟踪或替换其状态', async () => {
+  addDevTopic()
+  let done!: (r: WatchResult) => void
+  api.stories.start.mockReturnValueOnce(new Promise(resolve => { done = resolve }))
+  await act(async () => root.render(<App />))
+  await expandReport()
+  const quick = button('有实质进展再告诉我')
+  await act(async () => { quick.click(); quick.click() })
+  expect(quick.disabled).toBe(true)
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ itemId: 'a', topicId: 'ai', watch: 'quick' })
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true })) })
+  await expandReport()
+  await act(async () => done({ ok: true, storyId: 's1' }))
+  expect(host.querySelector('article')?.textContent).not.toContain('已跟踪')
+  expect(button('有实质进展再告诉我').disabled).toBe(false)
+  expect(api.stories.start).toHaveBeenCalledTimes(1)
 })
 
 it('自定条件非空才可提交，失败后保留输入，允许重试', async () => {
   api.stories.start.mockRejectedValueOnce(new Error('断开'))
   await act(async () => root.render(<App />))
+  await expandReport()
   await click('设置提醒')
+  expect(api.stories.start).not.toHaveBeenCalled()
+  expect(host.textContent).toContain('覆盖 1/1 个原始来源')
   expect(host.textContent?.split('等待自托管')).toHaveLength(2)
   await click('满足条件')
   expect(button('开始跟踪').disabled).toBe(true)
@@ -235,6 +400,7 @@ it('自定条件非空才可提交，失败后保留输入，允许重试', asyn
 
 it('等待条件预览会阻止无法识别的条件，修正为明确的撤回目标后可保存', async () => {
   await act(async () => root.render(<App />))
+  await expandReport()
   await click('设置提醒')
   await click('满足条件')
   await setCondition('自托管版尚未支持 SAML')
@@ -289,12 +455,19 @@ it('主题没有可用来源时不允许跟踪，仍可打开当前主题的事�
 })
 
 it('卡片改选覆盖主题后，列表更新仍显示所选主题中的跟踪状态', async () => {
-  api.stories.coverage.mockResolvedValue({
-    topicId: 'dev',
-    topics: [{ id: 'dev', name: '开发工具', sourceCount: 3, covered: 1, total: 1 }]
+  api.stories.start.mockResolvedValueOnce({
+    ok: false, error: '当前主题未覆盖原始来源',
+    coverage: { topicId: 'ai', topics: [
+      { id: 'ai', name: 'AI 综合', sourceCount: 1, covered: 0, total: 1 },
+      { id: 'dev', name: '开发工具', sourceCount: 3, covered: 1, total: 1 }
+    ] }
   })
   await act(async () => root.render(<App />))
+  await expandReport()
   await click('有实质进展再告诉我')
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="跟踪主题"]')?.value).toBe('ai')
+  expect(button('开始跟踪').disabled).toBe(true)
+  await chooseDev()
   await click('开始跟踪')
   expect(api.stories.start).toHaveBeenCalledWith(expect.objectContaining({ topicId: 'dev' }))
   expect(host.querySelector('article')?.textContent).toContain('开发工具')
@@ -302,6 +475,14 @@ it('卡片改选覆盖主题后，列表更新仍显示所选主题中的跟踪�
   await act(async () => updated())
   expect(host.querySelector('article')?.textContent).toContain('跟踪中')
   expect(host.querySelector('article')?.textContent).toContain('开发工具')
+
+  api.stories.list.mockResolvedValue([{ ...story, topicId: 'dev', status: 'archived', eventKey: undefined }])
+  await act(async () => updated())
+  await click('有实质进展再告诉我')
+  expect(api.stories.start).toHaveBeenCalledTimes(2)
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="跟踪主题"]')?.value).toBe('dev')
+  await click('开始跟踪')
+  expect(api.stories.start).toHaveBeenLastCalledWith({ topicId: 'dev', itemId: 'a', watch: { mode: 'progress' } })
 })
 
 function addDevTopic() {
@@ -330,12 +511,13 @@ async function chooseDev() {
 it('选了其他主题后取消设置，评论恢复原阅读主题', async () => {
   addDevTopic()
   await act(async () => root.render(<App />))
+  await expandReport()
   await click('设置提醒')
   await chooseDev()
   await click('取消')
   const comment = vi.fn()
   window.addEventListener('meerkat:comment-item', comment, { once: true })
-  await click('评论 · @agent 整理时间线')
+  await click('评论')
   expect(comment.mock.calls[0]?.[0].detail).toMatchObject({ topicId: 'ai', itemId: 'a' })
   expect(api.stories.start).not.toHaveBeenCalled()
 })
@@ -348,7 +530,8 @@ it.each(['评论', '选中文字跟踪'])('卡片自选主题后，%s 使用相�
   const ensureItem = vi.fn(async (input) => ({ ...input, scope: 'item', id: 'item-thread' }))
   Object.assign(api, { chat: { ensureItem, models: async () => [], messages: async () => [] } })
   await act(async () => root.render(<App />))
-  await click('有实质进展再告诉我')
+  await expandReport()
+  await click('设置提醒')
   await chooseDev()
   await click('开始跟踪')
   expect(api.stories.start).toHaveBeenCalledWith(expect.objectContaining({ topicId: 'dev', itemId: 'a' }))
@@ -357,7 +540,7 @@ it.each(['评论', '选中文字跟踪'])('卡片自选主题后，%s 使用相�
   await click('编辑')
   await click('取消')
   if (action === '评论') {
-    await click('评论 · @agent 整理时间线')
+    await click('评论')
   } else {
     const range = document.createRange()
     range.selectNodeContents(host.querySelector('article h3')!)
@@ -406,6 +589,7 @@ it('无默认覆盖主题时须显式选择，未覆盖来源的选择需主动�
   })
   await act(async () => root.render(<App />))
   expect(api.stories.coverage).not.toHaveBeenCalled()
+  await expandReport()
   await click('设置提醒')
   expect(button('开始跟踪').disabled).toBe(true)
   const select = host.querySelector<HTMLSelectElement>('select[aria-label="跟踪主题"]')!
@@ -446,6 +630,7 @@ it('没有判断时不能启用反证提醒，重复报道和空跑不会触发�
   api.stories.list.mockResolvedValue([story])
   await act(async () => root.render(<App />))
   expect(host.querySelector('[aria-label*="跟踪很久"]')).toBeNull()
+  await expandReport()
   await click('设置提醒')
   expect(button('出现反证').disabled).toBe(true)
   expect(host.textContent).toContain('先保存判断')
@@ -530,6 +715,7 @@ it('没有条目编号的简报链接不能创建跟踪', async () => {
   api.briefLatest = async () => ({ ...brief, urlToId: {} })
   await act(async () => root.render(<App />))
   expect(host.querySelector('article')?.textContent).toContain('Orbit 测试版')
+  await expandReport()
   expect(host.textContent).not.toContain('有实质进展再告诉我')
 })
 
@@ -722,7 +908,7 @@ it('从复核返回今日时从待看区开始，同页后台刷新不重置阅�
   const scroll = () => host.querySelector<HTMLElement>('main > .overflow-y-auto')!
   await click('查看跟踪')
   scroll().scrollTop = 450
-  await act(async () => host.querySelector<HTMLButtonElement>('button[title^="今日简报"]')!.click())
+  await click('今日')
   expect(host.querySelector('[aria-label="本主题跟踪"]')).not.toBeNull()
   expect(scroll().scrollTop).toBe(0)
   scroll().scrollTop = 80

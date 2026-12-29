@@ -7,6 +7,7 @@ import { httpGet } from '../src/adapters/http/client'
 import { fetchSource } from '../src/adapters/sources'
 import { PRODUCTS, type ProductId } from '../src/core/domain/product'
 import { previewProduct, productHistory, startProduct } from '../src/app/product-watch'
+import { listStoryProgress } from '../src/app/story-progress'
 import { applyImport, parsePack } from '../src/app/source-pack'
 import { COLLECT_DEFAULTS, runCollect } from '../src/app/run-collect'
 import { refreshStories, setStoryStatus } from '../src/app/story-tracking'
@@ -91,6 +92,18 @@ it.each(['claude-code', 'codex-cli'] as const)('自定义导入、开启、跨�
   expect(store.stories.get(id)?.check).toMatchObject({ verifiedAt: time(91), outcome: 'unchanged' })
 })
 
+it('共享产品记录先于本主题推进时，首页保留上次有效时间并指出缺口，不篡改原检查', async () => {
+  const id = start()
+  await run(2, official(1, 1))
+  expect(listStoryProgress(store)[0]?.coverageWarning).toBeFalsy()
+  store.stories.recordReleases('claude-code', { records: [] }, time(3), time(3))
+  expect(listStoryProgress(store)[0]?.coverageWarning).toContain('本主题尚未核实')
+  expect(store.stories.get(id)?.coverageWarning).toBeFalsy()
+  expect(store.stories.get(id)?.check?.verifiedAt).toBe(time(2))
+  await run(4, official(1, 1))
+  expect(listStoryProgress(store)[0]?.coverageWarning).toBeFalsy()
+})
+
 it('已读版本的官方撤回和新版独立待看，历史版只修正历史，同批只提示一次', async () => {
   const id = start()
   // A pre-watch release stays history-only. A same-batch release is now shown with the reminder.
@@ -104,6 +117,8 @@ it('已读版本的官方撤回和新版独立待看，历史版只修正历史�
   await run(5, ...rows)
   expect(show).toHaveBeenCalledTimes(2)
   expect(show.mock.calls[1]?.[0]).toContain('2 条进展')
+  expect(show.mock.calls[1]?.[0]).toContain('v2.0.3 正式发布')
+  expect(show.mock.calls[1]?.[0]).toContain('v2.0.2 已被官方撤回')
   expect(store.stories.pendingPage(id, 0).map(row => row.kind).sort()).toEqual(['correction', 'progress'])
   expect(productHistory(store, id, 0).entries.map(e => e.label)).toEqual(['已提醒', '已撤回', '已撤回'])
   await run(6, ...rows)

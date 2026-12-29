@@ -5,6 +5,7 @@ import type { Story } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 import { addSource } from './source-edit'
 import { MAX_TOPIC_SOURCES } from './topics'
+import { unverifiedScan } from './story-progress'
 
 export interface ProductTarget {
   topicId: string
@@ -85,7 +86,7 @@ export function productEvidence(store: Store, id: string) {
   const releases = evaluateReleases(records, updates, story.createdAt)
   const scan = store.stories.releaseStatus(product)
   const gap = !!story.coverageWarning || !story.check?.verifiedAt || story.status !== 'active' ||
-    releases.uncertain || !!scan?.warning || !!scan?.historyWarning || !!(scan && scan.batchId > story.check.verifiedAt)
+    releases.uncertain || unverifiedScan(scan, story.check.verifiedAt)
   return { story, product, records, updates, releases, gap }
 }
 

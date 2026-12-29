@@ -127,12 +127,6 @@ body {
     transform 0.18s ease;
 }
 
-.card-hover:hover {
-  border-color: #c9d0ff;
-  box-shadow: 0 12px 30px -22px rgba(79, 70, 229, 0.6);
-  transform: translateY(-1px);
-}
-
 /* Use the reading column's width after the navigation and topic rails. */
 .brief-heading {
   --separator-space: 8px;
@@ -152,12 +146,11 @@ body {
   align-items: center;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.brief-facts {
-  flex: none;
   flex-wrap: wrap;
 }
+
+.brief-meta { column-gap: 12px; }
+.brief-source { max-width: 100%; }
 
 .brief-facts > span,
 .brief-source {
@@ -168,8 +161,7 @@ body {
 }
 
 .brief-when > span::before,
-.brief-facts > span:not(:first-child)::before,
-.brief-facts:not(:empty) + .brief-source::before {
+.brief-facts > span:not(:first-child)::before {
   content: '·';
   margin-inline: var(--separator-space);
   color: var(--color-ink-3);
@@ -240,7 +232,8 @@ body {
     grid-template-areas: "heading meta compare actions";
     column-gap: 10px;
 
-    .brief-meta { margin-left: -10px; }
+    .brief-meta { margin-left: -10px; flex-wrap: nowrap; }
+    .brief-facts { flex: none; }
     .brief-compare { margin-right: 0; padding-inline: 5px; }
     .brief-facts > span:first-child::before,
     .brief-facts:empty + .brief-source::before {
@@ -288,7 +281,6 @@ body {
   }
   .brief-meta { display: contents; }
   .brief-source { grid-area: source; }
-  .brief-facts:not(:empty) + .brief-source::before { content: none; }
 
   .brief-heading[data-period='today'] {
     grid-template-columns: fit-content(88px) minmax(0, 1fr) auto auto;

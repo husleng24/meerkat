@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Sidebar } from './components/Sidebar'
-import { NavRail } from './components/NavRail'
+import { isLibrary, LibraryNavigation, NavRail } from './components/NavRail'
 import { ContextSidebar } from './components/ContextSidebar'
 import { BriefView } from './components/BriefView'
 import { SourcesPage } from './components/SourcesPage'
@@ -36,14 +36,13 @@ import { ModelPrompt } from './components/ModelPrompt'
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent)
 
 const TITLES: Record<string, string> = {
-  search: '搜索',
-  sources: '事实源',
-  timeline: '历史简报',
   stories: '跟踪',
-  videos: '视频解读',
-  review: '周回顾',
-  entities: '实体',
-  onboarding: '开始使用'
+  review: '周回顾'
+}
+
+interface Destination {
+  date?: string
+  section?: 'model-keys' | 'delivery-settings' | 'create-topic'
 }
 
 export default function App(): React.JSX.Element {
@@ -102,7 +101,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   const sourceState = useSources()
   const { sorted, summary } = useSortedSources(sourceState.sources)
   // 用 hash 做初始路由：便于深链，也便于无头浏览器直接截某一页
-  const KNOWN_ROUTES = ['today', 'search', 'timeline', 'stories', 'sources', 'videos', 'review', 'entities', 'settings', 'onboarding']
+  const searchInput = useRef<HTMLInputElement>(null)
   const hashParts = (typeof location !== 'undefined' ? location.hash : '').replace(/^#+/, '').split('/')
   const [helpOpen, setHelpOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -118,16 +117,18 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   const [nav, setNav] = useState<string>(() => {
     const head = hashParts[0]
     // 未知路由一律回落到今日，避免深链写错时界面一片空白
-    return head && KNOWN_ROUTES.includes(head) ? head : 'today'
+    return head && (isLibrary(head) || ['stories', 'sources', 'review', 'settings', 'onboarding'].includes(head)) ? head : 'today'
   })
-  const [settingsEntry, setSettingsEntry] = useState<'model-keys' | 'delivery-settings'>()
+  const [settingsEntry, setSettingsEntry] = useState<Destination['section']>()
   const decisions = useDecisions(nav === 'today' ? brief : null, flags.idOf, activeId, briefDate)
   const subRoute = hashParts[1]
   const progress = nav === 'today' && !viewDate && activeId ? topicProgress(tracking.stories, activeId) : null
   const showGapActions = !tracking.failed && !!progress?.gaps.length
-  const go = useCallback((id: string, entry?: 'model-keys' | 'delivery-settings'): void => {
+  const go = useCallback((id: string, destination?: Destination): void => {
+    if (id === 'search') searchInput.current?.focus()
+    if (id === 'today') setViewDate(destination?.date ?? null)
     setFocusStory(undefined)
-    setSettingsEntry(entry)
+    setSettingsEntry(destination?.section)
     setNav(id)
     if (typeof location !== 'undefined') history.replaceState(null, '', '#' + id)
   }, [])
@@ -140,14 +141,15 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   useEffect(() => window.meerkat?.stories?.onOpen?.(openStory), [openStory])
 
   // 今日页空状态：如果已有一轮在跑，显示“正在采集”而不是让用户再点一次
-  const loadError = nav === 'today' ? briefError : nav === 'sources' ? sourceState.loadError : ''
+  const library = isLibrary(nav)
+  const settings = nav === 'settings' || nav === 'sources'
   const runStatus = useRunStatus(nav === 'today' && !brief && !loading && !briefError)
 
   const cancelRun = async (): Promise<void> => {
     await window.meerkat?.cancelRun?.()
   }
 
-  const openModelSettings = (): void => go('settings', 'model-keys')
+  const openModelSettings = (): void => go('settings', { section: 'model-keys' })
 
   const dismissModelPrompt = (): void => {
     setModelPromptDismissed(true)
@@ -166,7 +168,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
   /** 选主题：切到该主题，并回到今日简报 */
   const pickTopic = useCallback((id: string): void => {
-    setViewDate(null)
     setActiveId(id)
     go('today')
   }, [setActiveId, go])
@@ -262,6 +263,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         onDone={(target) => {
           onboarding.hide()
           if (target === 'sources') goAddSource()
+          else if (target === 'custom') go('settings', { section: 'create-topic' })
           else go('today')
         }}
       />
@@ -277,7 +279,11 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         attentionSources={summary.attention}
         tracking={tracking}
         onNavigate={go}
-      />
+      >
+        {activeId && (
+          <ChatWidget topicId={activeId} briefDate={loading ? null : briefDate} revision={revision} hasPrevious={previousDate.length > 0} />
+        )}
+      </NavRail>
       {nav === 'today' ? (
         <Sidebar
           topics={topics}
@@ -291,49 +297,37 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {nav !== 'today' && nav !== 'settings' && (
-          <header className="flex items-baseline gap-3 px-10 pb-3 pt-6">
-            <h1 className="text-[20px] font-bold tracking-[-0.03em] text-ink">
-              {TITLES[nav] ?? brief?.title ?? '简报'}
-            </h1>
-            <span className="hidden text-[11.5px] text-ink-3 md:inline">
-              {nav === 'sources'
-                ? sourceState.loadError ? '' : `${summary.total} 个`
-                : nav === 'search'
-                  ? '全文检索（Ctrl/Cmd+K）'
-                  : nav === 'timeline'
-                    ? '按日期回看'
-                    : nav === 'stories'
-                      ? '持续关注的产品和事件'
-                      : nav === 'videos'
-                        ? '指定博主，选一期生成解读'
-                        : nav === 'review'
-                          ? '过去 7 天的判断与跟踪进展'
-                          : nav === 'entities'
-                            ? '公司、人物与内容的时间线'
-                            : ''}
-            </span>
+        {nav !== 'today' && !settings && (
+          <header className="flex items-center gap-4 px-10 pb-3 pt-6 max-[900px]:px-5">
+            <h1 className="text-[20px] font-bold tracking-[-0.03em] text-ink">{library ? '资料库' : TITLES[nav]}</h1>
+            {library ? (
+              <LibraryNavigation active={nav} onNavigate={go} />
+            ) : (
+              <span className="hidden text-[11.5px] text-ink-3 md:inline">
+                {nav === 'stories' ? '持续关注的产品和事件' : '过去 7 天的判断与跟踪进展'}
+              </span>
+            )}
           </header>
         )}
 
         <div className="lumen-glow" />
         <div key={nav === 'today' ? activeId : undefined} className="relative min-h-0 flex-1 overflow-y-auto">
-          {nav === 'today' && !viewDate && activeId && (
-            <DeliveryNotice topicId={activeId} onOpen={() => go('settings', 'delivery-settings')} />
-          )}
           {progress && (
-            <TodayTracking key={activeId} progress={progress} onOpen={openStory} onRefresh={refresh}
+            <TodayTracking key={activeId} progress={progress} onOpen={openStory} onManage={() => go('stories')} onRefresh={refresh}
               refreshing={refreshing || runStatus.running} onSources={() => go('sources')} />
+          )}
+          {nav === 'today' && !viewDate && activeId && (
+            <DeliveryNotice topicId={activeId} onOpen={() => go('settings', { section: 'delivery-settings' })} />
           )}
           {loading && nav === 'today' && <div className="px-10 py-16 text-[13px] text-ink-3">加载中…</div>}
           {nav === 'today' && origin === 'sample' && (
             <p className="px-10 pt-4 text-[12px] text-ink-3">当前是预览样例数据</p>
           )}
-          {loadError && (
+          {nav === 'today' && briefError && (
             <div role="alert" className="px-10 py-16 text-[13px] text-ink-2">
-              {loadError}
+              {briefError}
               <button
-                onClick={nav === 'today' ? reloadBrief : sourceState.reload}
+                onClick={reloadBrief}
                 className="ml-3 font-medium text-accent hover:underline"
               >
                 重试
@@ -412,6 +406,8 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
               topicId={activeId}
               topicName={activeTopic?.name}
               rawMarkdown={raw}
+              kind={kind}
+              onOpenStory={openStory}
             />
           )}
 
@@ -426,31 +422,29 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
               </aside>
             )}
 
-          {nav === 'search' && <SearchPage />}
+          {nav === 'search' && <SearchPage inputRef={searchInput} />}
 
           {nav === 'videos' && <VideoPage />}
           {nav === 'review' && <ReviewPage onOpenProduct={openStory} storyRevision={tracking.revision} onGoToday={() => go('today')} />}
           {nav === 'entities' && <EntitiesPage topicId={activeId || undefined} />}
 
-          {nav === 'sources' && !sourceState.loadError && (
-            <SourcesPage
-              state={sourceState}
-              sorted={sorted}
-              summary={summary}
-              initialAdding={subRoute === 'add'}
-              initialEdit={subRoute === 'edit'}
-              domains={domains}
-              topics={topics}
-              activeDomain={activeDomain}
-              activeTopic={activeId}
-              onCreateTopic={async (input) => createTopic({ ...input, domainId: activeDomain })}
-              onTopicsChanged={reloadTopics}
-            />
-          )}
-
-          {nav === 'settings' && (
+          {settings && (
             <SettingsPage
               initialSection={settingsEntry}
+              onShowSources={open => go(open ? 'sources' : 'settings')}
+              sourceManager={nav === 'sources' && (sourceState.loadError ? (
+                <div role="alert" className="px-10 py-16 text-[13px] text-ink-2">
+                  {sourceState.loadError}
+                  <button onClick={sourceState.reload} className="ml-3 font-medium text-accent hover:underline">重试</button>
+                </div>
+              ) : (
+                <SourcesPage state={sourceState} sorted={sorted} summary={summary}
+                  initialAdding={subRoute === 'add'} initialEdit={subRoute === 'edit'}
+                  domains={domains} topics={topics} activeDomain={activeDomain} activeTopic={activeId}
+                  onCreateTopic={input => createTopic({ ...input, domainId: activeDomain })}
+                  onTopicsChanged={reloadTopics}
+                />
+              ))}
               topicId={activeId}
               topics={topics}
               domains={domains}
@@ -496,10 +490,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             <TimelinePage
               topicId={activeId || undefined}
               current={briefDate}
-              onOpen={(d) => {
-                setViewDate(d)
-                go('today')
-              }}
+              onOpen={date => go('today', { date })}
             />
           )}
 
@@ -520,9 +511,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
       <TimelineOverlay />
       <TrackingReview />
       <StoryNotice onOpen={openStory} />
-      {activeId && (
-        <ChatWidget topicId={activeId} briefDate={loading ? null : briefDate} revision={revision} hasPrevious={previousDate.length > 0} />
-      )}
     </div>
   )
 }

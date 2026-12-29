@@ -83,7 +83,7 @@ export function Sidebar({
   return (
     <aside
       className={[
-        'flex w-[216px] shrink-0 flex-col border-r border-rule bg-white px-4 pb-5',
+        'flex w-[216px] shrink-0 flex-col border-r border-rule bg-white px-4 max-[900px]:w-[156px] max-[900px]:px-2 pb-5',
         isMac ? 'pt-10' : 'pt-3'
       ].join(' ')}
     >

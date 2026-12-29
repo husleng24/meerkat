@@ -37,6 +37,8 @@ interface ManualRun {
 
 export function SettingsPage({
   initialSection,
+  sourceManager,
+  onShowSources,
   topicId,
   topics,
   domains,
@@ -50,7 +52,9 @@ export function SettingsPage({
   onAddSource,
   onReplayOnboarding
 }: {
-  initialSection?: SettingsSection
+  initialSection?: SettingsSection | 'create-topic'
+  sourceManager?: React.ReactNode
+  onShowSources?: (open: boolean) => void
   topicId: string
   topics: TopicPayload[]
   domains: DomainPayload[]
@@ -66,7 +70,13 @@ export function SettingsPage({
   onReplayOnboarding?: () => void
 }): React.JSX.Element {
   const topicName = topics.find((t) => t.id === topicId)?.name ?? topicId
-  const [section, setSection] = useState<SettingsSection>(initialSection ?? 'topics')
+  const [section, setSection] = useState<SettingsSection>(initialSection === 'create-topic' ? 'topics' : initialSection ?? 'topics')
+  const active = sourceManager ? 'all-sources' : section
+
+  function select(next: SettingsSection): void {
+    if (next !== 'all-sources') setSection(next)
+    if (next === 'all-sources' || sourceManager) onShowSources?.(next === 'all-sources')
+  }
   const [diagnostic, setDiagnostic] = useState('')
   const content = useRef<HTMLDivElement>(null)
   const topicScoped = ['sources', 'selection', 'style', 'schedule', 'run'].includes(section)
@@ -78,7 +88,7 @@ export function SettingsPage({
 
   useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0
-  }, [section])
+  }, [active])
 
   const [run, setRun] = useState<ManualRun | null>(null)
   const [message, setMessage] = useState('')
@@ -211,10 +221,16 @@ export function SettingsPage({
 
   return (
     <div className="flex h-full min-h-0 max-[880px]:flex-col">
-      <SettingsNavigation active={section} onSelect={setSection} />
+      <SettingsNavigation active={active} onSelect={select} />
       <div ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        {/* Reserve space for the floating chat launcher even at the minimum window width. */}
-        <div className="mx-auto max-w-[822px] pb-24 pl-6 pr-[88px] pt-6 min-[880px]:pl-10 min-[880px]:pt-10 min-[1160px]:pr-10">
+        {sourceManager && (
+          <div>
+            <h2 className="px-10 pt-6 text-[19px] font-semibold tracking-tight">管理全部事实源</h2>
+            <p className="px-10 pt-2 text-[13px] text-ink-2">修改或停用来源会影响订阅它的所有主题。只调整当前主题，请用「本主题订阅」。</p>
+            {sourceManager}
+          </div>
+        )}
+        <div hidden={!!sourceManager} className="mx-auto max-w-[822px] px-6 pb-12 pt-6 min-[880px]:px-10 min-[880px]:pt-10">
           {topicScoped && (
             <label className="float-right flex items-center gap-2 text-[12px] text-ink-2">
               当前主题
@@ -230,6 +246,7 @@ export function SettingsPage({
             <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">主题</h2>
             <p className="mb-5 text-[13px] text-ink-2">点击名称切换主题。每个主题有独立的来源和排程。</p>
             <TopicManager
+              focusCreate={initialSection === 'create-topic'}
               topics={topics}
               domains={domains}
               activeId={topicId}
@@ -257,11 +274,9 @@ export function SettingsPage({
           <section hidden={section !== 'sources'}>
             <h2 className="mb-2 text-[19px] font-semibold tracking-tight text-ink">本主题的事实源</h2>
             <p className="mb-4 text-[13px] text-ink-2">只采集勾选的来源。来源健康度由各主题共享。</p>
-            <TopicSources
-              topicId={topicId}
-              topicName={topicName}
-              {...(onAddSource ? { onAddSource } : {})}
-            />
+            {section === 'sources' && !sourceManager && (
+              <TopicSources topicId={topicId} topicName={topicName} {...(onAddSource ? { onAddSource } : {})} />
+            )}
           </section>
 
           <section hidden={section !== 'selection'}>

@@ -66,7 +66,7 @@ async function launch(width, height) {
   const { home, env } = fixture
   app = await _electron.launch({
     executablePath: developmentElectron(), cwd: process.cwd(), env: { ...env, TZ: 'Asia/Shanghai', CHECK_TIME: String(now) },
-    args: [join(__dirname, 'desktop.cjs'), '--user-data-dir=' + home, '--use-mock-keychain',
+    args: [join(__dirname, 'desktop.cjs'), '--user-data-dir=' + home, '--use-mock-keychain', '--force-device-scale-factor=1',
       '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--host-resolver-rules=MAP * ~NOTFOUND']
   })

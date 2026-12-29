@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { BUCKETS, BUCKET_LABEL, type Bucket } from '../../../core/domain/types'
 import type { SearchResult } from '../lib/ipc-types'
 
@@ -34,14 +34,17 @@ const DAY_OPTIONS: Array<{ days?: number; label: string }> = [
  * 筛选刻意都放在服务端（SQL WHERE）而不是取回来再过滤：
  * limit 是 50，先截断再筛会得到"明明有却不显示"的假空结果。
  */
-export function SearchPage(): React.JSX.Element {
-  // 支持 #search/<关键词> 深链，顺便让验收脚本能截到"有结果的搜索页"
-  const initial = (() => {
+export function SearchPage({ inputRef }: { inputRef?: React.Ref<HTMLInputElement> }): React.JSX.Element {
+  const [q, setQ] = useState(() => {
     if (typeof location === 'undefined') return ''
-    const part = location.hash.slice(1).split('/')[1]
-    return part ? decodeURIComponent(part) : ''
-  })()
-  const [q, setQ] = useState(initial)
+    const part = location.hash.slice(1).split('/')[1] ?? ''
+    try {
+      return decodeURIComponent(part)
+    } catch {
+      // A pasted query can contain an unescaped percent sign.
+      return part
+    }
+  })
   const [bucket, setBucket] = useState<'' | Bucket>('')
   const [sourceId, setSourceId] = useState('')
   const [days, setDays] = useState<number | undefined>(undefined)
@@ -50,11 +53,6 @@ export function SearchPage(): React.JSX.Element {
   const [attempt, setAttempt] = useState(0)
   const hits = Array.isArray(result) ? result : null
   const [sources, setSources] = useState<Array<{ value: string; label: string }> | null>([])
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
 
   // 侧栏的「最近搜索」点击后把关键词送回输入框
   useEffect(() => {
@@ -120,10 +118,12 @@ export function SearchPage(): React.JSX.Element {
     <div className="mx-auto max-w-[760px] px-10 pb-24 pt-8">
       <div className="relative">
         <input
+          autoFocus
           ref={inputRef}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="搜索抓到的所有条目（支持中文子串）"
+          aria-label="搜索已采集的报道"
+          placeholder="搜索已采集的报道标题和摘要（Ctrl / ⌘ + K）"
           className="w-full card px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3/60 focus:border-accent"
         />
         {result === 'loading' && <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[11px] text-ink-3">搜索中…</span>}

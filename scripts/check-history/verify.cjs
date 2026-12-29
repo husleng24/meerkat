@@ -77,7 +77,7 @@ async function launch(at) {
   const { home, env } = fixture
   app = await _electron.launch({
     executablePath: developmentElectron(), cwd: process.cwd(), env: { ...env, TZ: zone, CHECK_TIME: String(at) },
-    args: [join(__dirname, 'desktop.cjs'), '--user-data-dir=' + home, '--use-mock-keychain',
+    args: [join(__dirname, 'desktop.cjs'), '--user-data-dir=' + home, '--use-mock-keychain', '--force-device-scale-factor=1',
       '--password-store=basic', '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--host-resolver-rules=MAP * ~NOTFOUND']
   })
@@ -536,8 +536,8 @@ async function codex() {
   // Archived builds show the membership list on a single settings page.
   if (await settings.count()) {
     const category = settings.getByRole('combobox', { name: '设置分类' })
-    if (await category.isVisible()) await category.selectOption({ label: '事实源' })
-    else await settings.getByRole('button', { name: '事实源', exact: true }).click()
+    if (await category.isVisible()) await category.selectOption({ label: '本主题订阅' })
+    else await settings.getByRole('button', { name: '本主题订阅', exact: true }).click()
   }
   const membership = page.getByRole('checkbox', { name: 'Codex CLI 官方发布' })
   assert.equal(await membership.isChecked(), true)

@@ -52,7 +52,7 @@ export function StoryUpdateView({ update }: { update: StoryUpdateInfo }): React.
       {previous && <p>此前 · {previous}</p>}
       {correction && update.subject?.version && <p className="font-medium text-ink">更正对象 · {update.subject.version}</p>}
       {(!correction || evidence.release?.tag !== update.subject?.version) && (
-        <p className="font-medium text-ink">{correction ? '更正来源' : update.basisStatus ? '当时报道' : '现在'} · {evidence.title}</p>
+        <p className="font-medium text-ink">{correction ? '更正来源' : product ? '发布版本' : '当时报道'} · {evidence.title}</p>
       )}
       {evidence.summary && evidence.summary !== evidence.title && (
         product ? <ReleaseNotes key={storyUpdateKey(update)} text={evidence.summary} /> : <p>{evidence.summary}</p>

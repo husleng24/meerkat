@@ -46,6 +46,8 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
   const [input, setInput] = useState<{ target: ChatTarget; text: string } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const modifier = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
   const api = window.meerkat?.chat
 
   const actions = useMemo(() => visibleActions(hasPrevious), [hasPrevious])
@@ -65,12 +67,30 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
     setComment((current) => current?.topicId === topicId ? current : null)
   }, [topicId])
 
+  const showPanel = useCallback(() => {
+    if (composerRef.current) {
+      composerRef.current.focus()
+      return
+    }
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setOpen(true)
+    writeFlag(OPEN_KEY, true)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!returnFocus.current) return
+    if (open) composerRef.current?.focus()
+    else {
+      returnFocus.current.focus()
+      returnFocus.current = null
+    }
+  }, [open])
+
   useEffect(() => {
     const show = (next: typeof comment, text?: string) => {
       setComment(next)
       if (text) setInput({ target: next ?? brief, text })
-      setOpen(true)
-      writeFlag(OPEN_KEY, true)
+      showPanel()
     }
     const onComment = (e: Event) => {
       const detail = (e as CustomEvent<{ itemId: string; title?: string; topicId?: string }>).detail
@@ -94,7 +114,6 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
         detail.itemId ? { scope: 'item', topicId: detail.topicId ?? topicId, itemId: detail.itemId, title: detail.title ?? '这条新闻' } : null,
         detail.mode === 'track' ? `@agent 帮我盯着这件事：${detail.text}` : detail.text
       )
-      setTimeout(() => document.getElementById('chat-input')?.focus(), 60)
     }
     window.addEventListener('meerkat:comment-item', onComment)
     window.addEventListener('meerkat:comment-event', onCommentEvent)
@@ -104,7 +123,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
       window.removeEventListener('meerkat:comment-event', onCommentEvent)
       window.removeEventListener('meerkat:ask-agent', onAsk)
     }
-  }, [topicId, brief])
+  }, [topicId, brief, showPanel])
 
   // 模型目录：只列已配置 key 的供应商；当前选中的模型不在其中时自动落到第一个
   useEffect(() => {
@@ -138,19 +157,16 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
   }, [draft, open, target])
 
   const toggle = useCallback(() => {
-    setOpen((v) => {
-      writeFlag(OPEN_KEY, !v)
-      return !v
-    })
-  }, [])
+    if (!open) return showPanel()
+    setOpen(false)
+    writeFlag(OPEN_KEY, false)
+  }, [open, showPanel])
 
-  // ⌘J / Ctrl+J 开合；打开后焦点进输入框
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
         e.preventDefault()
         toggle()
-        setTimeout(() => document.getElementById('chat-input')?.focus(), 30)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -174,8 +190,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
     }
     if (e.key === 'Escape') {
       e.preventDefault()
-      setOpen(false)
-      writeFlag(OPEN_KEY, false)
+      toggle()
     }
   }
 
@@ -185,7 +200,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
     <>
       {open && (
         <section
-          className="fixed bottom-24 right-5 z-40 flex h-[min(72vh,640px)] w-[420px] flex-col overflow-hidden rounded-2xl border border-rule bg-white max-[900px]:right-4 max-[900px]:w-[calc(100vw-32px)]"
+          className="fixed bottom-4 left-[76px] z-40 flex h-[min(82vh,640px)] w-[420px] flex-col overflow-hidden rounded-2xl border border-rule bg-white"
           style={{ boxShadow: '0 30px 80px -40px rgba(11,18,32,.45), 0 2px 8px rgba(11,18,32,.05)' }}
           role="dialog"
           aria-label="AI 对话"
@@ -206,7 +221,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
               onClick={toggle}
               className="ml-auto shrink-0 text-[11px] text-ink-3 transition-colors hover:text-ink"
             >
-              收起 ⌘J
+              收起 {modifier}J
             </button>
           </header>
 
@@ -339,10 +354,10 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
               rows={1}
               placeholder={
                 eventContext
-                  ? '评论这个事件… 输入 @agent 整理时间线，⌘↵ 发送'
+                  ? `评论这个事件… 输入 @agent 整理时间线，${modifier}↵ 发送`
                   : itemContext
-                    ? '评论… 输入 @agent 整理时间线，⌘↵ 发送'
-                    : '问点什么，⌘↵ 发送…'
+                    ? `评论… 输入 @agent 整理时间线，${modifier}↵ 发送`
+                    : `问点什么，${modifier}↵ 发送…`
               }
               className="min-h-[44px] max-h-[160px] w-full resize-none bg-transparent text-[12.5px] leading-6 text-ink outline-none placeholder:text-ink-3/70"
             />
@@ -384,9 +399,10 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
 
       <button
         onClick={toggle}
-        title="问一问（⌘J）"
-        aria-label="打开 AI 对话"
-        className="fixed bottom-6 right-6 z-40 grid h-[52px] w-[52px] place-items-center rounded-full text-white transition-transform hover:scale-105"
+        title={`问一问（${modifier}J）`}
+        aria-expanded={open}
+        aria-label={open ? '收起 AI 对话' : '打开 AI 对话'}
+        className="grid h-9 w-9 place-items-center rounded-full text-white transition-transform hover:scale-105"
         style={{
           background: 'linear-gradient(135deg,#4f46e5,#06b6d4)',
           boxShadow: '0 12px 30px -10px rgba(79,70,229,.55)'

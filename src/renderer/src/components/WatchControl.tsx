@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { watchConditionError, watchConditionHint, watchJudgmentHint } from '../../../app/story-claim'
 import { enabledTopicSources, isCurrentStory } from '../../../core/domain/story'
 import type { Source } from '../../../core/domain/types'
-import type { StoryPayload, StoryWatch } from '../lib/ipc-types'
+import type { StoryPayload, StoryWatch, WatchResult } from '../lib/ipc-types'
 import type { useWatchCoverage } from '../lib/useWatchCoverage'
 import { useStories } from '../lib/useStories'
 import { TopicName } from '../lib/useTopics'
@@ -11,7 +11,7 @@ type Target =
   | { itemId: string; topicId: string }
   | { entityId: string; key: string; topicId: string }
 
-type Props = { judgment?: string } & (
+type Props = { judgment?: string; onOpenStory?: (id: string) => void } & (
   | { target: Target; coverage: ReturnType<typeof useWatchCoverage> }
   | { target: { story: StoryPayload; sources: Source[] }; coverage?: never }
 )
@@ -66,23 +66,25 @@ function CriticalSources({ topicId, sources, selected, onChange }: {
 }
 
 /** Only an explicit edit can replace the reminder for an existing story. */
-export function WatchControl({ target, judgment, coverage }: Props): React.JSX.Element {
+export function WatchControl({ target, judgment, coverage, onOpenStory }: Props): React.JSX.Element {
   const { stories, revision } = useStories()
   const editing = 'story' in target
   const [draft, setDraft] = useState<StoryWatch | 'quick'>()
   const [busy, setBusy] = useState(false)
+  const saving = useRef(false)
+  useEffect(() => () => { saving.current = false }, [])
   const [error, setError] = useState('')
   // The command response only bridges the wait for the next shared list refresh.
-  const [duplicateAt, setDuplicateAt] = useState<number>()
+  const [receipt, setReceipt] = useState<{ revision: number; id: string; existing?: boolean }>()
   const [confirmed, setConfirmed] = useState(false)
   const event = 'key' in target
   const checking = event || (!editing && !!draft)
   const { scope, selected } = coverage ?? {}
   const topicId = selected?.id ?? ''
-  const uncovered = !!selected && !selected.covered
+  const uncovered = !!selected?.sourceCount && selected.total > 0 && !selected.covered
   const blocked = checking && (!selected?.sourceCount || !selected.total || (uncovered && !confirmed))
   const saved = editing ? target.story.watch : undefined
-  const current = !editing && stories.find((s) => isCurrentStory(s,
+  const current = editing ? undefined : stories.find((s) => isCurrentStory(s,
     event ? { topicId, eventKey: target.key } : { itemId: target.itemId, topicId: topicId || target.topicId }
   ))
   const itemTopic = 'itemId' in target && (
@@ -102,7 +104,7 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
           onChange={(e) => {
             coverage?.change(e.target.value)
             setError('')
-            setDuplicateAt(undefined)
+            setReceipt(undefined)
             setConfirmed(false)
           }}
         >
@@ -114,9 +116,9 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
           ))}
         </select>
       </label>
-      {selected && <span>检查 {selected.sourceCount} 个来源，覆盖 {selected.covered}/{selected.total} 个原始来源</span>}
+      {!!selected?.sourceCount && <span>检查 {selected.sourceCount} 个来源，覆盖 {selected.covered}/{selected.total} 个原始来源</span>}
       {!scope.topics.some((t) => t.sourceCount) && <span>请先为主题启用信息源。</span>}
-      {scope.topics.length > 0 && !scope.topics[0].total && <span>原始报道已不存在。</span>}
+      {(selected ?? scope.topics[0])?.total === 0 && <span>原始报道已不存在。</span>}
       {uncovered && !current && (
         <label className="flex items-center gap-1 text-alert">
           未覆盖原始来源
@@ -128,31 +130,45 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
     </div>
   )
 
-  async function submit(watch: StoryWatch): Promise<void> {
-    const api = window.meerkat
+  async function save(command: () => Promise<WatchResult> | undefined): Promise<void> {
+    if (saving.current) return
+    saving.current = true
     setBusy(true)
     setError('')
     try {
-      const options = { topicId, watch, ...(uncovered && confirmed ? { allowUncovered: true } : {}) }
-      const result = editing
-        ? await api?.stories?.configure({ id: target.story.id, watch })
-        : event
-          ? await api?.events?.toStory({ ...target, ...options })
-          : await api?.stories?.start({ ...target, ...options })
+      const result = await command()
+      if (!saving.current) return
       if (!result?.ok) {
+        if (result?.coverage) {
+          coverage?.show(result.coverage)
+          setConfirmed(false)
+          if (!draft && 'itemId' in target) setDraft('quick')
+        }
         setError(result?.error || '提醒未保存，请重试。')
         return
       }
-      setDuplicateAt(result.existing ? revision : undefined)
+      if (!editing && result.storyId) setReceipt({ revision, id: result.storyId, existing: result.existing })
+      setConfirmed(false)
       setDraft(undefined)
     } catch {
-      setError('提醒未保存，请重试。')
+      setError('无法确认保存结果，请核对后重试。')
     } finally {
+      saving.current = false
       setBusy(false)
     }
   }
 
-  function begin(value: StoryWatch | 'quick') {
+  function submit(watch: StoryWatch) {
+    const api = window.meerkat
+    const options = { topicId, watch, ...(uncovered && confirmed ? { allowUncovered: true } : {}) }
+    return save(() => editing
+      ? api?.stories?.configure({ id: target.story.id, watch })
+      : event
+        ? api?.events?.toStory({ ...target, ...options })
+        : api?.stories?.start({ ...target, ...options }))
+  }
+
+  function begin(value: StoryWatch) {
     if ('itemId' in target) coverage?.reload()
     setError('')
     setDraft(value)
@@ -165,14 +181,19 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
     setConfirmed(false)
   }
 
-  if (duplicateAt === revision || (current && !draft)) {
+  const activeReceipt = receipt?.revision === revision ? receipt : undefined
+  const storyId = current?.id ?? activeReceipt?.id
+  if (storyId && !draft) {
+    const status = current
+      ? current.status === 'paused' ? '已暂停' : '跟踪中'
+      : activeReceipt?.existing ? '已在跟踪' : '已跟踪'
     return (
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-2">
         {event && picker}
-        <span role="status">
-          {itemTopic}
-          {current ? current.status === 'paused' ? '已暂停' : '跟踪中' : '已在跟踪'} · 可在跟踪页调整提醒
-        </span>
+        <span role="status">{itemTopic}{status}</span>
+        {onOpenStory
+          ? <button className="text-accent hover:underline" onClick={() => onOpenStory(storyId)}>管理跟踪</button>
+          : <span>可在跟踪页调整提醒</span>}
       </div>
     )
   }
@@ -181,7 +202,7 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
     return (
       <div className="flex flex-wrap items-center gap-x-2 text-[11px] leading-5">
         {picker}
-        {selected && itemTopic}
+        {itemTopic}
         {editing ? (
           <span className="break-words text-ink-2">
             {saved ? modes[saved.mode][0] : '关键词提醒'}{saved?.condition && ' · ' + saved.condition}
@@ -192,7 +213,9 @@ export function WatchControl({ target, judgment, coverage }: Props): React.JSX.E
             className="font-medium text-accent hover:underline disabled:opacity-50"
             onClick={() => {
               if (event) void submit({ mode: 'progress' })
-              else begin('quick')
+              // A previously selected watch may have ended in another window.
+              else if (selected && selected.id !== target.topicId) setDraft('quick')
+              else void save(() => window.meerkat?.stories?.start({ ...target, watch: 'quick' }))
             }}
           >
             有实质进展再告诉我

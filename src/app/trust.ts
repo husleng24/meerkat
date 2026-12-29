@@ -11,18 +11,13 @@ import { classifyClaim, type ClaimKind } from '../core/pipeline/claim'
 
 export { classifyClaim, type ClaimKind }
 
-export const CLAIM_LABEL: Record<ClaimKind, string> = {
-  fact: '事实',
-  inference: '推断',
-  rumor: '传闻'
-}
-
 export interface TrustItem {
   title: string
   body: string
   /** trace 里的 sourceName + alsoIn；没有 trace 的旧简报为空 */
   sourceNames: string[]
   hasTrace: boolean
+  missingLinks?: number
 }
 
 export interface TrustAudit {
@@ -36,6 +31,8 @@ export interface TrustAudit {
   topShare: number
   /** 没有来源证据的条目数；trace 不可用时为 null */
   unsupported: number | null
+  /** Cards with evidence for some, but not all, of their links. */
+  partial: number
   /** 无依据率，0–100；trace 不可用时 null */
   unsupportedRate: number | null
   traceAvailable: boolean
@@ -112,14 +109,13 @@ export function auditClaimCoverage(
   return { claims, cited, rate: claims > 0 ? Math.round((cited / claims) * 100) : 0 }
 }
 
-export function auditTrust(items: TrustItem[]): TrustAudit {
+export function auditTrust(items: TrustItem[], traceAvailable = false): TrustAudit {
   let fact = 0
   let inference = 0
   let rumor = 0
   let unsupported = 0
-  let withTrace = 0
+  let partial = 0
   const sourceCount = new Map<string, number>()
-  let traceAvailable = false
 
   for (const item of items) {
     const claim = classifyClaim(item.title, item.body)
@@ -129,7 +125,7 @@ export function auditTrust(items: TrustItem[]): TrustAudit {
 
     if (item.hasTrace) {
       traceAvailable = true
-      withTrace++
+      if (item.missingLinks) partial++
     } else {
       unsupported++
     }
@@ -150,6 +146,7 @@ export function auditTrust(items: TrustItem[]): TrustAudit {
     topSource: top?.[0] ?? '',
     topShare: total > 0 && top ? Math.round((top[1] / total) * 100) : 0,
     unsupported: traceAvailable ? unsupported : null,
+    partial,
     unsupportedRate: traceAvailable && total > 0 ? Math.round((unsupported / total) * 100) : null,
     traceAvailable
   }

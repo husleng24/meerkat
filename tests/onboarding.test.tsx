@@ -70,6 +70,25 @@ afterEach(async () => {
 })
 
 describe('首启引导：选方向', () => {
+  it('展开本地示例再收起，保留选择，不采集、不写完成标记', async () => {
+    const props = baseProps()
+    const el = await render(<Onboarding {...props} />)
+    await click(el, '芯片与算力')
+    expect(el.textContent).toContain('无需密钥')
+    expect(el.textContent).toContain('自定义主题')
+    const preview = el.querySelector('details[aria-label="本地示例"]')!
+    await act(async () => preview.querySelector('summary')!.click())
+    expect(preview.hasAttribute('open')).toBe(true)
+    expect(preview.textContent).toContain('离线编辑')
+    expect(preview.textContent).toContain('我的判断')
+    await act(async () => preview.querySelector('summary')!.click())
+    expect(preview.hasAttribute('open')).toBe(false)
+    expect(buttonByText(el, '芯片与算力').getAttribute('aria-pressed')).toBe('true')
+    expect(props.complete).not.toHaveBeenCalled()
+    expect(props.startRun).not.toHaveBeenCalled()
+    expect(props.onPickTopic).not.toHaveBeenCalled()
+    expect(props.onDone).not.toHaveBeenCalled()
+  })
   it('AI 综合默认选中，已有主题显示真实源数', async () => {
     const el = await render(<Onboarding {...baseProps()} />)
     const ai = buttonByText(el, 'AI 综合')
@@ -91,9 +110,13 @@ describe('首启引导：选方向', () => {
       ai: { count: 0, examples: [] }, chip: { count: 1, examples: ['MIT Tech Review'] }
     } })
     const el = await render(<Onboarding {...props} />)
-    expect(buttonByText(el, '生成第一份简报').disabled).toBe(true)
+    const generate = buttonByText(el, '生成第一份简报')
+    const hint = () => document.getElementById(generate.getAttribute('aria-describedby') ?? '')?.textContent
+    expect(generate.disabled).toBe(true)
+    expect(hint()).toContain('该方向没有可用源')
     await click(el, '芯片与算力')
     expect(buttonByText(el, '生成第一份简报').disabled).toBe(false)
+    expect(hint()).toContain('已有排程将恢复运行')
     await click(el, 'AI 综合')
     await click(el, '跳过，去添加源')
     expect(props.startRun).not.toHaveBeenCalled()
@@ -120,6 +143,18 @@ describe('首启引导：选方向', () => {
     const el = await render(<Onboarding {...props} />)
     await click(el, '生成第一份简报')
     expect(el.textContent).toContain('2026-11-02')
+  })
+
+  it.each([
+    ['preview', '仅供本地预览'],
+    ['short', '本地简讯'],
+    ['incomplete', '检查不完整'],
+    ['aggregate', '仅聚合']
+  ])('首跑 %s 按实际保存类型说明结果', async (briefKind, label) => {
+    const props = baseProps({ startRun: vi.fn().mockResolvedValue({ ...okPayload, briefKind }) })
+    const el = await render(<Onboarding {...props} />)
+    await click(el, '生成第一份简报')
+    expect(el.querySelector('h1')?.textContent).toContain(label)
   })
 
   it('没有新条目时只说明本期简报的结果', async () => {
@@ -260,6 +295,8 @@ describe('首启引导：回看模式', () => {
     const el = await render(<Onboarding {...props} />)
     expect(el.textContent).toContain('这是引导预览')
     expect(el.textContent).toContain('关闭预览')
+    expect(el.textContent).not.toContain('自定义主题')
+    expect(el.querySelector('details[aria-label="本地示例"]')).not.toBeNull()
 
     await click(el, '关闭预览')
     expect(props.onDone).toHaveBeenCalled()

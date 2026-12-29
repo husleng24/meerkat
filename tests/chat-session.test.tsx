@@ -79,6 +79,17 @@ async function attemptSend() {
 }
 
 describe('评论面板的会话归属', () => {
+  it('从导航打开面板时聚焦输入框，按 Escape 后回到入口', async () => {
+    bridge()
+    await render()
+    const launcher = host.querySelector<HTMLButtonElement>('[aria-label="打开 AI 对话"]')!
+    launcher.focus()
+    await act(async () => launcher.click())
+    expect(document.activeElement).toBe(input())
+    await act(async () => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.activeElement).toBe(launcher)
+  })
+
   it('按事件页明确选择的主题开评论，即使当前简报仍属于另一个主题', async () => {
     const chat = bridge()
     await render('ai')
@@ -222,7 +233,7 @@ describe('评论面板的会话归属', () => {
     await render()
     await comment('甲')
     expect(host.textContent).toContain('甲 的历史')
-    await act(async () => button('收起 ⌘J').click())
+    await act(async () => button('收起 Ctrl+J').click())
     if (failure === '事件不存在') chat.ensureEvent.mockResolvedValueOnce(null)
     if (failure === '获取会话失败') chat.ensureEvent.mockRejectedValueOnce(new Error('中断'))
     if (failure === '加载历史失败') chat.messages.mockRejectedValueOnce(new Error('中断'))
@@ -291,7 +302,7 @@ describe('评论面板的会话归属', () => {
     await render()
     await comment('甲')
     await type('仅给甲')
-    await act(async () => button('收起 ⌘J').click())
+    await act(async () => button('收起 Ctrl+J').click())
     await comment('甲')
     expect(input().value).toBe('仅给甲')
   })
@@ -304,7 +315,7 @@ describe('评论面板的会话归属', () => {
     await comment('甲')
     await type('仅给甲')
     await act(async () => button('发送').click())
-    await act(async () => button('收起 ⌘J').click())
+    await act(async () => button('收起 Ctrl+J').click())
     const user = message('甲', '仅给甲')
     chat.messages.mockResolvedValueOnce([user])
     await comment('甲')

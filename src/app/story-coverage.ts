@@ -1,14 +1,13 @@
 import type { ItemOrigins, Story, StoryCheck } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 import { requestedMembers, targetItemIds } from './story-target'
-import { isCurrentStory, requiredSources } from '../core/domain/story'
+import { isCurrentStory, requiredSources, type ItemWatchInput } from '../core/domain/story'
 import type { StoryBatch } from './story-batch'
 
-interface WatchRequest {
-  topicId: string
-  itemId: string
+interface WatchRequest extends Pick<ItemWatchInput, 'topicId' | 'itemId'> {
   event?: { key: string; items: readonly { id: string }[] }
   allowUncovered?: boolean
+  watch?: ItemWatchInput['watch']
 }
 
 /** The same policy drives the preview and is rechecked when creating a watch. */
@@ -29,14 +28,19 @@ export function watchTopics(store: Store, input: WatchRequest, members = request
   return { topics, topicId: suggested?.id ?? '' }
 }
 
-export function watchTopicError(store: Store, input: WatchRequest, members?: ItemOrigins[]): string | undefined {
+/** A suggested alternative is never authorization to move a quick watch to another topic. */
+export function watchTopicIssue(store: Store, input: WatchRequest, members?: ItemOrigins[]) {
   const { topics } = watchTopics(store, input, members)
   const topic = topics.find((t) => t.id === input.topicId)
-  if (!topic) return '主题已不存在'
-  if (!topic.total) return '原始报道已不存在'
-  if (!topic.sourceCount) return '当前主题没有启用的信息源，请先订阅来源或在设置提醒中选择其他主题'
+  if (!topic) return { error: '主题已不存在' }
+  if (!topic.total) return { error: '原始报道已不存在' }
+  const coverage = { topicId: topic.id, topics }
+  if (!topic.sourceCount) return { error: '当前主题没有启用的信息源，请先订阅来源或在设置提醒中选择其他主题', coverage }
+  if (input.watch === 'quick' && topic.covered !== topic.total) {
+    return { error: '当前主题未覆盖全部原始来源，请确认跟踪范围。', coverage }
+  }
   if (!topic.covered && !input.allowUncovered) {
-    return '当前主题未覆盖原始来源，请在设置提醒中选择覆盖主题，或确认仅跟踪其他来源'
+    return { error: '当前主题未覆盖原始来源，请在设置提醒中选择覆盖主题，或确认仅跟踪其他来源', coverage }
   }
 }
 

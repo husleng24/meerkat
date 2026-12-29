@@ -1,5 +1,6 @@
 import type { Store } from '../core/ports/store'
 import type { Item, Story, StoryUpdate } from '../core/domain/types'
+import { progressHeadline } from './story-progress'
 
 export const STALE_AFTER_MISSES = 3
 
@@ -62,7 +63,9 @@ export function recordReminder(store: Store, result: StoryChanges, batchStart: n
   if (!latest) return { storyId, threadId, title: 'Meerkat 跟踪更新', body }
   const { batchId, at, evidence: { itemId } } = latest
   const combined = story.productId && updates.length > 1
-  const title = combined ? body : latest.evidence.title
+  const title = combined
+    ? updates.slice(-2).reverse().map(u => progressHeadline(story, u)).join('、') + ' · 共 ' + updates.length + ' 条进展'
+    : story.productId && latest.kind === 'progress' ? latest.evidence.title : progressHeadline(story, latest)
   return { storyId, threadId, title: combined ? 'Meerkat · 产品更新' : 'Meerkat · ' + latest.reason,
     body: title, notice: { storyId, batchId, at, itemId, title } }
 }

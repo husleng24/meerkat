@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { configureWatch, refreshStories, setStoryStatus, startWatch, storiesToReview } from '../src/app/story-tracking'
 import { weeklyReview } from '../src/app/weekly-review'
+import { listStoryProgress, topicProgress } from '../src/app/story-progress'
 import { runStoriesAfterCollect } from '../src/main/story-runner'
 import type { StoryWatch } from '../src/core/domain/types'
 
@@ -52,6 +53,18 @@ function setup(watch: StoryWatch, thread = false) {
 
 describe('有实质进展再提醒', () => {
   beforeEach(() => { vi.clearAllMocks(); ui.click = undefined })
+
+  it('同一主题重复、正式上线、再转载依次保留 0、1、1 条待看，最近检查不能抹掉仍未读的变化', () => {
+    const { s, batch } = setup(condition)
+    const counts = [seed, release, release].map((title, i) => {
+      runStoriesAfterCollect(s, batch(i + 1, 'news-' + i, title))
+      const { pending } = topicProgress(listStoryProgress(s), 'ai')
+      if (i > 0) expect(pending[0]?.pending[0]?.evidence.title).toBe(release)
+      return pending.reduce((sum, row) => sum + row.pendingCount, 0)
+    })
+    expect(counts).toEqual([0, 1, 1])
+    expect(ui.notify).toHaveBeenCalledOnce()
+  })
 
   it('同一话题的预告、测试、转载静默记录，正式发布和撤回分别提醒，事件没有评论串也能收到', () => {
     const { s, batch } = setup(condition)
@@ -167,6 +180,7 @@ describe('有实质进展再提醒', () => {
     s.items.upsertMany([{ ...entry, summary: '正式版已支持 SAML', fetchedAt: NOW + 2 }])
     runStoriesAfterCollect(s, { ...news, now: NOW + 2 })
     expect(s.stories.updates('w')[0]?.previous).toContain('开放测试')
+    expect(ui.notify.mock.calls.at(-1)?.[0].body).toContain('正式版已支持 SAML')
   })
 
   it.each([condition, { mode: 'progress' } as const])('先看到撤回时保留原始时间，迟到的旧稿不得倒退 · $mode', (watch) => {
