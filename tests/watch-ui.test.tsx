@@ -34,7 +34,7 @@ function delivery({ storyId, batchId, at, evidence: { itemId, title } } = update
 function desktop() {
   const brief: BriefPayload = {
     topicId: 'ai', createdAt: at, revision: 'current', date: '2026-12-18', kind: 'short', model: 'short',
-    urlToId: { [url]: 'a' },
+    urlToIds: { [url]: ['a'] },
     markdown: '# 测试简报 · 2026-12-18\n\n## ① 模型与产品发布\n\n- **Orbit 测试版** 说明。[来源](' + url + ')'
   }
   return {
@@ -228,6 +228,103 @@ it.each(['today', 'timeline'])('从 %s 的有效卡片直接跟踪，异步更�
   expect(api.stories.list).toHaveBeenCalledTimes(2)
   await click('管理跟踪')
   expect(document.activeElement?.id).toBe('story-s1')
+})
+
+async function selectReport(id: string) {
+  const picker = host.querySelector<HTMLSelectElement>('article select[aria-label="关联报道"]')
+  expect(picker).not.toBeNull()
+  await act(async () => {
+    picker!.value = id
+    picker!.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+it('合并卡片先选报道，不能把首条的跟踪、判断和评论身份套给其他报道', async () => {
+  const brief = await api.briefLatest()
+  const other = url + '/official'
+  api.briefLatest = async () => ({
+    ...brief,
+    markdown: brief.markdown + ' [产品公告](' + other + ')',
+    urlToIds: { [url]: ['a'], [other]: ['b'] }
+  })
+  api.stories.list.mockResolvedValue([{ ...story, eventKey: undefined, status: 'paused' }])
+  await act(async () => root.render(<App />))
+  await expandReport()
+  const card = host.querySelector('article')!
+  expect(card.textContent).not.toMatch(/已暂停|有实质进展再告诉我|设置提醒/)
+  expect(card.dataset.itemId).toBeUndefined()
+  await selectReport('a')
+  expect(card.textContent).toContain('已暂停')
+  expect(card.textContent).toContain('等待自托管')
+  await selectReport('b')
+  expect(card.textContent).not.toContain('等待自托管')
+  expect(card.dataset.itemId).toBe('b')
+  expect(api.stories.start).not.toHaveBeenCalled()
+  await click('设置提醒')
+  expect(card.querySelector('[aria-label="关联报道"]')?.matches(':disabled')).toBe(true)
+  expect(api.stories.coverage).toHaveBeenCalledWith({ itemId: 'b', topicId: 'ai' })
+  expect(button('出现反证').disabled).toBe(true)
+  await click('取消')
+  const comment = vi.fn()
+  window.addEventListener('meerkat:comment-item', comment, { once: true })
+  await click('评论')
+  expect(comment.mock.calls[0]?.[0].detail).toMatchObject({ itemId: 'b', topicId: 'ai' })
+  await click('有实质进展再告诉我')
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ itemId: 'b', topicId: 'ai', watch: 'quick' })
+  expect(card.textContent).toContain('已跟踪')
+  await selectReport('a')
+  expect(card.textContent).toContain('已暂停')
+  expect(card.textContent).not.toContain('已跟踪')
+})
+
+it('同一报道的多个链接仍可一键跟踪', async () => {
+  const brief = await api.briefLatest()
+  const second = url + '/second'
+  const related = { ...brief, markdown: brief.markdown + ' [同源](' + second + ')' }
+  api.briefLatest = async () => ({ ...related, urlToIds: { [url]: ['a'], [second]: ['a'] } })
+  await act(async () => root.render(<App />))
+  await expandReport()
+  expect(host.querySelector('[aria-label="关联报道"]')).toBeNull()
+  await click('有实质进展再告诉我')
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ itemId: 'a', topicId: 'ai', watch: 'quick' })
+})
+
+it('另一篇报道可用自己的判断开启反证，提交期间不能切换报道', async () => {
+  const brief = await api.briefLatest()
+  const second = url + '/second'
+  api.briefLatest = async () => ({
+    ...brief, markdown: brief.markdown + ' [另一个来源](' + second + ')',
+    urlToIds: { [url]: ['a'], [second]: ['b'] }
+  })
+  api.decisions.list = async () => [{ itemId: 'b', note: 'Orbit 已经支持 SSO' }]
+  const response = Promise.withResolvers<WatchResult>()
+  api.stories.start.mockReturnValueOnce(response.promise)
+  await act(async () => root.render(<App />))
+  await expandReport()
+  await selectReport('b')
+  await click('设置提醒')
+  expect(button('出现反证').disabled).toBe(false)
+  await click('出现反证')
+  await click('开始跟踪')
+  expect(host.querySelector('[aria-label="关联报道"]')?.matches(':disabled')).toBe(true)
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ topicId: 'ai', itemId: 'b', watch: { mode: 'counter' } })
+  await act(async () => response.resolve({ ok: false, error: '范围改变' }))
+  expect(host.textContent).toContain('范围改变')
+  await click('取消')
+  expect(host.querySelector('[aria-label="关联报道"]')?.matches(':disabled')).toBe(false)
+})
+
+it('缺少一条链接的对应报道时，剩余报道需要明确选择', async () => {
+  const brief = await api.briefLatest()
+  api.briefLatest = async () => ({ ...brief, markdown: brief.markdown + ' [失效链接](https://example.org/gone)' })
+  await act(async () => root.render(<App />))
+  await expandReport()
+  const card = host.querySelector('article')!
+  expect(card.textContent).toContain('无法跟踪')
+  expect(card.textContent).not.toContain('有实质进展再告诉我')
+  await selectReport('a')
+  await click('有实质进展再告诉我')
+  expect(api.stories.start).toHaveBeenCalledExactlyOnceWith({ itemId: 'a', topicId: 'ai', watch: 'quick' })
 })
 
 it('覆盖减少时先确认来源，再按手动选择提交', async () => {
@@ -712,10 +809,11 @@ it('即使没有判断，周回顾也会展示本周跟踪变化和原文', asyn
 
 it('没有条目编号的简报链接不能创建跟踪', async () => {
   const brief = await api.briefLatest()
-  api.briefLatest = async () => ({ ...brief, urlToId: {} })
+  api.briefLatest = async () => ({ ...brief, urlToIds: {} })
   await act(async () => root.render(<App />))
   expect(host.querySelector('article')?.textContent).toContain('Orbit 测试版')
   await expandReport()
+  expect(host.textContent).toContain('暂时无法跟踪')
   expect(host.textContent).not.toContain('有实质进展再告诉我')
 })
 

@@ -98,7 +98,11 @@ export async function probeSource(deps: CollectDeps, source: Source, now: number
   return deps.store.transaction(() => recordFetch(deps.store, { source, result, observedAt }).result)
 }
 
-export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promise<CollectResult & { observedAt: number; itemIds: string[] }> {
+export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promise<CollectResult & {
+  observedAt: number
+  itemIds: string[]
+  releaseScanCommitted: boolean
+}> {
   const { store, clock = Date.now } = deps
   const started = opts.now
   const allowed = opts.sourceIds ? new Set(opts.sourceIds) : null
@@ -164,12 +168,14 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
   return store.transaction(() => {
     const batches: SourceBatch[] = []
     const stats: BriefSourceStats[] = []
+    let releaseScanCommitted = false
     for (const response of responses) {
       const { source, result } = recordFetch(store, response)
       if (result.ok) {
         const product = result.releaseScan && productForSource(source)
         if (product && result.releaseScan) {
-          store.stories.recordReleases(product, result.releaseScan, started, response.observedAt)
+          const accepted = store.stories.recordReleases(product, result.releaseScan, started, response.observedAt)
+          if (accepted) releaseScanCommitted = true
         }
         batches.push({ source, items: result.items, observedAt: response.observedAt })
       }
@@ -208,6 +214,7 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
       sourceStats: stats,
       elapsedMs: Date.now() - opts.now,
       observedAt,
+      releaseScanCommitted,
       itemIds
     }
   })

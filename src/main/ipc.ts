@@ -21,7 +21,7 @@ import { summarizeProbe, type ProbeResult } from '../app/source-health'
 import { probeSource } from '../app/run-collect'
 import { productIds } from '../core/domain/product'
 import { previewProduct, productHistory, startProduct } from '../app/product-watch'
-import { listStoryProgress } from '../app/story-progress'
+import { listStoryProgress, pendingProgressPage } from '../app/story-progress'
 import { DEFAULT_SCHEDULE, isValidSchedule } from '../app/schedule'
 import { addSource, validateSource } from '../app/source-edit'
 import { applyImport, buildPack, parsePack, planImport } from '../app/source-pack'
@@ -527,7 +527,7 @@ export function registerIpc(): void {
   const buildBriefPayload = (b: ReturnType<Store['briefs']['latest']>): unknown => {
     if (!b) return null
     const s = requireStore()
-    const { urlToId, trace } = briefCards(s, b)
+    const { urlToIds, trace } = briefCards(s, b)
     // 上一期＝同一主题里日期更早的最近一份；首期没有就是 null
     const prev = s.briefs.list(60, b.topicId).find((x) => x.date < b.date)
     return {
@@ -539,7 +539,7 @@ export function registerIpc(): void {
       model: b.model,
       linkCheck: b.linkCheck,
       kind: briefKind(b, trace),
-      urlToId,
+      urlToIds,
       trace,
       previous: prev ? { date: prev.date, markdown: prev.markdown } : null
     }
@@ -1268,7 +1268,7 @@ export function registerIpc(): void {
 
   ipcMain.handle('stories:pendingPage', (_e, raw: unknown) => {
     const parsed = storyIdSchema.extend({ offset: z.number().int().nonnegative() }).safeParse(raw)
-    return parsed.success ? requireStore().stories.pendingPage(parsed.data.id, parsed.data.offset) : []
+    return parsed.success ? pendingProgressPage(requireStore(), parsed.data.id, parsed.data.offset) : []
   })
 
   ipcMain.handle('stories:markRead', (_e, raw: unknown) => {

@@ -93,11 +93,11 @@ it('首期聚合、个人判断、休眠补跑与覆盖缺口、失败重启后�
   const desktop = scheduler()
   await desktop['tick']()
   const first = store.briefs.latest('ai')!
-  const { parsed, trace, urlToId } = briefCards(store, first)
+  const { parsed, trace, urlToIds } = briefCards(store, first)
   expect(trace).toMatchObject({ kind: 'aggregate', sourceCount: 2, failedSources: 0 })
   expect(first.markdown).toContain('仅聚合')
   const card = parsed.sections.flatMap(s => s.items).find(item => item.title === plan)!
-  const itemId = resolveItemIds(parsed, urlToId, trace).get(card.key)!
+  const itemId = resolveItemIds(parsed, urlToIds, trace).get(card.key)!
   expect(store.items.get(itemId)?.url).toBe('https://official.example.org/plan')
   store.decisions.upsert({ itemId, note, createdAt: Date.now(), updatedAt: Date.now() })
   const watch = startWatch(store, {

@@ -1,23 +1,39 @@
-import type { StorySummary, Store } from '../core/ports/store'
-import type { StoryUpdateInfo } from '../core/domain/story'
+import type { ReleaseStatus, StorySummary, Store } from '../core/ports/store'
+import type { ProductId } from '../core/domain/product'
+import type { PendingStoryUpdate, StoryUpdateInfo } from '../core/domain/story'
 import type { Story } from '../core/domain/types'
+import { releaseLookup, unverifiedScan } from './release-state'
 
-type Scan = ReturnType<Store['stories']['releaseStatus']>
-
-/** A shared product scan can postdate the last check of this specific topic. */
-export function unverifiedScan(scan: Scan, verifiedAt: number) {
-  return !!scan && (!!scan.warning || !!scan.historyWarning || scan.batchId > verifiedAt)
+/** Only annotate the original release. A correction can cite a different version's notes. */
+function pendingReleases(product: ProductId, pending: PendingStoryUpdate[], lookup: ReturnType<typeof releaseLookup>) {
+  return pending.map((update): PendingStoryUpdate => {
+    if (update.kind !== 'progress') return update
+    const reference = update.evidence.release ?? { releaseId: update.targetId, url: update.evidence.url }
+    const latest = lookup(product, reference)
+    if (latest?.revision) return { ...update, releaseChange: latest.revision.withdrawn ? 'withdrawn' : 'corrected' }
+    return latest?.row.phase === 'stable' ? update : { ...update, releaseChange: 'unknown' }
+  })
 }
 
-/** Project shared scan gaps without changing the recorded result of an earlier check. */
+/** Keep older pending pages consistent with the preview without acknowledging them. */
+export function pendingProgressPage(store: Store, id: string, offset: number) {
+  const pending = store.stories.pendingPage(id, offset)
+  const product = store.stories.get(id)?.productId
+  return product ? pendingReleases(product, pending, releaseLookup(store)) : pending
+}
+
+/** Project shared release facts and scan gaps without changing earlier checks or evidence. */
 export function listStoryProgress(store: Store): StorySummary[] {
-  const scans = new Map<string, Scan>()
+  const scans = new Map<ProductId, ReleaseStatus | undefined>()
+  const lookup = releaseLookup(store)
   return store.stories.summaries().map(story => {
     const { productId, check } = story
-    if (!productId || story.status !== 'active' || story.coverageWarning || check?.verifiedAt === undefined) return story
+    if (!productId) return story
+    const result = { ...story, pending: pendingReleases(productId, story.pending, lookup) }
+    if (story.status !== 'active' || story.coverageWarning || check?.verifiedAt === undefined) return result
     if (!scans.has(productId)) scans.set(productId, store.stories.releaseStatus(productId))
-    if (!unverifiedScan(scans.get(productId), check.verifiedAt)) return story
-    return { ...story, coverageWarning: '本主题尚未核实最新的官方发布记录，请重新检查主题' }
+    if (!unverifiedScan(scans.get(productId), check.verifiedAt)) return result
+    return { ...result, coverageWarning: '本主题尚未核实最新的官方发布记录，请重新检查主题' }
   })
 }
 
@@ -56,10 +72,15 @@ export function topicProgress(stories: StorySummary[], topicId: string) {
   return { pending, gaps, details: [...gaps, ...waiting, ...complete], summary: summary.join(' · '), active: active.length }
 }
 
+export const releaseChangeLabels = { withdrawn: '后已撤回', corrected: '后已更正', unknown: '现状待核' }
+
 /** A correction may cite another release, so its headline must identify the corrected version. */
 export function progressHeadline(story: Story, update: StoryUpdateInfo) {
   const { title, summary } = update.evidence
-  if (story.productId) return update.kind === 'correction' ? story.title + ' ' + update.reason : title + ' 正式发布'
+  if (story.productId) {
+    if (update.kind === 'correction') return story.title + ' ' + update.reason
+    return title + ' 正式发布' + (update.releaseChange ? ' · ' + releaseChangeLabels[update.releaseChange] : '')
+  }
   // At a stable URL the title often stays fixed while the publisher revises the body.
   if (summary && summary !== title && (title === story.title || update.previous === title || update.previous.startsWith(title + ' · '))) {
     const excerpt = summary.length > 100 ? summary.slice(0, 100) + '…' : summary

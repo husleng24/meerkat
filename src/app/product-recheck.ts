@@ -4,7 +4,8 @@ import { productEvidence } from './product-watch'
 import {
   aboveVersion, assessCondition, defaultPreference, official
 } from '../core/domain/recheck'
-import { changesSince, excerpt, sameRelease } from './decision-evidence'
+import { changesSince, excerpt } from './decision-evidence'
+import { sameRelease } from './release-state'
 import type { StoryUpdate } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 

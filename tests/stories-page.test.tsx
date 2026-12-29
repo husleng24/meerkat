@@ -113,6 +113,24 @@ describe('跟踪总览', () => {
     expect(el.textContent).not.toContain('未改变已知进展')
   })
 
+  it('今日和跟踪标题同步显示未读发布的后续撤回，展开仍可核对原始说明', async () => {
+    const title = 'Claude Code v2.0.1'
+    const release = { tag: 'v2.0.1', releaseId: '1', phase: 'stable' as const, title, summary: '最初的发布说明',
+      observedAt: at, lastObservedAt: at, url: 'https://github.com/anthropics/claude-code/releases/tag/v2.0.1' }
+    const rows = [story({ watch, check, title: 'Claude Code', productId: 'claude-code', pendingCount: 1,
+      pending: [{ ...pending, releaseChange: 'withdrawn',
+        evidence: { ...pending.evidence, release, title, summary: release.summary, url: release.url } }] })]
+    vi.stubGlobal('meerkat', { stories: { list: async () => rows } })
+    const el = await render(today(rows))
+    const headline = title + ' 正式发布 · 后已撤回'
+    expect(el.querySelector('h3')?.textContent).toBe(headline)
+    await act(async () => root!.render(<StoryProvider><StoriesPage onOpen={vi.fn()} /></StoryProvider>))
+    expect(el.querySelector('button[title="查看发布历史"]')?.textContent).toContain(headline)
+    const detail = el.querySelector('[aria-label="待看进展"]')!
+    expect(detail.textContent).toContain('后已撤回')
+    expect(detail.textContent).toContain(release.summary)
+  })
+
   it('读取失败时可重试，不能当作空列表或无待看', async () => {
     const list = vi.fn().mockRejectedValueOnce(new Error('不可用')).mockResolvedValue([])
     vi.stubGlobal('meerkat', { stories: { list } })

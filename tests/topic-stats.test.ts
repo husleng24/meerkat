@@ -2,10 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseBrief } from '../src/renderer/src/lib/parseBrief'
-import { resolveItemIds } from '../src/renderer/src/lib/itemIds'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { countBriefItems, topicStats } from '../src/app/topic-stats'
-import { briefCards } from '../src/app/brief-cards'
+import { briefCards, evidenceByUrl, readingEvidence, resolveItemIds } from '../src/app/brief-cards'
 import { buildBriefTrace } from '../src/app/brief-trace'
 import type { Brief, Item } from '../src/core/domain/types'
 
@@ -71,6 +70,25 @@ describe('简报条目计数', () => {
 })
 
 describe('领域侧栏统计', () => {
+  it('同一地址的两篇报道分别可选，只读一次；无引用记录时不把旧稿绑定到最新报道', () => {
+    const s = createMemoryStore()
+    const source = { id: 's1', name: '源', kind: 'rss' as const, tier: 1 as const, bucketHint: 'product' as const, enabled: true, failStreak: 0 }
+    s.sources.upsert(source)
+    const url = 'https://example.com/changelog'
+    const rows = ['one', 'two'].map(id => ({ ...item(id, url), sourceName: source.name }))
+    s.items.upsertMany(rows)
+    const edition = brief('## 产品\n- **变更** [记录](' + url + ')')
+    const trace = buildBriefTrace(rows, ['one', 'two'], [source], { candidates: 2, droppedAsBriefed: 0, filterOverridden: false })
+    const { parsed, urlToIds } = briefCards(s, { ...edition, irJson: JSON.stringify(trace) })
+    const card = parsed.sections[0]!.items[0]!
+    const { scope } = readingEvidence(card, evidenceByUrl(trace), urlToIds)
+    expect(scope.reports.map(r => r.itemId)).toEqual(['one', 'two'])
+    expect(scope.direct).toBeUndefined()
+    expect([...resolveItemIds(parsed, urlToIds, trace).values()]).toEqual(['one'])
+    expect(briefCards(s, edition).urlToIds).toEqual({})
+    s.close()
+  })
+
   it('删除来源后只用仍存在的证据标读，历史证据不转给同链接的新报道', () => {
     const s = createMemoryStore()
     const sources = ['s1', 's2', 'new'].map((id) => ({
@@ -92,14 +110,14 @@ describe('领域侧栏统计', () => {
     s.sources.remove('s1')
     s.items.upsertMany([{ ...a, id: 'replacement', sourceId: 'new' }])
     const cards = briefCards(s, edition)
-    expect(cards.urlToId).toEqual({ [b.url]: 'b' })
-    expect([...resolveItemIds(cards.parsed, cards.urlToId, cards.trace).values()]).toEqual(['b'])
+    expect(cards.urlToIds).toEqual({ [b.url]: ['b'] })
+    expect([...resolveItemIds(cards.parsed, cards.urlToIds, cards.trace).values()]).toEqual(['b'])
     expect(topicStats(s, 'ai')).toMatchObject({ todayCount: 1, unreadCount: 0 })
 
     s.sources.remove('s2')
     const history = briefCards(s, edition)
     expect(history.trace).toEqual(trace)
-    expect(history.urlToId).toEqual({})
+    expect(history.urlToIds).toEqual({})
     expect(topicStats(s, 'ai')).toMatchObject({ todayCount: 1, unreadCount: 0 })
     s.close()
   })
@@ -111,7 +129,7 @@ describe('领域侧栏统计', () => {
     const parsed = parseBrief(md)
     const urls = new Set(parsed.sections.flatMap(section => section.items.flatMap(i => i.links.map(l => l.url))))
     const entries = [...urls].map((url, i) => item('i' + i, url))
-    const ids = resolveItemIds(parsed, Object.fromEntries(entries.map(entry => [entry.url, entry.id])))
+    const ids = resolveItemIds(parsed, Object.fromEntries(entries.map(entry => [entry.url, [entry.id]])))
     expect(entries).toHaveLength(32)
     expect(ids.size).toBe(24)
     s.items.upsertMany(entries)

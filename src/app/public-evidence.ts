@@ -2,7 +2,7 @@ import { officialSource, PRODUCTS, type ReleaseObservation } from '../core/domai
 import type { EvidencePage, EvidencePreview, EvidenceRef, EvidenceSearch, EvidenceSelection } from '../core/domain/product'
 import type { Store } from '../core/ports/store'
 import { releaseStamp, releaseStage, trustedRelease } from './release-evidence'
-import { sameRelease } from './decision-evidence'
+import { sameRelease } from './release-state'
 import { productEvidence } from './product-watch'
 
 type Context = NonNullable<ReturnType<typeof productEvidence>>

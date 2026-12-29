@@ -90,12 +90,12 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     origin,
     loadError: briefError,
     reload: reloadBrief,
-    urlToId,
+    urlToIds,
     trace,
     comparison,
     previousDate
   } = useBriefData(viewDate, activeId || undefined)
-  const flags = useFlags(brief, urlToId, trace, reloadTopics)
+  const flags = useFlags(brief, urlToIds, trace, reloadTopics)
   const tracking = useStories()
   const [focusStory, setFocusStory] = useState<{ id: string }>()
   const sourceState = useSources()
@@ -120,7 +120,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     return head && (isLibrary(head) || ['stories', 'sources', 'review', 'settings', 'onboarding'].includes(head)) ? head : 'today'
   })
   const [settingsEntry, setSettingsEntry] = useState<Destination['section']>()
-  const decisions = useDecisions(nav === 'today' ? brief : null, flags.idOf, activeId, briefDate)
+  const decisions = useDecisions(nav === 'today' ? brief : null, urlToIds, activeId, briefDate)
   const subRoute = hashParts[1]
   const progress = nav === 'today' && !viewDate && activeId ? topicProgress(tracking.stories, activeId) : null
   const showGapActions = !tracking.failed && !!progress?.gaps.length
@@ -400,6 +400,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
               decisions={decisions}
               brief={brief}
               flags={flags}
+              urlToIds={urlToIds}
               trace={trace}
               comparison={comparison}
               previousDate={previousDate}

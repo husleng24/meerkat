@@ -594,13 +594,12 @@ class SqliteItemStore implements ItemStore {
     return r ? toItem(r) : undefined
   }
 
-  idsByUrls(urls: string[]): Record<string, string> {
+  uniqueIdsByUrls(urls: string[]): Record<string, string> {
     if (!urls.length) return {}
     const rows = this.db.prepare(`
-      SELECT url, id FROM items WHERE url IN (SELECT value FROM json_each(?))
-      ORDER BY fetched_at, id
+      SELECT url, MIN(id) AS id FROM items WHERE url IN (SELECT value FROM json_each(?))
+      GROUP BY url HAVING COUNT(*) = 1
     `).all(JSON.stringify(urls)) as { url: string; id: string }[]
-    // 同一地址有多个版本且缺少原始引用时，取最近一次抓取的记录。
     return Object.fromEntries(rows.map(({ url, id }) => [url, id]))
   }
 

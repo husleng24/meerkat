@@ -4,13 +4,12 @@ import type { BriefItem, ParsedBrief } from '../lib/parseBrief'
 import type { BriefData } from '../lib/useBriefData'
 import type { BriefComparison } from '../lib/compareBriefs'
 import type { FlagsApi } from '../lib/useFlags'
-import { evidenceByUrl } from '../lib/itemIds'
 import type { useDecisions } from '../lib/useDecisions'
 import type { BriefPayload } from '../lib/ipc-types'
 import { ItemCard } from './ItemCard'
 import { CompareStrip } from './CompareStrip'
 import { renderBriefDocument } from '../lib/briefHtml'
-import { resolveHighlights, readingEvidence } from '../../../app/brief-cards'
+import { evidenceByUrl, resolveHighlights, readingEvidence } from '../../../app/brief-cards'
 import { coverageWarning, shortLabel } from '../../../app/no-change'
 import { auditClaimCoverage, auditTrust, bindClaimCitations, type TrustAudit, type TrustItem } from '../../../app/trust'
 import type { SemanticBindingPayload } from '../lib/ipc-types'
@@ -18,6 +17,7 @@ import type { SemanticBindingPayload } from '../lib/ipc-types'
 interface Props {
   brief: ParsedBrief
   flags: FlagsApi
+  urlToIds: BriefData['urlToIds']
   decisions: ReturnType<typeof useDecisions>
   trace?: BriefPayload['trace']
   kind?: BriefData['kind']
@@ -81,6 +81,7 @@ const editionHeading = { history: '历史简报', today: '今日简报', latest:
 export function BriefView({
   brief,
   flags,
+  urlToIds,
   decisions,
   trace,
   kind = trace?.kind,
@@ -108,8 +109,8 @@ export function BriefView({
   }
   const [panel, setPanel] = useState<'sources' | 'compare' | null>(null)
   const cards = useMemo(() => new Map(allItems.map((item, index) => [item.key, {
-    index, item, evidence: readingEvidence(item, evidence, idOf(item.key))
-  }])), [allItems, evidence, idOf])
+    index, item, evidence: readingEvidence(item, evidence, urlToIds, idOf(item.key))
+  }])), [allItems, evidence, urlToIds, idOf])
   const audit = useMemo(() => {
     const items: TrustItem[] = Array.from(cards.values(), ({ item, evidence }) => ({
       title: item.title,
@@ -556,6 +557,7 @@ export function BriefView({
                     <ItemCard
                       item={item}
                       evidence={cardEvidence}
+                      topicId={topicId}
                       expanded={expanded.get(item.key)}
                       onToggle={() => toggleCard(item.key)}
                       onOpenStory={onOpenStory}
@@ -566,15 +568,14 @@ export function BriefView({
                       onSelect={() => setCursor(globalIndex)}
                       {...(id
                         ? {
-                            editor: decisions(id, item.key),
-                            tracking: topicId ? { topicId, itemId: id } : undefined,
+                            decisions,
                             onToggleSave: () => flags.toggle(id, 'isSaved'),
                             onToggleHide: () => flags.toggle(id, 'isHidden'),
                             onRead: () => flags.markRead(id),
-                            onComment: (selectedTopicId?: string) =>
+                            onComment: (itemId: string, title: string, selectedTopicId: string) =>
                               window.dispatchEvent(
                                 new CustomEvent('meerkat:comment-item', {
-                                  detail: { itemId: id, title: item.title, topicId: selectedTopicId }
+                                  detail: { itemId, title, topicId: selectedTopicId }
                                 })
                               )
                           }

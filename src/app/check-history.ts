@@ -1,9 +1,8 @@
 import { officialSource, PRODUCTS, type ProductId } from '../core/domain/product'
 import type { CheckEntry, CheckEvent, CheckHistory, WeekRequest } from '../core/domain/check-history'
-import { evaluateReleases } from '../core/domain/product-release'
 import type { Store } from '../core/ports/store'
 import { releaseStamp } from './release-evidence'
-import { sameRelease } from './decision-evidence'
+import { releaseLookup } from './release-state'
 
 // Work in local calendar labels. A real week can contain 167 or 169 hours.
 function calendar(zone: string, day: string) {
@@ -23,14 +22,13 @@ function presentChecks(store: Store, product: ProductId, rows: EventCheck[]) {
   const records = store.checks.observations(product, [...keys])
   const stamps = new Map(Array.from(records, ([key, row]) => [key, releaseStamp(row)]))
   // Missing current data must not overwrite a preserved observation or imply validity.
-  const history = keys.size ? store.stories.releaseHistory(product, 2049) : []
-  const current = history.length > 2048 ? [] : evaluateReleases(history, [], 0).current
+  const lookup = releaseLookup(store)
   return ({ references, ...row }: EventCheck): CheckEntry => {
     const releases = references.flatMap(ref => {
       const original = records.get(ref.key)
       if (!original || ref.stamp !== stamps.get(ref.key) || ref.tag !== original.tag || !officialSource(product, original)) return []
       const text = original.summary.trim()
-      const latest = current.find(entry => sameRelease(entry.row, original))
+      const latest = lookup(product, original)
       let change: string | undefined
       if (!latest) change = '暂时无法核对当前版本，请回查官方出处'
       else if (latest.revision && ref.stage !== '已撤回' && (latest.revision.withdrawn || ref.stage !== '已更正')) {

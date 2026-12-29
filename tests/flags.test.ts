@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseBrief } from '../src/renderer/src/lib/parseBrief'
-import { resolveItemIds } from '../src/renderer/src/lib/itemIds'
+import { resolveItemIds } from '../src/app/brief-cards'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import type { Item, Source } from '../src/core/domain/types'
 
@@ -11,7 +11,7 @@ const md = readFileSync(join(__dirname, 'fixtures', 'brief-real.md'), 'utf8')
 describe('resolveItemIds：简报条目 → 数据库 id', () => {
   it('同一卡片中当期引用记录优先于旧稿反查得到的首个链接', () => {
     const parsed = parseBrief('## 板块\n- **标题** [讨论](https://e.org/a) · [原文](https://e.org/b)')
-    const byUrl = { 'https://e.org/a': 'discussion', 'https://e.org/b': 'original' }
+    const byUrl = { 'https://e.org/a': ['discussion'], 'https://e.org/b': ['original'] }
     const ids = resolveItemIds(parsed, byUrl, {
       version: 1, candidates: 1, droppedAsBriefed: 0, filterOverridden: false,
       cited: [{ itemId: 'original', url: 'https://e.org/b', urls: ['https://e.org/b'], title: '原文', sourceName: '官方', tier: 1, score: 1, alsoIn: [] }]
@@ -24,7 +24,7 @@ describe('resolveItemIds：简报条目 → 数据库 id', () => {
   it('URL 能对上时建立映射', () => {
     const first = brief.sections[0]!.items[0]!
     const url = first.links[0]!.url
-    const map = resolveItemIds(brief, { [url]: 'item-1' })
+    const map = resolveItemIds(brief, { [url]: ['item-1'] })
     expect(map.get(first.key)).toBe('item-1')
   })
 
@@ -32,23 +32,23 @@ describe('resolveItemIds：简报条目 → 数据库 id', () => {
     const first = brief.sections[0]!.items[0]!
     expect(first.links.length).toBeGreaterThan(1)
     const second = first.links[1]!.url
-    const map = resolveItemIds(brief, { [second]: 'item-2' })
+    const map = resolveItemIds(brief, { [second]: ['item-2'] })
     expect(map.get(first.key)).toBe('item-2')
   })
 
   it('全部对不上时返回空映射，不抛异常', () => {
-    const map = resolveItemIds(brief, { 'https://unknown.example/x': 'nope' })
+    const map = resolveItemIds(brief, { 'https://unknown.example/x': ['nope'] })
     expect(map.size).toBe(0)
   })
 
   it('brief 为 null 时返回空映射', () => {
-    expect(resolveItemIds(null, { a: 'b' }).size).toBe(0)
+    expect(resolveItemIds(null, { a: ['b'] }).size).toBe(0)
   })
 
   it('部分命中：只映射能对上的那些', () => {
     const items = brief.sections.flatMap((s) => s.items)
     const hit = items[3]!
-    const map = resolveItemIds(brief, { [hit.links[0]!.url]: 'only-this' })
+    const map = resolveItemIds(brief, { [hit.links[0]!.url]: ['only-this'] })
     expect(map.size).toBe(1)
     expect(map.get(hit.key)).toBe('only-this')
   })
@@ -147,13 +147,13 @@ describe('端到端：简报条目 → 反查 id → 标记 → 重读', () => {
     ])
 
     // 模拟采集落库：把简报里出现的 URL 都建成条目
-    const urlToId: Record<string, string> = {}
+    const urlToIds: Record<string, string[]> = {}
     let n = 0
     for (const it of brief.sections.flatMap((x) => x.items)) {
       for (const l of it.links) {
-        if (urlToId[l.url]) continue
+        if (urlToIds[l.url]) continue
         const id = `i${n++}`
-        urlToId[l.url] = id
+        urlToIds[l.url] = [id]
         s.items.upsertMany([
           {
             id,
@@ -171,8 +171,8 @@ describe('端到端：简报条目 → 反查 id → 标记 → 重读', () => {
       }
     }
 
-    // 界面拿到 urlToId 后反查条目 id
-    const idByKey = resolveItemIds(brief, urlToId)
+    // Resolve the reading identity from the complete link map.
+    const idByKey = resolveItemIds(brief, urlToIds)
     expect(idByKey.size).toBeGreaterThanOrEqual(items.length)
 
     // 标记前三条为已读、第二条为收藏

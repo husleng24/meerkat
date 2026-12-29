@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import sampleMd from '../assets/brief-sample.md?raw'
 import { briefDay } from '../../../app/brief-identity'
+import type { ReportIds } from '../../../app/brief-cards'
 import { parseBrief, type ParsedBrief } from '../lib/parseBrief'
 import { compareBriefs, type BriefComparison } from './compareBriefs'
 import type { BriefPayload } from './ipc-types'
@@ -15,8 +16,8 @@ export interface BriefData {
   revision: string
   /** 数据来源：真实 IPC 还是内置样例（用于界面标注） */
   origin: 'ipc' | 'sample'
-  /** URL → 条目 id；预览模式下为空，已读/收藏只在会话内有效 */
-  urlToId: Record<string, string>
+  /** Live report identities, empty in preview mode. */
+  urlToIds: ReportIds
   /** 这期简报自己的日期；无变化页不能拿“今天”冒充历史 */
   date: string
   period: 'history' | 'today' | 'latest'
@@ -38,7 +39,7 @@ interface ReadResult {
   error: string
 }
 
-const emptyIds: Record<string, string> = {}
+const emptyIds: ReportIds = {}
 
 /** 正文、证据、映射和对照稿必须同时生效，切换主题或日期后不再暴露旧数据。 */
 export function useBriefData(date?: string | null, topicId?: string): BriefData {
@@ -97,7 +98,7 @@ export function useBriefData(date?: string | null, topicId?: string): BriefData 
     loadError: current?.error ?? '',
     revision: payload?.revision ?? JSON.stringify([topicId, date]),
     origin: preview ? 'sample' : 'ipc',
-    urlToId: payload?.urlToId ?? emptyIds,
+    urlToIds: payload?.urlToIds ?? emptyIds,
     trace: payload?.trace,
     comparison,
     previousDate: previous?.date ?? '',

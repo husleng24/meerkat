@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { storyUpdateKey, type StoryUpdateInfo } from '../../../core/domain/story'
+import { releaseChangeLabels } from '../../../app/story-progress'
 
 const labels = { progress: '实质进展', condition: '符合条件', counter: '可能的反证', correction: '报道更正' }
 export const storyTime = new Intl.DateTimeFormat('zh-CN', {
@@ -42,6 +43,7 @@ export function StoryUpdateView({ update }: { update: StoryUpdateInfo }): React.
     <div className="mt-2 break-words rounded-lg bg-cream/40 px-3 py-2.5 text-[11.5px] leading-5 text-ink-2">
       <div className="mb-1 flex flex-wrap items-center gap-x-2 text-[10.5px]">
         <span className="font-semibold text-accent">{label}</span>
+        {update.releaseChange && <span className="font-semibold text-amber-800">{releaseChangeLabels[update.releaseChange]}</span>}
         <span>{product && '发现于 '}{storyTime.format(update.at)}</span>
         {product && evidence.publishedAt !== undefined && (
           <span>{correction ? '原文发布于 ' : '发布于 '}{published.format(evidence.publishedAt)}</span>

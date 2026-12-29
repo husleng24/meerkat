@@ -1,4 +1,4 @@
-/** 卡片计数和阅读操作共用相同的条目映射。 */
+/** Keep the reading identity separate from the set of reports available for tracking. */
 import type { Brief, BriefTrace, BriefTraceEntry } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 import { canonicalItemUrl, titleKey } from '../core/pipeline/text'
@@ -58,8 +58,30 @@ export function evidenceByUrl(trace?: BriefTrace) {
   return evidence
 }
 
+export type ReportIds = Record<string, string[]>
+
+export function cardItemIds(item: BriefItem, urlToIds: ReportIds) {
+  return [...new Set(item.links.flatMap(link => urlToIds[link.url] ?? []))]
+}
+
+/** Only one fully resolved report may be chosen implicitly, regardless of link count. */
+function reportScope(item: BriefItem, entries: BriefTraceEntry[], urlToIds: ReportIds) {
+  const ids = cardItemIds(item, urlToIds)
+  const incomplete = item.links.some(link => !urlToIds[link.url]?.length) ||
+    entries.some(entry => !ids.includes(entry.itemId))
+  const reports = ids.map(itemId => {
+    const entry = entries.find(entry => entry.itemId === itemId)
+    if (entry) return { itemId, label: entry.sourceName + ' · ' + entry.title }
+    const { label, url } = item.links.find(link => urlToIds[link.url]?.includes(itemId))!
+    return { itemId, label: label ? label + ' · ' + url : url }
+  })
+  return { reports, incomplete, direct: !incomplete && reports.length === 1 ? reports[0] : undefined }
+}
+
 /** Preserve every distinct citation. A shared label or a merged source is not a second link. */
-export function readingEvidence(item: BriefItem, byUrl: ReadonlyMap<string, BriefTraceEntry[]>, itemId?: string) {
+export function readingEvidence(
+  item: BriefItem, byUrl: ReadonlyMap<string, BriefTraceEntry[]>, urlToIds: ReportIds, itemId?: string
+) {
   const links = [...new Map(item.links.map(link => [link.url, link])).values()]
   const entries = [...new Set(links.flatMap(link => byUrl.get(link.url) ?? []))]
   const primary = entries.find(entry => entry.itemId === itemId) ?? entries[0]
@@ -67,7 +89,7 @@ export function readingEvidence(item: BriefItem, byUrl: ReadonlyMap<string, Brie
     byUrl.get(link.url)?.flatMap(entry => [entry.sourceName, ...entry.alsoIn]) ?? [link.label]
   )
   const missing = links.filter(link => !byUrl.has(link.url)).length
-  return { links, entries, primary, sourceNames, missing }
+  return { links, entries, primary, sourceNames, missing, scope: reportScope(item, entries, urlToIds) }
 }
 
 /** 只处理卡片正文的证据，速览、今日一句、编辑说明不产生额外阅读条目。 */
@@ -78,22 +100,26 @@ export function briefCards(store: Store, brief: Brief) {
   const evidence = evidenceByUrl(trace)
   const existing = store.items.existingIds(trace?.cited.map((entry) => entry.itemId) ?? [])
   const missing: string[] = []
-  const urlToId: Record<string, string> = {}
+  const urlToIds: ReportIds = {}
   for (const url of new Set(links.map((link) => link.url))) {
     const cited = evidence.get(url)
-    const live = cited?.find((entry) => existing.has(entry.itemId))
-    if (live) urlToId[url] = live.itemId
-    // 只有没有引用记录的旧稿链接可反查，不能把已删除条目的身份给同地址的新报道。
-    else if (!cited) missing.push(url)
+    // A deleted citation must never inherit a newer report at the same address.
+    if (!cited) missing.push(url)
+    else {
+      const live = cited.filter(entry => existing.has(entry.itemId)).map(entry => entry.itemId)
+      if (live.length) urlToIds[url] = live
+    }
   }
-  if (missing.length) Object.assign(urlToId, store.items.idsByUrls(missing))
-  return { parsed, trace, urlToId }
+  if (missing.length) {
+    for (const [url, id] of Object.entries(store.items.uniqueIdsByUrls(missing))) urlToIds[url] = [id]
+  }
+  return { parsed, trace, urlToIds }
 }
 
-/** 一张卡片共用一个持久化身份。优先选当期保存的证据，再按链接顺序选旧稿反查结果。 */
+/** Reading flags prefer a live citation over a legacy URL lookup. */
 export function resolveItemIds(
   brief: ParsedBrief | null,
-  urlToId: Record<string, string>,
+  urlToIds: ReportIds,
   trace?: BriefTrace
 ): Map<string, string> {
   const map = new Map<string, string>()
@@ -101,7 +127,7 @@ export function resolveItemIds(
   const cited = new Set(trace?.cited.map((e) => e.itemId))
   for (const section of brief.sections) {
     for (const item of section.items) {
-      const ids = item.links.map((link) => urlToId[link.url]).filter((id): id is string => !!id)
+      const ids = cardItemIds(item, urlToIds)
       const id = ids.find((id) => cited.has(id)) ?? ids[0]
       if (id) map.set(item.key, id)
     }

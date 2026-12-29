@@ -7,7 +7,7 @@ import { httpGet } from '../src/adapters/http/client'
 import { fetchSource } from '../src/adapters/sources'
 import { PRODUCTS, type ProductId } from '../src/core/domain/product'
 import { previewProduct, productHistory, startProduct } from '../src/app/product-watch'
-import { listStoryProgress } from '../src/app/story-progress'
+import { listStoryProgress, pendingProgressPage, progressHeadline } from '../src/app/story-progress'
 import { applyImport, parsePack } from '../src/app/source-pack'
 import { COLLECT_DEFAULTS, runCollect } from '../src/app/run-collect'
 import { refreshStories, setStoryStatus } from '../src/app/story-tracking'
@@ -102,6 +102,94 @@ it('共享产品记录先于本主题推进时，首页保留上次有效时间�
   expect(store.stories.get(id)?.check?.verifiedAt).toBe(time(2))
   await run(4, official(1, 1))
   expect(listStoryProgress(store)[0]?.coverageWarning).toBeFalsy()
+})
+
+it.each([
+  ['This release has been withdrawn.', '已撤回'],
+  ['Correction: The minimum runtime is Node 22.', '已更正']
+])('只读修订后，原发布仍待看并带当前状态，原文及已读记录互不影响 · %s', async (body, state) => {
+  const id = start()
+  const original = official(1, 1)
+  await run(2, original)
+  const [first] = store.stories.pendingPage(id, 0)
+  const revised = { ...original, body, updated_at: new Date(time(3)).toISOString() }
+  await run(4, revised)
+  const [correction] = store.stories.pendingPage(id, 0)
+  expect(correction?.kind).toBe('correction')
+  expect(store.stories.markUpdateRead(correction!)).toBe(true)
+  await run(5, revised)
+  const [story] = listStoryProgress(store)
+  expect(story?.pendingCount).toBe(1)
+  const remaining = story!.pending[0]!
+  expect(progressHeadline(story!, remaining)).toBe('Claude Code v2.0.1 正式发布 · 后' + state)
+  expect(remaining.evidence).toEqual(first!.evidence)
+  expect(store.stories.pendingPage(id, 0)).toEqual([first])
+  expect(show).toHaveBeenCalledTimes(2)
+  expect(store.stories.markUpdateRead(remaining)).toBe(true)
+  expect(listStoryProgress(store)[0]?.pendingCount).toBe(0)
+})
+
+it('新版公告撤回旧版只影响撤回对象，跨主题已知的修订不替代本主题的检查', async () => {
+  const id = start()
+  const original = official(1, 1)
+  await run(2, original)
+  const next = { ...official(2, 3), body: 'We withdrew v2.0.1.' }
+  http.mockResolvedValue(json([next, original]))
+  await runCollect({ store, fetchSource, clock: () => time(4) }, { ...COLLECT_DEFAULTS, now: time(4) })
+  const [before] = listStoryProgress(store)
+  expect(before?.coverageWarning).toContain('本主题尚未核实')
+  expect(progressHeadline(before!, before!.pending[0]!)).toBe('Claude Code v2.0.1 正式发布 · 后已撤回')
+  expect(store.stories.releaseUpdates(id)).toHaveLength(1)
+  await run(5, next, original)
+  const [after] = listStoryProgress(store)
+  expect(after?.pendingCount).toBe(3)
+  expect(after?.pending.map(update => progressHeadline(after, update))).toEqual([
+    'Claude Code v2.0.2 正式发布', 'Claude Code v2.0.1 已被官方撤回', 'Claude Code v2.0.1 正式发布 · 后已撤回'
+  ])
+})
+
+it('早期待看跨页仍能认出重建标签的撤回，当前历史缺失或截断时不宣称仍有效', async () => {
+  const id = start()
+  const releases = []
+  for (let n = 1; n <= 6; n++) {
+    releases.unshift(official(n, n))
+    await run(n + 0.5, ...releases)
+  }
+  const recreated = { ...official(1, 1), id: 77, body: 'This release has been withdrawn.' }
+  await run(8, recreated, ...releases.slice(0, 5))
+  const [correction] = store.stories.pendingPage(id, 0)
+  expect(correction?.kind).toBe('correction')
+  store.stories.markUpdateRead(correction!)
+  const story = store.stories.get(id)!
+  const last = () => progressHeadline(story, pendingProgressPage(store, id, 5)[0]!)
+  expect(last()).toBe('Claude Code v2.0.1 正式发布 · 后已撤回')
+  const original = store.stories.releaseHistory('claude-code')[0]!
+  const read = vi.spyOn(store.stories, 'releaseHistory').mockReturnValueOnce([]).mockReturnValueOnce(Array(2049).fill(original))
+  expect(last()).toBe('Claude Code v2.0.1 正式发布 · 现状待核')
+  expect(last()).toBe('Claude Code v2.0.1 正式发布 · 现状待核')
+  expect(read).toHaveBeenCalledWith('claude-code', 2049)
+})
+
+it('版本现状按产品隔离，同一产品多条待看只读一次官方记录', async () => {
+  const claude = start()
+  const codex = start('codex-cli')
+  for (const n of [1, 2]) {
+    http.mockImplementation(async url => {
+      const product = url.includes('anthropics') ? 'claude-code' : 'codex-cli'
+      const first = official(1, 1, product)
+      if (n === 1) return json([first])
+      if (product === 'claude-code') first.body = 'This release has been withdrawn.'
+      return json([official(2, 2, product), first])
+    })
+    await runDaily(store, { promptText: '', compose: null, refreshWatches: runStoriesAfterCollect }, { topicId: 'ai', now: time(n + 0.5) })
+  }
+  const read = vi.spyOn(store.stories, 'releaseHistory')
+  const rows = listStoryProgress(store)
+  const first = (id: string) => rows.find(row => row.id === id)!.pending.at(-1)!
+  expect(first(claude)).toMatchObject({ targetId: '1', releaseChange: 'withdrawn' })
+  expect(first(codex).targetId).toBe('1')
+  expect(first(codex).releaseChange).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(2)
 })
 
 it('已读版本的官方撤回和新版独立待看，历史版只修正历史，同批只提示一次', async () => {

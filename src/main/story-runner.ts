@@ -63,7 +63,7 @@ export interface StoryRunSummary {
 }
 
 function publish(store: Store, results: StoryRefresh[]) {
-  if (results.length) broadcast('stories:updated')
+  broadcast('stories:updated')
   const reminders = results.flatMap(({ reminder }) => reminder ? [reminder] : [])
   const threads = new Set(reminders.flatMap((r) => r.threadId ? [r.threadId] : []))
   for (const threadId of threads) broadcast('chat:updated', threadId)
@@ -84,13 +84,11 @@ export function runStoriesAfterCollect(store: Store, batch: StoryBatch): StoryRu
   try {
     results = refreshStories(store, batch)
   } catch (error) {
-    if (error instanceof StoryRefreshFailure) {
-      if (error.committed.length) publish(store, error.committed)
-      else broadcast('stories:updated')
-    }
+    if (error instanceof StoryRefreshFailure) publish(store, error.committed)
+    else if (batch.releaseScanCommitted) broadcast('stories:updated')
     throw error
   }
-  publish(store, results)
+  if (results.length || batch.releaseScanCommitted) publish(store, results)
   return results.map(({ story, added, missCount, reminder }) => ({
     storyId: story.id, title: story.title, added: added.length, missCount, prompted: !!reminder?.review
   }))

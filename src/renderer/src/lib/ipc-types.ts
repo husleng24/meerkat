@@ -5,6 +5,7 @@
  * 实际开发中几乎必然漂移（P1-4 与 P1-5 就撞过一次）。
  */
 import type { CheckHistory, WeekRequest } from '../../../core/domain/check-history'
+import type { ReportIds } from '../../../app/brief-cards'
 import type { EventTimeline } from '../../../app/event-timeline'
 import type { StoryNotice } from '../../../app/story-reminder'
 import type { WeeklyReview } from '../../../app/weekly-review'
@@ -110,8 +111,8 @@ export interface BriefPayload {
   markdown: string
   model: string
   linkCheck?: string
-  /** URL → 条目 id，供界面反查后持久化已读/收藏 */
-  urlToId?: Record<string, string>
+  /** Live reports for each link, in citation order. */
+  urlToIds?: ReportIds
   /** 这期引用了哪些条目、各自来源；旧简报没有 */
   trace?: BriefTrace
   /** 上一期（日期更早的最近一份）；首期为 null，界面据此隐藏「和昨天比」 */

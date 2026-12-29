@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DecisionNotePayload } from './ipc-types'
 import type { ParsedBrief } from './parseBrief'
+import { cardItemIds, type ReportIds } from '../../../app/brief-cards'
 
 interface Draft {
   card: string
@@ -23,20 +24,22 @@ export interface DecisionEditor {
 /** One editor per item in a brief. A second citation can take over the same draft. */
 export function useDecisions(
   brief: ParsedBrief | null,
-  idOf: (key: string) => string | undefined,
+  urlToIds: ReportIds,
   topicId: string,
   date: string
 ) {
-  const firstCard = useMemo(() => {
-    const first = new Map<string, string>()
+  const cardsByItem = useMemo(() => {
+    const cards = new Map<string, Set<string>>()
     for (const section of brief?.sections ?? []) {
       for (const item of section.items) {
-        const id = idOf(item.key)
-        if (id && !first.has(id)) first.set(id, item.key)
+        for (const id of cardItemIds(item, urlToIds)) {
+          if (!cards.has(id)) cards.set(id, new Set())
+          cards.get(id)!.add(item.key)
+        }
       }
     }
-    return first
-  }, [brief, idOf])
+    return cards
+  }, [brief, urlToIds])
 
   const [saved, setSaved] = useState(() => new Map<string, DecisionNotePayload | undefined>())
   const [edits, setEdits] = useState(() => ({ drafts: new Map<string, Draft>(), writing: new Set<string>() }))
@@ -51,23 +54,29 @@ export function useDecisions(
   useEffect(() => {
     const api = window.meerkat?.decisions
     setSaved(new Map())
-    if (!api || !firstCard.size) return
+    if (!api || !cardsByItem.size) return
     let cancelled = false
-    void api.list([...firstCard.keys()]).then(rows => {
-      if (cancelled) return
-      // Saves and deletions completed during the read take precedence over its rows.
-      const initial = rows.map(row => [row.itemId, row] as const)
-      setSaved(writes => new Map([...initial, ...writes]))
-    }).catch(() => undefined)
+    const load = async () => {
+      const ids = [...cardsByItem.keys()]
+      for (let i = 0; i < ids.length; i += 500) {
+        const rows = await api.list(ids.slice(i, i + 500))
+        if (cancelled) return
+        // Saves and deletions completed during the read take precedence over its rows.
+        const initial = rows.map(row => [row.itemId, row] as const)
+        setSaved(writes => new Map([...initial, ...writes]))
+      }
+    }
+    void load().catch(() => undefined)
     return () => { cancelled = true }
-  }, [firstCard])
+  }, [cardsByItem])
 
   return (itemId: string, card: string): DecisionEditor => {
     const key = JSON.stringify([topicId, date, itemId])
     const decision = saved.get(itemId)
     const draft = edits.drafts.get(key)
     // Recomposition may move the item to a different card.
-    const owner = draft && idOf(draft.card) === itemId ? draft.card : firstCard.get(itemId)
+    const cards = cardsByItem.get(itemId)
+    const owner = draft && cards?.has(draft.card) ? draft.card : cards?.values().next().value
     const active = owner === card ? draft : undefined
 
     function edit(note?: string, error?: string) {

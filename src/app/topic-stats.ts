@@ -23,8 +23,8 @@ export function topicStats(store: Store, topicId: string): TopicStats {
   const brief = store.briefs.latest(topicId)
   if (!brief) return { todayCount: 0, unreadCount: 0 }
 
-  const { parsed, trace, urlToId } = briefCards(store, brief)
-  const ids = resolveItemIds(parsed, urlToId, trace)
+  const { parsed, trace, urlToIds } = briefCards(store, brief)
+  const ids = resolveItemIds(parsed, urlToIds, trace)
   const itemIds = [...ids.values()]
   const read = new Set(store.flags.getMany(itemIds).filter((f) => f.isRead).map((f) => f.itemId))
   const unread = itemIds.filter((id) => !read.has(id)).length

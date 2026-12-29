@@ -68,8 +68,8 @@ export interface ItemStore {
   /** With a topic, select its representative. Without one, return the stored primary report. */
   get(id: string, topicId?: string): Item | undefined
   recentTitles(sourceId: string, limit: number): string[]
-  /** 旧简报缺失引用记录时，仅反查卡片内的完整 URL。 */
-  idsByUrls(urls: string[]): Record<string, string>
+  /** Without citation IDs, only an exact URL with one stored report can identify an item. */
+  uniqueIdsByUrls(urls: string[]): Record<string, string>
   /** 按发布时间倒序，取窗口内的条目 */
   since(ts: number, limit?: number): Item[]
   /** 取主题窗口内所有候选，模型预算由选材策略统一处理。 */

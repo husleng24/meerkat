@@ -136,11 +136,11 @@ describe('重新成稿的素材池', () => {
       const url = 'https://example.org/wiki/Software_(2026_(GA))'
       s.items.upsertMany([{ ...item('paren', 's2', 1), url }])
       const result = await recomposeDaily(s, { compose: null, promptText: '' }, { topicId: 'ai', now: NOW })
-      const { parsed, urlToId, trace } = briefCards(s, s.briefs.latest('ai')!)
+      const { parsed, urlToIds, trace } = briefCards(s, s.briefs.latest('ai')!)
       const links = parsed.sections.flatMap(section => section.items.flatMap(card => card.links))
       expect(result.markedBriefed).toBe(2)
-      expect(urlToId[url]).toBe('paren')
-      expect(new Set(links.map(link => urlToId[link.url]))).toEqual(s.items.briefedIds(0, 'ai'))
+      expect(urlToIds[url]).toEqual(['paren'])
+      expect(new Set(links.flatMap(link => urlToIds[link.url]))).toEqual(s.items.briefedIds(0, 'ai'))
       expect(links.map(link => link.url).sort()).toEqual(trace!.cited.map(entry => entry.url).sort())
     } finally {
       s.close()

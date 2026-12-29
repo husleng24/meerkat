@@ -11,7 +11,7 @@ type Target =
   | { itemId: string; topicId: string }
   | { entityId: string; key: string; topicId: string }
 
-type Props = { judgment?: string; onOpenStory?: (id: string) => void } & (
+type Props = { judgment?: string; onOpenStory?: (id: string) => void; reportPicker?: React.ReactNode } & (
   | { target: Target; coverage: ReturnType<typeof useWatchCoverage> }
   | { target: { story: StoryPayload; sources: Source[] }; coverage?: never }
 )
@@ -66,7 +66,7 @@ function CriticalSources({ topicId, sources, selected, onChange }: {
 }
 
 /** Only an explicit edit can replace the reminder for an existing story. */
-export function WatchControl({ target, judgment, coverage, onOpenStory }: Props): React.JSX.Element {
+export function WatchControl({ target, judgment, coverage, onOpenStory, reportPicker }: Props): React.JSX.Element {
   const { stories, revision } = useStories()
   const editing = 'story' in target
   const [draft, setDraft] = useState<StoryWatch | 'quick'>()
@@ -183,12 +183,16 @@ export function WatchControl({ target, judgment, coverage, onOpenStory }: Props)
 
   const activeReceipt = receipt?.revision === revision ? receipt : undefined
   const storyId = current?.id ?? activeReceipt?.id
+  const report = reportPicker && (
+    <fieldset disabled={busy || !!draft} className="mb-2 min-w-0 basis-full">{reportPicker}</fieldset>
+  )
   if (storyId && !draft) {
     const status = current
       ? current.status === 'paused' ? '已暂停' : '跟踪中'
       : activeReceipt?.existing ? '已在跟踪' : '已跟踪'
     return (
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-2">
+        {report}
         {event && picker}
         <span role="status">{itemTopic}{status}</span>
         {onOpenStory
@@ -201,6 +205,7 @@ export function WatchControl({ target, judgment, coverage, onOpenStory }: Props)
   if (!draft) {
     return (
       <div className="flex flex-wrap items-center gap-x-2 text-[11px] leading-5">
+        {report}
         {picker}
         {itemTopic}
         {editing ? (
@@ -255,6 +260,7 @@ export function WatchControl({ target, judgment, coverage, onOpenStory }: Props)
     >
       <fieldset disabled={busy}>
         <legend className="font-bold text-ink">{quick ? '有实质进展再告诉我' : '什么时候告诉我？'}</legend>
+        {report}
         {picker}
         {current ? (
           <span role="status">该主题已在跟踪，可在跟踪页调整提醒。</span>

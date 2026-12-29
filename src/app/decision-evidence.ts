@@ -1,6 +1,7 @@
 import type { ReleaseObservation } from '../core/domain/product'
 import type { evaluateReleases } from '../core/domain/product-release'
 import type { BasisChange, ProductAction } from '../core/domain/recheck'
+import { sameRelease } from './release-state'
 
 type Releases = Pick<ReturnType<typeof evaluateReleases>, 'active' | 'revisions'>
 
@@ -8,11 +9,6 @@ export function excerpt(row: ReleaseObservation) {
   const { tag, url, publishedAt, observedAt, releaseId } = row
   const text = row.summary.trim()
   return { tag, url, publishedAt, observedAt, releaseId, quote: text.slice(0, 500), truncated: text.length > 500 }
-}
-
-// The official ID survives renaming, the URL survives a recreated release.
-export function sameRelease(record: ReleaseObservation, reference: { url: string; releaseId?: string }) {
-  return record.releaseId === reference.releaseId || record.url === reference.url
 }
 
 /** Compare the saved snapshot with present observations. Never reconstruct an old quote from new text. */

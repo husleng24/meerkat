@@ -98,7 +98,8 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
 
   // Tracking sees distinct observations, even when composition merges articles.
   const batch = {
-    topicId: topic.id, now, observedAt: collect.observedAt, itemIds: collect.itemIds, sourceStats: collect.sourceStats
+    topicId: topic.id, now, observedAt: collect.observedAt, itemIds: collect.itemIds, sourceStats: collect.sourceStats,
+    releaseScanCommitted: collect.releaseScanCommitted
   }
   const refresh = deps.refreshWatches ?? refreshStories
   // A failed transaction leaves its cursor untouched. A single replay skips committed watches.

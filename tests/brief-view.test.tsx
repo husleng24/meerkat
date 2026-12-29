@@ -61,8 +61,10 @@ function Harness({ brief = defaultBrief, trace }: { brief?: ParsedBrief; trace?:
     }
   }, [state])
 
-  const decisions = useDecisions(brief, api.idOf, 'ai', '2026-10-30')
-  return <BriefView brief={brief} trace={trace} date="2026-10-30" period="today" flags={api} decisions={decisions} comparison={null} previousDate="" />
+  const urlToIds = useMemo(() => Object.fromEntries(brief.sections.flatMap(section =>
+    section.items.flatMap(item => item.links.map(link => [link.url, ['id-' + item.key]])))), [brief])
+  const decisions = useDecisions(brief, urlToIds, 'ai', '2026-10-30')
+  return <BriefView brief={brief} trace={trace} urlToIds={urlToIds} date="2026-10-30" period="today" flags={api} decisions={decisions} comparison={null} previousDate="" />
 }
 
 let container: HTMLDivElement

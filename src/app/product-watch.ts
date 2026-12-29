@@ -5,7 +5,7 @@ import type { Story } from '../core/domain/types'
 import type { Store } from '../core/ports/store'
 import { addSource } from './source-edit'
 import { MAX_TOPIC_SOURCES } from './topics'
-import { unverifiedScan } from './story-progress'
+import { unverifiedScan } from './release-state'
 
 export interface ProductTarget {
   topicId: string

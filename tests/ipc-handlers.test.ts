@@ -418,8 +418,8 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
       const base = { topicId, model: 'test', createdAt: now, tokensIn: 0, tokensOut: 0 }
       store.briefs.save({ ...base, date: '2026-12-17', id: 'legacy', markdown: '## 产品\n- **旧稿** [来源](https://example.org/low)' })
       store.briefs.save({ ...base, date: '2026-12-18', id: 'traced', markdown: '## 产品\n- **原报道** [来源](' + url + ')', irJson })
-      expect(call('brief:latest', topicId).urlToId).toEqual({ [url]: original.id })
-      expect(call('brief:get', { topicId, date: '2026-12-17' }).urlToId).toEqual({ 'https://example.org/low': 'low-score' })
+      expect(call('brief:latest', topicId).urlToIds).toEqual({ [url]: [original.id] })
+      expect(call('brief:get', { topicId, date: '2026-12-17' }).urlToIds).toEqual({ 'https://example.org/low': ['low-score'] })
       const unread = () => call('topics:list').find((t: { id: string }) => t.id === topicId).unreadCount
       expect(unread()).toBe(1)
       expect(call('flags:set', { itemId: original.id, patch: { isRead: true } })).toEqual({ ok: true })

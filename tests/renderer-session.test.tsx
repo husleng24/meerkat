@@ -13,7 +13,7 @@ function edition(topicId = 'a', createdAt = 1): BriefPayload {
   const id = topicId + createdAt
   const url = 'https://example.org/' + id
   return {
-    topicId, createdAt, revision: id, date: '2026-12-17', kind: 'model', model: 'test', urlToId: { [url]: id },
+    topicId, createdAt, revision: id, date: '2026-12-17', kind: 'model', model: 'test', urlToIds: { [url]: [id] },
     markdown: '# 测试简报 · 2026-12-17\n\n## ① 模型与产品发布\n\n- **文章' + id + '** 这是测试正文。[报道](' + url + ')'
   }
 }
@@ -469,7 +469,7 @@ describe('简报页头', () => {
     api.briefLatest.mockResolvedValue({
       ...brief,
       markdown: brief.markdown + ' · [开发者周刊](' + other.url + ')',
-      urlToId: { [main.url]: main.itemId, [other.url]: other.itemId }
+      urlToIds: { [main.url]: [main.itemId], [other.url]: [other.itemId] }
     })
     await render()
     const header = host.querySelector('main header')!
@@ -557,7 +557,7 @@ describe('简报的阅读状态', () => {
   it('历史证据仍能查看和打开原文，失效条目不提供收藏、隐藏、评论或判断入口', async () => {
     const url = 'https://example.org/a1'
     const cited = [{ itemId: 'a1', title: '文章a1', url, urls: [url], sourceName: '旧来源', tier: 1, score: 1, alsoIn: [] }]
-    api.briefLatest.mockResolvedValue({ ...edition(), urlToId: {}, trace: makeTrace({ cited, candidates: 1 }) })
+    api.briefLatest.mockResolvedValue({ ...edition(), urlToIds: {}, trace: makeTrace({ cited, candidates: 1 }) })
     await render()
     const card = host.querySelector('article')!
     expect(card.textContent).toContain('旧来源')

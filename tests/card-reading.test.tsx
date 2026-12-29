@@ -69,7 +69,7 @@ function desktop() {
     sources: { list: async () => [] },
     briefLatest: async () => ({
       topicId: 'ai', createdAt: 1, revision: 'current', date: '2026-12-17', kind: 'model', model: 'test',
-      urlToId: { 'https://example.org/main': 'main', 'https://example.org/second': 'second' },
+      urlToIds: { 'https://example.org/main': ['main'], 'https://example.org/second': ['second'] },
       markdown: article('甲公司', 'main') + ' · [证据](https://example.org/second)'
     }),
     flags: { get: vi.fn(async () => ({ main: { ...flags } })), set }
@@ -91,11 +91,11 @@ describe('卡片标记的最终状态', () => {
     const initial = Promise.withResolvers<{ main: ItemFlagState }>()
     const pending = Promise.withResolvers<{ main: ItemFlagState }>()
     bridge.flags.get.mockReturnValueOnce(initial.promise).mockReturnValueOnce(pending.promise)
-    const { markdown, urlToId } = await bridge.briefLatest()
+    const { markdown, urlToIds } = await bridge.briefLatest()
     const brief = parseBrief(markdown)
     let current: FlagsApi
     function View({ open }: { open: boolean }) {
-      current = useFlags(open ? brief : null, urlToId)
+      current = useFlags(open ? brief : null, urlToIds)
       return null
     }
     const show = (open: boolean) => act(async () => root.render(<View open={open} />))

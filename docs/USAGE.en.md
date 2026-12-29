@@ -115,7 +115,7 @@ These changes are not in the v0.2.2 installers. See the [development build scree
 
 **Read a brief.** When a three-point overview is available, click an arrow to jump to an item or expand a group to choose one. Unmatched lines stay as plain text. Click a headline in the compact list for details and original links. Expanding an item leaves its read status unchanged. Wording can trigger speculation (含推测) or rumor (传闻) labels. Missing evidence gets a separate warning. Check the original even when no warning appears.
 
-**Track in one click.** Expand an item and click 有实质进展再告诉我. If the topic is clear and covers all original sources, Meerkat saves the alert and checks it on the next run. Otherwise, review the topic and coverage before clicking 开始跟踪. With no overlap, switch topics or choose 仅跟踪其他来源 to follow other sources only. The topic needs at least one enabled source. Use 管理跟踪 to adjust alerts. See the [tracking guide](WATCH.md).
+**Track in one click.** Expand an item. If you see 关联报道, choose the report to track, annotate or comment on. Click 有实质进展再告诉我. If the topic is clear and covers all original sources for that report, Meerkat saves the alert and checks it on the next run. Otherwise, review the topic and coverage before clicking 开始跟踪. With no overlap, switch topics or choose 仅跟踪其他来源 to follow other sources only. The topic needs at least one enabled source. Use 管理跟踪 to adjust alerts. See the [tracking guide](WATCH.md).
 
 ### Check history and evidence
 

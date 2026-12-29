@@ -44,7 +44,11 @@ export function storyUpdateKey(update: StoryUpdateInfo): string {
   return JSON.stringify([update.storyId, update.batchId, storyChangeKey(update)])
 }
 
-export type StoryUpdateInfo = Omit<StoryUpdate, 'basis'> & { basisStatus?: 'changed' | 'deleted' | 'unknown' }
+export type StoryUpdateInfo = Omit<StoryUpdate, 'basis'> & {
+  basisStatus?: 'changed' | 'deleted' | 'unknown'
+  /** Present status of a pending release, independent of its immutable evidence and read state. */
+  releaseChange?: 'withdrawn' | 'corrected' | 'unknown'
+}
 export type StoryUpdateId = Pick<StoryUpdate, 'storyId' | 'batchId'> & { changeKey: string }
 export type PendingStoryUpdate = StoryUpdateInfo & StoryUpdateId
 

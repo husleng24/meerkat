@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import type { BriefItem } from '../lib/parseBrief'
-import type { DecisionEditor } from '../lib/useDecisions'
+import type { DecisionEditor, useDecisions } from '../lib/useDecisions'
 import type { readingEvidence } from '../../../app/brief-cards'
 import { replaceLinks } from '../../../app/brief-links'
 import { briefDay } from '../../../app/brief-identity'
@@ -12,8 +13,8 @@ type Evidence = ReturnType<typeof readingEvidence>
 interface Props {
   item: BriefItem
   evidence: Evidence
-  editor?: DecisionEditor
-  tracking?: { topicId: string; itemId: string }
+  decisions?: ReturnType<typeof useDecisions>
+  topicId?: string
   selected: boolean
   /** Undefined until first opened. Collapsing preserves watch drafts and in-flight requests. */
   expanded: boolean | undefined
@@ -25,7 +26,7 @@ interface Props {
   onToggleSave?: () => void
   onToggleHide?: () => void
   onRead?: () => void
-  onComment?: (topicId?: string) => void
+  onComment?: (itemId: string, title: string, topicId: string) => void
   onOpenStory?: (id: string) => void
 }
 
@@ -81,11 +82,30 @@ function Sources({ evidence, onRead }: Pick<Props, 'evidence' | 'onRead'>) {
 }
 
 export function ItemCard({
-  item, evidence, editor, tracking, selected, expanded, saved, hidden, read,
+  item, evidence, decisions, topicId, selected, expanded, saved, hidden, read,
   onSelect, onToggle, onToggleSave, onToggleHide, onRead, onComment, onOpenStory
 }: Props): React.JSX.Element {
+  const { reports, direct, incomplete } = evidence.scope
+  const [chosen, setChosen] = useState('')
+  const report = direct ?? reports.find(r => r.itemId === chosen)
+  const title = !direct && report ? report.label : item.title
+  const editor = report && decisions?.(report.itemId, item.key)
+  const tracking = topicId && report ? { topicId, itemId: report.itemId } : undefined
   const coverage = useWatchCoverage(tracking, 'lazy')
-  const topicId = coverage.selected?.id ?? tracking?.topicId
+  const selectedTopic = coverage.selected?.id ?? tracking?.topicId
+  const picker = !direct && reports.length > 0 && (
+    <label className="flex min-w-0 max-w-full items-center gap-2">
+      <span className="shrink-0">关联报道</span>
+      <select aria-label="关联报道" className="min-w-0 truncate rounded-md border border-rule bg-white px-2 py-1 text-ink"
+        value={report?.itemId ?? ''} onChange={e => {
+          coverage.clear()
+          setChosen(e.target.value)
+        }}>
+        <option value="">选择报道后跟踪、记录判断或评论</option>
+        {reports.map((r, index) => <option key={r.itemId} value={r.itemId}>{index + 1}. {r.label}</option>)}
+      </select>
+    </label>
+  )
 
   if (hidden) {
     return (
@@ -100,8 +120,8 @@ export function ItemCard({
     <article
       id={`item-${item.key}`}
       data-item-id={tracking?.itemId}
-      data-item-title={item.title}
-      data-topic-id={topicId}
+      data-item-title={title}
+      data-topic-id={selectedTopic}
       onClick={onSelect}
       onFocus={onSelect}
       className={`border-l-2 [overflow-wrap:anywhere] ${selected ? 'border-accent bg-accent-soft/35' : 'border-transparent'}`}
@@ -129,6 +149,12 @@ export function ItemCard({
         <div className="px-4 pb-3 text-xs text-ink-2">
           {item.body && <p className="mb-3 text-[14px] leading-[1.75] text-ink">{replaceLinks(item.body, (_, label) => label)}</p>}
           <Sources evidence={evidence} onRead={onRead} />
+          {topicId && incomplete && (
+            <p className="mt-2 text-amber-800">
+              {reports.length ? '部分原文无法跟踪，请从已匹配的报道中选择。' : '无法确定对应的本地报道，暂时无法跟踪。'}
+            </p>
+          )}
+          {editor?.draft && !direct && <p className="mt-2">关联报道 · {title}</p>}
           {editor && (
             <div className="mt-3 flex flex-wrap items-start justify-between gap-2 border-t border-rule pt-2.5 leading-5">
               <Judgment editor={editor} />
@@ -137,18 +163,19 @@ export function ItemCard({
         </div>
       )}
       <div hidden={!expanded || !!editor?.draft} className="px-4 pb-3 text-xs text-ink-2">
-        {tracking && expanded !== undefined && (
+        {expanded !== undefined && (tracking ? (
           <WatchControl
             key={JSON.stringify([tracking.topicId, tracking.itemId])}
             target={tracking}
             coverage={coverage}
+            reportPicker={picker}
             judgment={editor?.decision?.note}
             onOpenStory={onOpenStory}
           />
-        )}
+        ) : picker)}
         {expanded && (
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-            {onComment && <button onClick={() => onComment(topicId)} title="评论 · @agent 整理时间线" className="hover:text-accent">评论</button>}
+            {onComment && tracking && selectedTopic && <button onClick={() => onComment(tracking.itemId, title, selectedTopic)} title="评论 · @agent 整理时间线" className="hover:text-accent">评论</button>}
             {onToggleSave && <button title={saved ? "取消收藏" : "收藏 (s)"} onClick={onToggleSave} className="hover:text-accent">{saved ? '取消收藏' : '收藏'}</button>}
             {onToggleHide && <button title="隐藏 (h)" onClick={onToggleHide} className="hover:text-accent">隐藏</button>}
             {read && <span className="ml-auto">已读</span>}

@@ -12,6 +12,8 @@ export interface StoryBatch {
   /** Batch start identifies replays. Observation time controls eligibility. */
   now: number
   observedAt?: number
+  /** A shared scan can advance independently of this topic's watches, even with zero releases. */
+  releaseScanCommitted?: boolean
   itemIds: string[]
   sourceStats?: { sourceId?: string; name: string; ok: boolean; note?: string }[]
 }

@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ParsedBrief } from './parseBrief'
 import type { BriefTracePayload, ItemFlagState } from './ipc-types'
-import { resolveItemIds } from './itemIds'
+import { resolveItemIds, type ReportIds } from '../../../app/brief-cards'
 
 export type { ItemFlagState }
 
@@ -34,13 +34,13 @@ function changes(saved: ItemFlagState, edits: Partial<ItemFlagState>) {
 
 export function useFlags(
   brief: ParsedBrief | null,
-  urlToId: Record<string, string>,
+  urlToIds: ReportIds,
   trace?: BriefTracePayload,
   onReadChange?: () => void
 ): FlagsApi {
   const [state, setState] = useState<Record<string, { flags: ItemFlagState; failed: boolean }>>({})
   const entries = useRef(new Map<string, Entry>())
-  const idByKey = useMemo(() => resolveItemIds(brief, urlToId, trace), [brief, urlToId, trace])
+  const idByKey = useMemo(() => resolveItemIds(brief, urlToIds, trace), [brief, urlToIds, trace])
   const idOf = useCallback((key: string) => idByKey.get(key), [idByKey])
 
   const publish = (ids: string[], failed = false) => {

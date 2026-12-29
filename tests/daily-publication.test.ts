@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { fetchSource } from '../src/adapters/sources'
 import { parseBriefTrace } from '../src/app/brief-trace'
 import { markOnboardingComplete } from '../src/app/onboarding'
 import { resolveSelectionPolicy } from '../src/app/selection-policy'
+import { previewProduct, startProduct } from '../src/app/product-watch'
+import { listStoryProgress, topicProgress } from '../src/app/story-progress'
 import { startWatch } from '../src/app/story-tracking'
 import { applyImport, parsePack } from '../src/app/source-pack'
 import { collectReusableItems, recomposeDaily, runDaily, type DailyDeps } from '../src/main/daily'
@@ -23,8 +25,12 @@ function readTrace(json?: string) {
 }
 
 const showNotification = vi.hoisted(() => vi.fn())
+const send = vi.hoisted(() => vi.fn())
 vi.mock('electron', () => ({
-  BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
+  BrowserWindow: {
+    getAllWindows: () => [{ isDestroyed: () => false, webContents: { send } }],
+    getFocusedWindow: () => null
+  },
   Notification: class {
     static isSupported() { return true }
     constructor(private options: { body: string }) {}
@@ -81,7 +87,68 @@ function setup(count: number, research = false, failures = 0) {
   }
 }
 
+function trackedProduct() {
+  const store = createMemoryStore()
+  onTestFinished(() => {
+    send.mockReset()
+    store.close()
+  })
+  const target = { topicId: 'ai', productId: 'claude-code' } as const
+  const { token } = previewProduct(store, target, now)
+  const started = startProduct(store, { ...target, token }, now)
+  if (!started.ok) throw new Error(started.error)
+  showNotification.mockClear()
+  send.mockClear()
+  return { store, storyId: started.storyId }
+}
+
 describe('从采集到交付', () => {
+  it('无跟踪的主题推进共享扫描后，已打开的首页立即显示缺口，只有原主题核实后才提醒', async () => {
+    const { store, storyId } = trackedProduct()
+    store.topics.upsert({ ...store.topics.get('ai')!, id: 'other', name: '另一主题' })
+    store.topics.setSources('other', store.topics.sourceIds('ai'))
+    const run = (topicId: string, offset: number) => runDaily(store, local, { topicId, now: now + offset })
+    const release = {
+      releaseId: '1', tag: 'v2.0.1', phase: 'stable', publishedAt: now + 2, revisedAt: now + 2,
+      title: 'v2.0.1', summary: 'Official notes', url: 'https://github.com/anthropics/claude-code/releases/tag/v2.0.1'
+    } as const
+    vi.mocked(fetchSource)
+      .mockResolvedValueOnce({ ok: true, ms: 1, items: [], releaseScan: { records: [] } })
+      .mockResolvedValue({ ok: true, ms: 1, items: [], releaseScan: { records: [release] } })
+    // The open window reads again only when the main process invalidates its story list.
+    const summaries: string[] = []
+    send.mockImplementation(channel => {
+      if (channel === 'stories:updated') summaries.push(topicProgress(listStoryProgress(store), 'ai').summary)
+    })
+    await run('ai', 1)
+    expect(summaries).toEqual(['1 项已检查 · 暂无待看进展'])
+    await run('other', 3)
+    expect(summaries.at(-1)).toBe('1 项检查不完整')
+    expect(store.stories.get(storyId)?.check?.verifiedAt).toBe(now + 1)
+    expect(store.stories.pendingPage(storyId, 0)).toEqual([])
+    expect(showNotification).not.toHaveBeenCalled()
+    await run('other', 2)
+    expect(send.mock.calls).toEqual([['stories:updated'], ['stories:updated']])
+    await run('ai', 4)
+    expect(summaries.at(-1)).toBe('1 条进展待看 · 1 项已检查')
+    expect(showNotification).toHaveBeenCalledOnce()
+  })
+
+  it('共享发布扫描只收到缺口并且跟踪读取失败时，仍刷新已提交的检查状态', async () => {
+    const { store, storyId } = trackedProduct()
+    vi.mocked(fetchSource).mockResolvedValueOnce({
+      ok: true, ms: 1, items: [], releaseScan: { records: [], historyWarning: 'HTTP 503' }
+    })
+    const onSourcesUpdated = () => {
+      vi.spyOn(store.stories, 'list').mockImplementationOnce(() => { throw new Error('跟踪暂不可读') })
+    }
+    await runDaily(store, { ...local, onSourcesUpdated }, { topicId: 'ai', now: now + 1 })
+    expect(store.stories.releaseStatus('claude-code')?.historyWarning).toBe('HTTP 503')
+    expect(store.stories.get(storyId)?.check).toBeUndefined()
+    expect(send.mock.calls).toEqual([['stories:updated']])
+    expect(showNotification).not.toHaveBeenCalled()
+  })
+
   it.each([true, false])('评论写入失败后原批至多重试一次，独立跟踪照常送达 · 是否恢复 %s', async (recover) => {
     const { store, run } = setup(0)
     const query = 'Orbit 计划支持自托管 SAML 登录'

@@ -243,6 +243,15 @@ async function readAndWatch({ page, btn, capture, resize }) {
   await article.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await capture('reading-small')
   await resize(1160, 825)
+  const reports = article.getByRole('combobox', { name: '关联报道' })
+  assert.equal(await reports.inputValue(), '')
+  assert.equal(await btn('有实质进展再告诉我', article).count(), 0)
+  assert.equal(await reports.locator('option').count(), 4)
+  const official = reports.locator('option').filter({ hasText: 'Mistral ·' })
+  const itemId = await official.getAttribute('value')
+  await reports.selectOption(itemId)
+  assert.equal(await article.getAttribute('data-item-id'), itemId)
+  await capture('report-selected')
   await article.getByText('记下我的判断', { exact: false }).click()
   const note = '先核对许可证是否允许商业使用。'
   await article.locator('textarea').fill(note)
@@ -254,6 +263,12 @@ async function readAndWatch({ page, btn, capture, resize }) {
   await article.getByText(note, { exact: true }).waitFor()
   await btn('有实质进展再告诉我', article).click()
   await btn('管理跟踪', article).waitFor()
+  const target = await page.evaluate(async id => {
+    const stories = await window.meerkat.stories.list()
+    return stories.find(s => s.itemId === id)
+  }, itemId)
+  assert.equal(target?.judgment, note)
+  assert.deepEqual(target?.members.map(member => member.itemId), [itemId])
   await btn('管理跟踪', article).click()
   await page
     .getByText(/等待首次检查/)
