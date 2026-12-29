@@ -77,12 +77,11 @@ export async function runDaily(store: Store, deps: DailyDeps, opts: RunOptions):
   const topic = store.topics.get(opts.topicId)
   if (!topic) throw new Error(`主题不存在：${opts.topicId}`)
   const policy = resolveSelectionPolicy(topic.selectionPolicy)
-  const sourceIds = store.topics.sourceIds(topic.id)
   const collect = await runCollect(
     { store, fetchSource, clock: opts.now === undefined ? Date.now : () => now },
     {
       now,
-      sourceIds,
+      topic,
       ...COLLECT_DEFAULTS,
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),

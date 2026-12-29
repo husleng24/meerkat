@@ -56,6 +56,8 @@ type PublicationInput = BriefCoverage & {
 }
 
 export interface Publication extends BriefStatus {
+  /** Retention details without the collection status, including any unbriefed titles. */
+  retainedReason?: string
   /** Present only when this run wrote an edition, including a local preview. */
   briefKind?: BriefKind
   save: SaveDecision
@@ -106,8 +108,9 @@ function coverageNotice(input: PublicationInput) {
 }
 
 function retained(input: PublicationInput, save: SaveDecision, titles: string[] = []): Publication {
-  const notice = [coverageNotice(input), save.detail, ...titles].filter(Boolean).join(' · ')
-  return { save, noChange: false, markedBriefed: 0, notice }
+  const retainedReason = [save.detail, ...titles].join(' · ')
+  const notice = [coverageNotice(input), retainedReason].filter(Boolean).join(' · ')
+  return { save, noChange: false, markedBriefed: 0, retainedReason, notice }
 }
 
 function publishBrief(store: Store, input: PublicationInput, draft: BriefOutcome, save: SaveDecision): Publication {

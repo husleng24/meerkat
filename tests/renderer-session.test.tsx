@@ -20,6 +20,7 @@ function edition(topicId = 'a', createdAt = 1): BriefPayload {
 
 function desktop() {
   const listeners = new Set<() => void>()
+  const sourceListeners = new Set<() => void>()
   return {
     topics: {
       sourceIds: async () => [],
@@ -27,7 +28,14 @@ function desktop() {
         id, name: '主题' + id, domainId: 'ai', enabled: true, sourceCount: 1, hasBrief: true, todayCount: 1, unreadCount: 1
       }))
     },
-    sources: { list: vi.fn(async () => []) },
+    sources: {
+      list: vi.fn(async () => []),
+      onUpdated: (cb: () => void) => {
+        sourceListeners.add(cb)
+        return () => sourceListeners.delete(cb)
+      }
+    },
+    emitSourcesUpdated: () => sourceListeners.forEach(cb => cb()),
     briefLatest: vi.fn(async (topicId?: string) => edition(topicId)),
     onBriefUpdated: (cb: () => void) => {
       listeners.add(cb)
@@ -436,6 +444,107 @@ describe('简报的期次与类型', () => {
 })
 
 describe('简报页头', () => {
+  function watchFixture(withGap = false) {
+    const at = Date.parse('2026-12-17T08:00Z')
+    vi.spyOn(Date, 'now').mockReturnValue(at)
+    let gap = withGap
+    let notify: () => void
+    Object.assign(api, { stories: {
+      needsReview: async () => [],
+      list: async () => [{
+        id: 'track', topicId: 'a', title: '编辑器正式发布', status: 'active', watch: { mode: 'progress' },
+        check: { at, verifiedAt: at, covered: 1, total: 1, outcome: 'unchanged', basis: { ruleRevision: 1 } },
+        pendingCount: 0, pending: [], coverageWarning: gap ? '官方记录尚未查全' : undefined
+      }],
+      onUpdated: (cb: () => void) => { notify = cb }
+    } })
+    return async (next: boolean) => act(async () => { gap = next; notify() })
+  }
+
+  it('检查详情随主题保留，简报换版和检查状态变化都保留展开与焦点', async () => {
+    const changeGap = watchFixture()
+    await render()
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="检查详情"]')!
+    button.focus()
+    await click('检查详情')
+    for (const change of [
+      async () => {
+        api.briefLatest.mockImplementation(async (id) => edition(id, 2))
+        await act(async () => api.emitBriefUpdated())
+      },
+      () => changeGap(true), () => changeGap(false)
+    ]) {
+      await change()
+      expect(host.textContent).toContain('文章a2')
+      expect(document.activeElement).toBe(button)
+      expect(button.getAttribute('aria-expanded')).toBe('true')
+    }
+    await click('主题b')
+    await click('主题a')
+    expect(host.querySelector('button[aria-label="检查详情"]')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it.each(['model', 'incomplete', 'no-change'] as const)('有跟踪缺口时 %s 只提供一个直接可见的重新检查入口', async kind => {
+    watchFixture(true)
+    const runNow = vi.fn(async () => ({ ok: true }))
+    Object.assign(api, { runNow })
+    api.briefLatest.mockResolvedValue({ ...edition(), kind, trace: makeTrace({ kind, sourceCount: 4, failedSources: 1 }) })
+    await render()
+    const retries = () => [...host.querySelectorAll('main button')].filter(el =>
+      !el.closest('[hidden]') && ['重新检查', '重新采集本主题', '更新'].includes(el.textContent!))
+    expect(retries().map(b => b.textContent)).toEqual(['重新检查'])
+    await click('检查详情')
+    if (kind === 'model') await click('简报详情与操作')
+    expect(retries()).toHaveLength(1)
+    await click('重新检查')
+    expect(runNow.mock.calls).toEqual([['a']])
+  })
+
+  it('从未成稿的主题可直接重查跟踪缺口，不能取消另一个主题的采集', async () => {
+    watchFixture(true)
+    Object.assign(api, { briefLatest: async () => null, runStatus: async () => ({ running: true, topicId: 'b' }) })
+    await render()
+    const main = host.querySelector('main')!
+    expect(main.textContent).toContain('还没有简报')
+    expect(main.textContent).not.toMatch(/取消|正在采集|检查中/)
+    const check = [...main.querySelectorAll('button')].find(button => button.textContent === '重新检查')
+    expect(check?.disabled).toBe(true)
+    await click('主题b')
+    expect(main.textContent).toContain('正在采集')
+    expect(main.textContent).toContain('取消')
+  })
+
+  it.each([0, 2])('同日保留旧稿时分别表达本期缺口与新采集的 %i 个失败', async failedSources => {
+    vi.spyOn(Date, 'now').mockReturnValue(110)
+    const latestCollection = { startedAt: 101, finishedAt: 105, sourceCount: 49, failedSources }
+    const trace = makeTrace({ kind: 'model', sourceCount: 49, failedSources: 11, notice: '覆盖不全，共 49 个源，11 个信息源抓取失败' })
+    const kept = { ...edition(), trace }
+    api.briefLatest.mockResolvedValue(kept)
+    Object.assign(api, { runNow: async () => {
+      api.briefLatest.mockResolvedValue({ ...kept, latestCollection })
+      api.emitSourcesUpdated()
+      return { ok: true, keptExisting: true, nSources: 49, nOk: 49 - failedSources,
+        retainedReason: '已保留当天已有的简报', notice: '覆盖情况汇总 · 已保留当天已有的简报' }
+    } })
+    await render()
+    await click('重新检查')
+    const main = host.querySelector('main')!
+    expect(main.textContent).toContain('本期成稿时 11 个信息源抓取失败')
+    expect(main.textContent).toContain(failedSources ? '最近采集 2/49 失败' : '最近采集 49/49 成功')
+    expect(main.textContent).toContain('已保留当天已有的简报')
+    expect(main.textContent).not.toContain('覆盖情况汇总')
+    expect(main.querySelector('[role="alert"]')).toBeNull()
+    expect(main.textContent?.includes('重新检查')).toBe(!!failedSources)
+    await click('简报详情与操作')
+    api.briefLatest.mockResolvedValue({ ...kept, latestCollection: {
+      startedAt: 120, finishedAt: 122, sourceCount: 49, failedSources: 49
+    } })
+    await act(async () => api.emitSourcesUpdated())
+    expect(main.textContent).not.toContain('已保留当天已有的简报')
+    expect(main.textContent).toContain('最近采集 49/49 失败')
+    expect(main.textContent).toContain('手机阅读')
+  })
+
   function shortBrief(fields: Partial<BriefTracePayload> = {}): BriefPayload {
     const url = 'https://example.org/a1'
     const cited = [{ itemId: 'a1', title: '社区新闻', url, urls: [url], sourceName: 'ROS Discourse', tier: 3, score: 1, alsoIn: [] }]
@@ -459,6 +568,27 @@ describe('简报页头', () => {
     await click('简报详情与操作')
     expect(header.textContent).toContain('主题a')
     expect(header.textContent?.match(/近 48 小时/g)).toHaveLength(1)
+  })
+
+  it('直接打开证据缺口只展示来源，关闭时回到原有按钮', async () => {
+    api.briefLatest.mockResolvedValue(shortBrief())
+    await render()
+    const risk = host.querySelector<HTMLButtonElement>('button[aria-label="仅来自 ROS Discourse，来源与引用"]')!
+    const more = host.querySelector('button[aria-label="简报详情与操作"]')!
+    await click('仅来自 ROS Discourse')
+    expect(host.textContent).toContain('每句引用明细')
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    expect(host.textContent).not.toContain('手机阅读')
+    await click('仅来自 ROS Discourse')
+    expect(host.textContent).not.toMatch(/每句引用明细|手机阅读/)
+    await click('仅来自 ROS Discourse')
+    const semantic = [...host.querySelectorAll('button')].find(el => el.textContent === '语义核对（模型）')!
+    await act(async () => {
+      semantic.focus()
+      semantic.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.activeElement).toBe(risk)
+    expect(host.textContent).not.toMatch(/每句引用明细|手机阅读/)
   })
 
   it('调整窗口宽度时已展开的来源与引用保持打开', async () => {
@@ -491,10 +621,12 @@ describe('简报页头', () => {
     const more = header.querySelector<HTMLButtonElement>('button[aria-label="简报详情与操作"]')!
     expect(more.getAttribute('aria-expanded')).toBe('false')
     expect(header.textContent).toContain('11 个信息源抓取失败')
-    expect(header.textContent).not.toMatch(/精选|近 48 小时|来源与引用|手机阅读|重新检查/)
+    expect(header.textContent).not.toMatch(/精选|近 48 小时|来源与引用|手机阅读/)
+    expect(header.textContent?.match(/重新检查/g)).toHaveLength(1)
     await click('简报详情与操作')
     expect(more.getAttribute('aria-expanded')).toBe('true')
     expect(header.textContent).toContain('精选 2 条')
+    expect(header.textContent?.match(/重新检查/g)).toHaveLength(1)
     expect(header.textContent).not.toMatch(/模型整理|38 个信息源|引用 2 个来源/)
     expect(header.querySelector('[role="status"]')?.textContent).toContain('49 个信息源中有 11 个抓取失败')
     expect([...header.querySelectorAll('button')].map(b => b.textContent)).not.toContain('更新')
@@ -508,6 +640,12 @@ describe('简报页头', () => {
     const source = header.querySelector<HTMLButtonElement>('button[aria-label="来源与引用"]')!
     await act(async () => {
       source.focus()
+      source.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(source.getAttribute('aria-expanded')).toBe('false')
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(source)
+    await act(async () => {
       source.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(more.getAttribute('aria-expanded')).toBe('false')
@@ -577,7 +715,7 @@ describe('简报页头', () => {
     expect(header.textContent).toContain('引用 3 个来源 · ROS Discourse 100%')
   })
 
-  it('精选条数和证据缺口保持可见，采集源数可展开核对', async () => {
+  it('证据缺口直达来源，精选条数只在简报详情展示', async () => {
     const { markdown, trace, ...brief } = shortBrief()
     api.briefLatest.mockResolvedValue({
       ...brief, kind: 'model', model: 'test',
@@ -590,8 +728,10 @@ describe('简报页头', () => {
     expect(header.textContent).not.toContain('46 个信息源')
     expect(header.querySelector('button[aria-label="2 条缺少来源证据，来源与引用"]')?.textContent).toBe('2 条缺少来源证据')
     await click('2 条缺少来源证据')
-    expect(header.textContent).toContain('精选 3 条')
     expect(header.textContent).toContain('46 个信息源')
+    expect(header.textContent).not.toContain('精选 3 条')
+    await click('简报详情与操作')
+    expect(header.textContent).toContain('精选 3 条')
   })
 
   it('简讯部分抓取失败时保留独立提醒与重试入口，条数只显示一次', async () => {
@@ -605,7 +745,7 @@ describe('简报页头', () => {
     await click('简报详情与操作')
     const warning = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('覆盖不全'))
     expect(warning?.textContent).toContain('2 个抓取失败')
-    expect(warning?.textContent).toContain('重新检查')
+    expect(host.querySelector('main header')?.textContent?.match(/重新检查/g)).toHaveLength(1)
     expect(host.textContent).not.toContain('与上期对比')
   })
 
@@ -855,12 +995,17 @@ describe('简报的阅读状态', () => {
     expect(editor()).toBeNull()
   })
 
-  it('采集结束时已切换主题，保留旧稿的提示不会出现在新主题', async () => {
+  it('采集状态和结果只属于发起的主题，切回时恢复进行中的状态', async () => {
     const pending = Promise.withResolvers<{ ok: boolean; keptExisting: boolean; notice: string }>()
     Object.assign(api, { runNow: () => pending.promise })
     await render()
     await click('简报详情与操作')
     await click('更新')
+    expect(host.textContent).toContain('更新中')
+    await click('主题b')
+    expect(host.textContent).not.toMatch(/更新中|检查中|正在采集/)
+    await click('主题a')
+    expect(host.textContent).toContain('更新中')
     await click('主题b')
     await act(async () => pending.resolve({ ok: true, keptExisting: true, notice: '保留主题甲的简报' }))
     expect(host.textContent).toContain('文章b1')

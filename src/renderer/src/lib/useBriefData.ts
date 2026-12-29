@@ -24,6 +24,7 @@ export interface BriefData {
   kind: BriefPayload['kind'] | undefined
   /** 这期引用的条目证据；旧简报没有 */
   trace: BriefPayload['trace']
+  latestCollection: BriefPayload['latestCollection']
   /** 与上一期的对比；首期或没有上一期时为 null */
   comparison: BriefComparison | null
   /** 上一期的日期，界面上写作「和 10-28 比」 */
@@ -72,9 +73,11 @@ export function useBriefData(date?: string | null, topicId?: string): BriefData 
   // 定时任务跑完后主进程会推事件，这里订阅一次
   useEffect(() => {
     const api = window.meerkat
-    if (!api?.onBriefUpdated) return
-    return api.onBriefUpdated(reload)
-  }, [reload])
+    const stopBrief = api?.onBriefUpdated?.(reload)
+    // A collection can finish even when no new edition is published.
+    const stopCollection = date ? undefined : api?.sources?.onUpdated?.(reload)
+    return () => { stopBrief?.(); stopCollection?.() }
+  }, [date, reload])
 
   const current = result && result.topicId === topicId && result.date === date ? result : null
   const payload = current?.payload
@@ -100,6 +103,7 @@ export function useBriefData(date?: string | null, topicId?: string): BriefData 
     origin: preview ? 'sample' : 'ipc',
     urlToIds: payload?.urlToIds ?? emptyIds,
     trace: payload?.trace,
+    latestCollection: date ? undefined : payload?.latestCollection,
     comparison,
     previousDate: previous?.date ?? '',
     reload

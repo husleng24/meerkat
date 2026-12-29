@@ -1,6 +1,9 @@
-import { expect, it } from 'vitest'
-import { createMemoryStore } from '../src/adapters/store-sqlite/store'
-import { COLLECT_DEFAULTS, runCollect } from '../src/app/run-collect'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { createMemoryStore, createStore } from '../src/adapters/store-sqlite/store'
+import { COLLECT_DEFAULTS, latestCollection, runCollect } from '../src/app/run-collect'
 import { RunCancelledError } from '../src/app/run-cancel'
 import { validateSource } from '../src/app/source-edit'
 import { applyImport, buildPack, parsePack } from '../src/app/source-pack'
@@ -13,6 +16,60 @@ const source: Source = {
 }
 const success: FetchResult = { ok: true, items: [{ title: '原订阅文章', url: 'https://example.org/1' }], ms: 1 }
 const options = { ...COLLECT_DEFAULTS, now: 1_766_000_000_000 }
+
+it('最近采集只归属发起主题，重启后保留，删除主题后清除', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'meerkat-coverage-'))
+  const file = join(dir, 'test.db')
+  let store = createStore(file)
+  onTestFinished(() => {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const topic = store.topics.get('ai')!
+  const other = { ...topic, id: 'other', name: '同源主题' }
+  store.topics.upsert(other)
+  store.sources.upsert(source)
+  for (const id of [topic.id, other.id]) store.topics.setSources(id, [source.id])
+  const clock = () => options.now + 5
+  await runCollect({ store, clock, fetchSource: async () => success }, { ...options, topic })
+  store.close()
+  store = createStore(file)
+  const snapshot = { startedAt: options.now, finishedAt: clock(), sourceCount: 1, failedSources: 0 }
+  expect(latestCollection(store, topic.id)).toEqual(snapshot)
+  expect(latestCollection(store, other.id)).toBeUndefined()
+  const failed = async () => ({ ok: false, error: '超时', ms: 0 } as const)
+  await runCollect({ store, clock, fetchSource: failed }, { ...options, now: options.now + 1 })
+  expect(latestCollection(store, topic.id)).toEqual(snapshot)
+  const pending = runCollect({ store, clock, fetchSource: failed }, { ...options, topic, now: options.now + 2 })
+  store.topics.remove(topic.id)
+  expect(latestCollection(store, topic.id)).toBeUndefined()
+  store.topics.upsert({ ...topic, createdAt: topic.createdAt + 1 })
+  await pending
+  expect(latestCollection(store, topic.id)).toBeUndefined()
+})
+
+it('过迟的批次、取消及无来源都不会覆盖已完成检查', async () => {
+  const store = createMemoryStore()
+  onTestFinished(() => store.close())
+  const topic = store.topics.get('ai')!
+  store.sources.upsert(source)
+  store.topics.setSources(topic.id, [source.id])
+  const slow = Promise.withResolvers<FetchResult>()
+  const deps = { store, clock: () => options.now + 10, fetchSource: async () => success }
+  const pending = runCollect({ ...deps, fetchSource: () => slow.promise }, { ...options, topic })
+  await runCollect(deps, { ...options, topic, now: options.now + 1 })
+  slow.resolve({ ok: false, error: '迟到', ms: 1 })
+  await pending
+  const snapshot = { startedAt: options.now + 1, finishedAt: deps.clock(), sourceCount: 1, failedSources: 0 }
+  expect(latestCollection(store, topic.id)).toEqual(snapshot)
+  const controller = new AbortController()
+  await expect(runCollect(deps, {
+    ...options, topic, now: options.now + 2, signal: controller.signal, onProgress: () => controller.abort()
+  })).rejects.toThrow(RunCancelledError)
+  store.topics.setSources(topic.id, [])
+  await runCollect(deps, { ...options, topic, now: options.now + 3 })
+  expect(latestCollection(store, topic.id)).toEqual(snapshot)
+})
 
 it.each([success, { ok: false, error: '旧地址失败', ms: 1 } as const])(
   '采集期间改址后，旧响应不写入素材或健康度（成功 $ok）',

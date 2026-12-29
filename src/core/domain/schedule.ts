@@ -7,3 +7,8 @@ export function lastRunKey(topicId?: string): string {
 export function skippedSlotKey(topicId: string): string {
   return `schedule.skippedSlot.${topicId}`
 }
+
+/** A completed collection is independent of the scheduler's last attempted run. */
+export function latestCollectionKey(topicId: string): string {
+  return `collection.latest.${topicId}`
+}

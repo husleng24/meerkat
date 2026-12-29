@@ -80,8 +80,13 @@ function desktop() {
 
 async function key(...keys: string[]) {
   await act(async () => {
-    for (const key of keys) window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+    for (const key of keys) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   })
+}
+
+async function focusFirstCard() {
+  await act(async () => root.render(<App />))
+  await act(async () => host.querySelector<HTMLButtonElement>('article h3 button')!.focus())
 }
 
 describe('卡片标记的最终状态', () => {
@@ -122,7 +127,7 @@ describe('卡片标记的最终状态', () => {
     const { bridge, flags, first } = desktop()
     flags.isSaved = true
     bridge.flags.get.mockRejectedValueOnce(new Error('暂时无法读取'))
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     expect(host.textContent).toContain('未能同步')
     await key('m')
     await act(async () => first.resolve({ ok: true }))
@@ -146,6 +151,7 @@ describe('卡片标记的最终状态', () => {
     await click('与上期对比')
     expect(host.textContent).toContain('再次提及 1')
     await click('重复提到的第二张')
+    expect(document.activeElement?.id).toBe('card-s0-i1')
     await key('s')
     await act(async () => first.resolve({ ok: true }))
     expect(bridge.flags.set).toHaveBeenCalledWith('second', { isSaved: true })
@@ -153,7 +159,7 @@ describe('卡片标记的最终状态', () => {
 
   it('快速收藏又取消，延迟返回后只补写一次取消操作', async () => {
     const { flags, first, bridge } = desktop()
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     await key('s')
     await key('s')
     await act(async () => first.resolve({ ok: true }))
@@ -166,7 +172,7 @@ describe('卡片标记的最终状态', () => {
     flags.isSaved = true
     const pending = Promise.withResolvers<{ main: ItemFlagState }>()
     bridge.flags.get.mockReturnValue(pending.promise)
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     await key('m')
     expect(bridge.flags.set).not.toHaveBeenCalled()
     await act(async () => pending.resolve({ main: { ...flags } }))
@@ -177,7 +183,7 @@ describe('卡片标记的最终状态', () => {
 
   it('首个保存仍在进行时取消收藏并标为已读，保存完成后侧栏和重载都显示最后选择', async () => {
     const { flags, first, bridge } = desktop()
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     expect(host.querySelector('[aria-label="1 条未读"]')).not.toBeNull()
     await key('s')
     await key('s')
@@ -193,7 +199,7 @@ describe('卡片标记的最终状态', () => {
 
   it('同一帧的连续操作以最新意图为准，中间状态不必反复写入', async () => {
     const { flags, first, bridge } = desktop()
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     await key('s', 'm', 's', 's')
     await act(async () => first.resolve({ ok: true }))
     expect(flags).toMatchObject({ isSaved: true, isRead: true })
@@ -202,7 +208,7 @@ describe('卡片标记的最终状态', () => {
 
   it.each([false, true])('写入失败时回滚并说明失败（异常 %s）', async (reject) => {
     const { first } = desktop()
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     await key('s')
     await act(async () => reject ? first.reject(new Error('写入失败')) : first.resolve({ ok: false, error: '写入失败' }))
     expect(host.textContent).toContain('收藏 0')
@@ -211,7 +217,7 @@ describe('卡片标记的最终状态', () => {
 
   it('旧写入失败也要继续提交用户之后选择的状态', async () => {
     const { flags, first } = desktop()
-    await act(async () => root.render(<App />))
+    await focusFirstCard()
     await key('s')
     await key('m')
     await act(async () => first.resolve({ ok: false, error: '写入失败' }))

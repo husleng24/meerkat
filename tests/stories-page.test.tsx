@@ -64,7 +64,7 @@ describe('跟踪总览', () => {
     evidence: { itemId: 'entry', title: '离线编辑正式发布', summary: '', url: 'https://example.org', sourceName: '公告' }
   }
   const today = (rows: StoryPayload[]) => <TodayTracking progress={topicProgress(rows, 'ai')}
-    refreshing={false} onOpen={vi.fn()} onSources={vi.fn()} onManage={vi.fn()} onRefresh={vi.fn()} />
+    onOpen={vi.fn()} onSources={vi.fn()} onManage={vi.fn()} />
 
   it('只有即时跟踪全部查完且无待看进展时才提供精简摘要', () => {
     const checked = story({ id: 'checked', watch, check })

@@ -516,6 +516,14 @@ export interface RunRecord {
   errorsJson?: string
 }
 
+/** Latest completed collection for a topic, independent of the published edition. */
+export interface CollectionCoverage {
+  startedAt: number
+  finishedAt: number
+  sourceCount: number
+  failedSources: number
+}
+
 /** 条目的人工状态；用标志位而不是互斥状态，因为一条可以既已读又收藏 */
 export interface ItemFlags {
   itemId: string

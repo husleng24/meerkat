@@ -3,7 +3,7 @@ import { recheckStore } from './rechecks'
 import { deliveryStore } from './deliveries'
 import type { DB } from './db'
 import { openDatabase, schemaVersion } from './db'
-import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
+import { lastRunKey, latestCollectionKey, skippedSlotKey } from '../../core/domain/schedule'
 import { entityMatcher } from '../../core/domain/entity'
 import { withoutEstimatedDate } from '../../core/pipeline/dates'
 import type { ReleaseStatus, ReviewedDecision, StorySummary } from '../../core/ports/store'
@@ -970,7 +970,7 @@ class SqliteTopicStore implements TopicStore {
       // 旧表未通过外键关联主题，显式清除。会话、跟踪和条目关联由外键级联删除。
       this.db.prepare('DELETE FROM briefs WHERE topic_id = ?').run(id)
       this.db.prepare('DELETE FROM prompt_evaluations WHERE topic_id = ?').run(id)
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?)').run(lastRunKey(id), skippedSlotKey(id))
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?)').run(lastRunKey(id), skippedSlotKey(id), latestCollectionKey(id))
       this.db.prepare('DELETE FROM topics WHERE id = ?').run(id)
     })()
   }

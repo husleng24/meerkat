@@ -1,5 +1,7 @@
 import { EMPTY_BRIEF_HEADING, INCOMPLETE_BRIEF_HEADING } from '../../../app/no-change'
 import type { BriefData } from '../lib/useBriefData'
+import type { TopicRefresh } from '../lib/useTopicRefresh'
+import { LatestCollection } from './CollectionStatus'
 
 interface Props {
   date: string
@@ -7,8 +9,8 @@ interface Props {
   period: BriefData['period']
   topicName?: string
   trace: BriefData['trace']
-  onRefresh?: () => void
-  refreshing?: boolean
+  refresh?: TopicRefresh
+  latestCollection?: BriefData['latestCollection']
   onOpenSources?: () => void
 }
 
@@ -18,8 +20,8 @@ export function NoChangeView({
   period,
   topicName,
   trace,
-  onRefresh,
-  refreshing = false,
+  refresh,
+  latestCollection,
   onOpenSources
 }: Props): React.JSX.Element {
   const historical = period === 'history'
@@ -33,7 +35,7 @@ export function NoChangeView({
     ? '跟踪进展单独记录，可在「跟踪」查看。'
     : '这期简报没有留存完整的来源统计。'
   return (
-    <div className="mx-auto max-w-[780px] px-9 py-5">
+    <div className="mx-auto max-w-[780px] px-9 pb-5 max-[760px]:px-[22px]">
       <section className="card px-6 py-5">
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium tabular-nums text-ink-3">
           {topicName && <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">{topicName}</span>}
@@ -45,10 +47,11 @@ export function NoChangeView({
         {historical && <p className="mt-2 font-medium text-ink">{heading}</p>}
         <p className="mt-2 text-[13px] leading-6 text-ink-2">
           {incomplete
-            ? coverage + (onRefresh ? '请检查来源后重试。' : '')
+            ? coverage + (refresh && latestCollection?.failedSources !== 0 ? '请检查来源后重试。' : '')
             : summary}
         </p>
 
+        {latestCollection && <div className="mt-2 text-[12px]"><LatestCollection collection={latestCollection} /></div>}
         <dl className="mt-4 grid grid-cols-3 gap-3 border-t border-cream pt-3 text-[12px]">
           <div>
             <dt className="text-ink-3">信息源</dt>
@@ -64,15 +67,16 @@ export function NoChangeView({
           </div>
         </dl>
 
-        {(onRefresh || onOpenSources) && (
+        {(refresh || onOpenSources) && (
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            {onRefresh && (
+            {refresh && (
               <button
-                onClick={onRefresh}
-                disabled={refreshing}
+                onClick={refresh.start}
+                disabled={refresh.state !== 'idle'}
+                title={refresh.state === 'blocked' ? '请等待当前任务完成' : undefined}
                 className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                {refreshing ? '检查中…' : '重新检查'}
+                {refresh.state === 'running' ? '检查中…' : '重新检查'}
               </button>
             )}
             {onOpenSources && (

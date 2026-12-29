@@ -195,7 +195,7 @@ async function firstRun({ app, page, btn, capture, resize }) {
   assert.equal(await app.evaluate(() => global.effects.scans.length), 1)
 }
 
-async function readAndWatch({ page, btn, capture, resize }) {
+async function readAndWatch({ page, btn, capture, resize, app }) {
   await page.getByText('AI 综合', { exact: true }).first().click()
   const summary = page.getByRole('region', { name: '本主题跟踪' })
   await summary.getByText(/2 条进展待看.*1 项检查不完整/).waitFor()
@@ -217,6 +217,7 @@ async function readAndWatch({ page, btn, capture, resize }) {
     )
     await capture('today-' + width)
     assert.equal(await more.getAttribute('aria-expanded'), 'false')
+    assert.equal(await page.getByRole('button', { name: '重新检查', exact: true }).count(), 1)
     assert.equal(await btn('手机阅读').isVisible(), false)
     await page.keyboard.press('Control+j')
     await page.locator('#chat-input').waitFor()
@@ -225,6 +226,8 @@ async function readAndWatch({ page, btn, capture, resize }) {
     await page.locator('#chat-input').waitFor({ state: 'detached' })
   }
   await more.focus()
+  await page.keyboard.press('h')
+  assert.equal(await page.locator('article').count(), 24)
   await page.keyboard.press('Enter')
   const sources = page.locator('main header .brief-source')
   await sources.click()
@@ -237,6 +240,15 @@ async function readAndWatch({ page, btn, capture, resize }) {
     assert.ok(await sources.locator('span').evaluate(el => el.scrollWidth <= el.clientWidth))
   }
   await sources.focus()
+  await page.keyboard.press('?')
+  await page.getByRole('dialog', { name: '快捷键' }).waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await sources.getAttribute('aria-expanded'), 'true')
+  assert.ok(await sources.evaluate(el => document.activeElement === el))
+  await page.keyboard.press('Escape')
+  assert.equal(await sources.getAttribute('aria-expanded'), 'false')
+  assert.equal(await more.getAttribute('aria-expanded'), 'true')
+  assert.ok(await sources.evaluate(el => document.activeElement === el))
   await page.keyboard.press('Escape')
   assert.equal(await more.getAttribute('aria-expanded'), 'false')
   assert.ok(await more.evaluate(el => document.activeElement === el))
@@ -248,7 +260,7 @@ async function readAndWatch({ page, btn, capture, resize }) {
   const hl = page.locator('[aria-label="三句话速览"] button').filter({ hasText: 'Mistral' }).first()
   const hintOpacity = () => hl.locator('svg').evaluate(el => getComputedStyle(el).opacity)
   await page.mouse.move(0, 0)
-  if (await page.evaluate(() => matchMedia('(hover: hover)').matches)) assert.equal(await hintOpacity(), '0')
+  assert.equal(await hintOpacity(), '1')
   await hl.focus()
   await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Tab')
@@ -336,6 +348,24 @@ async function readAndWatch({ page, btn, capture, resize }) {
   await capture('settings')
   await resize(1160, 825)
   await capture('settings-wide')
+
+  // Exercise the macOS layout branch even on other hosts. Native window dragging still needs a Mac.
+  await app.evaluate(({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents
+    wc.setUserAgent(wc.getUserAgent() + ' Macintosh')
+  })
+  await page.reload()
+  await btn('今日').click()
+  await page.getByText('AI 综合', { exact: true }).first().click()
+  await page.locator('.app-drag-strip').waitFor({ state: 'attached' })
+  await btn('检查详情').waitFor()
+  for (const width of [1160, 720]) {
+    await resize(width, 520)
+    const dragBottom = await page.locator('.app-drag-strip').evaluate(el => el.getBoundingClientRect().bottom)
+    assert.ok(await btn('检查详情').evaluate((el, y) => el.getBoundingClientRect().top >= y, dragBottom))
+  }
+  await page.keyboard.press('j')
+  assert.ok(await page.locator('article').first().evaluate(el => el.closest('[id^="card-"]') === document.activeElement))
 }
 
 async function run(first) {

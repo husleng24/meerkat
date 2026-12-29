@@ -11,9 +11,12 @@ interface Props {
   onCreateTopic?: (input: { id: string; name: string }) => Promise<CreateTopicResult>
 }
 
-/**
- * 左侧主题列表：只留主题，全局导航全部在 NavRail。
- */
+// Attach only to the selected button so count updates never reset a manual scroll.
+function revealTopic(button: HTMLButtonElement | null): void {
+  const options = { block: 'nearest', container: 'nearest' } as const
+  button?.scrollIntoView?.(options)
+}
+
 export function Sidebar({
   topics,
   activeTopic,
@@ -52,25 +55,25 @@ export function Sidebar({
     return (
       <button
         key={t.id}
+        ref={isActive ? revealTopic : undefined}
         onClick={() => onPickTopic(t.id)}
         aria-current={isActive ? 'true' : undefined}
-        title={t.unreadCount > 0 ? `${t.unreadCount} 条未读` : undefined}
+        title={t.unreadCount > 0 ? `${t.name}（${t.unreadCount} 条未读）` : t.name}
         className={[
-          'flex w-full items-center gap-1.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors',
+          'flex w-full shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors',
           isActive
             ? 'bg-accent-soft text-accent'
             : 'text-ink-2 hover:bg-cream hover:text-ink'
         ].join(' ')}
       >
-        <span className="min-w-0 truncate">{t.name}</span>
+        <span className={isActive ? 'min-w-0 [overflow-wrap:anywhere]' : 'min-w-0 truncate'}>{t.name}</span>
         {t.unreadCount > 0 && (
           <span
             aria-label={`${t.unreadCount} 条未读`}
             className={['h-1.5 w-1.5 shrink-0 rounded-full', isActive ? 'bg-accent' : 'bg-ink/35'].join(' ')}
           />
         )}
-        <span className="flex-1" />
-        <span className={['shrink-0 tabular-nums text-[11px]', isActive ? 'text-accent/80' : 'text-ink-3'].join(' ')}>
+        <span className="ml-auto shrink-0 text-[11px] tabular-nums">
           {t.hasBrief ? t.todayCount : '—'}
         </span>
       </button>
@@ -89,7 +92,7 @@ export function Sidebar({
     >
       {/* 品牌区已移除：macOS 的顶部留白只为避开红黄绿窗控 */}
       <div className="mb-2 flex items-center px-2.5">
-        <span className="text-[10.5px] font-medium uppercase tracking-[0.14em] text-ink-3">主题</span>
+        <span className="text-[11px] font-medium tracking-[0.14em] text-ink-3">主题</span>
       </div>
 
       <div className="mt-0 flex max-h-[calc(100vh-120px)] flex-col gap-0.5 overflow-y-auto">

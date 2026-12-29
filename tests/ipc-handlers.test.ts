@@ -781,6 +781,59 @@ describe('IPC 边界：非法入参必须返回结构化失败', () => {
     }
   })
 
+  it('同日重查按主题返回最新采集，保留原稿和引用，历史读取不混入新检查', async () => {
+    const store = getStore()!
+    const topicId = 'collection-coverage'
+    const at = Date.parse('2026-12-18T01:00:00Z')
+    const topic = { ...store.topics.get('ai')!, id: topicId, name: '采集覆盖' }
+    const edition = {
+      topicId, id: 'retained', date: '2026-12-18', createdAt: at, model: 'test', tokensIn: 0, tokensOut: 0,
+      markdown: '# 简报', irJson: JSON.stringify({ version: 1, kind: 'model', cited: [], sourceCount: 49, failedSources: 11 })
+    }
+    const ids = ['coverage-a', 'coverage-b']
+    const latest = () => call('brief:latest', topicId)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at + 1)
+    const fetch = vi.spyOn(await import('../src/adapters/sources'), 'fetchSource')
+    const ok = { ok: true as const, items: [{ title: '新报道', url: 'https://example.org/coverage', publishedAt: at }], ms: 1 }
+    const failed = { ok: false, error: '超时', ms: 1 } as const
+    try {
+      store.topics.upsert(topic)
+      store.sources.upsertMany(ids.map(id => ({ id, name: id, kind: 'rss', enabled: true, tier: 1, bucketHint: 'product', failStreak: 0 })))
+      store.topics.setSources(topicId, ids)
+      store.briefs.save(edition)
+      const original = latest()
+      expect(original).not.toHaveProperty('latestCollection')
+      fetch.mockImplementation(async s => s.id === ids[0] ? ok : failed)
+      const first = await call('run:now', topicId)
+      expect(first).toMatchObject({ ok: true, keptExisting: true, nSources: 2, nOk: 1 })
+      expect(first.notice).toContain('1 个信息源抓取失败')
+      expect(first.retainedReason).toContain('新报道')
+      expect(first.retainedReason).not.toContain('抓取失败')
+      expect(latest()).toEqual({
+        ...original, latestCollection: { startedAt: at + 1, finishedAt: at + 1, sourceCount: 2, failedSources: 1 }
+      })
+      expect(call('brief:get', { topicId, date: edition.date })).toEqual(original)
+      clock.mockReturnValue(at + 2)
+      fetch.mockResolvedValue(ok)
+      expect(await call('run:now', topicId)).toMatchObject({ ok: true, keptExisting: true, nOk: 2 })
+      expect(latest().latestCollection).toMatchObject({ startedAt: at + 2, failedSources: 0 })
+      clock.mockReturnValue(at + 3)
+      fetch.mockResolvedValue(failed)
+      expect(await call('run:now', topicId)).toMatchObject({ ok: false })
+      expect(latest().latestCollection).toMatchObject({ startedAt: at + 3, failedSources: 2 })
+      expect(latest().trace).toEqual(original.trace)
+      store.briefs.save({ ...edition, createdAt: at + 3 })
+      expect(latest()).not.toHaveProperty('latestCollection')
+      store.briefs.save({ ...edition, createdAt: at + 4, irJson: JSON.stringify({ version: 1, cited: [], reusedSources: 2 }) })
+      expect(latest().latestCollection).toMatchObject({ startedAt: at + 3, failedSources: 2 })
+    } finally {
+      clock.mockRestore()
+      fetch.mockRestore()
+      store.topics.remove(topicId)
+      for (const id of ids) store.sources.remove(id)
+    }
+  })
+
   it('重新成稿只报告复用素材和期次，不虚构来源成功数', async () => {
     const daily = await import('../src/main/daily')
     const items = ['a', 'b'].map(id => ({

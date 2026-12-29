@@ -25,12 +25,13 @@ function ReleaseEntry({ entry }: { entry: ProductHistoryEntry }) {
 
 interface Props {
   topics: TopicPayload[]
+  placement?: 'today' | 'tracking'
   activeTopic?: string
   onOpen: (storyId: string) => void
 }
 
 /** Source changes are authorized only for the exact preview the user accepted. */
-export function NewProductTracking({ topics, activeTopic, onOpen }: Props) {
+export function NewProductTracking({ topics, activeTopic, onOpen, placement = 'tracking' }: Props) {
   const [target, setTarget] = useState<ProductTarget>()
   const [preview, setPreview] = useState<ProductPreview>()
   const [error, setError] = useState('')
@@ -83,7 +84,9 @@ export function NewProductTracking({ topics, activeTopic, onOpen }: Props) {
     return (
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-2">
         <span>关注产品的正式发布与更正</span>
-        <button className="rounded-lg bg-ink px-3 py-2 font-medium text-white hover:opacity-90"
+        <button className={placement === 'today'
+          ? 'py-2 hover:text-accent hover:underline'
+          : 'rounded-lg bg-ink px-3 py-2 font-medium text-white hover:opacity-90'}
           onClick={() => choose({ productId: productIds[0]!, topicId: initial?.id ?? '' })}>
           跟踪产品
         </button>

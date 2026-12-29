@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi, onTestFinished } from 'vitest'
 import { act, useMemo, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { parseBrief, type ParsedBrief } from '../src/renderer/src/lib/parseBrief'
 import { BriefView } from '../src/renderer/src/components/BriefView'
+import { ShortcutHelp } from '../src/renderer/src/components/ShortcutHelp'
 import { useDecisions } from '../src/renderer/src/lib/useDecisions'
 import type { BriefTracePayload } from '../src/renderer/src/lib/ipc-types'
 import type { FlagsApi, ItemFlagState } from '../src/renderer/src/lib/useFlags'
@@ -72,7 +73,7 @@ let root: Root
 
 async function key(k: string): Promise<void> {
   await act(async () => {
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
   })
 }
 
@@ -126,6 +127,7 @@ describe('速览跳转', () => {
     expect(container.querySelector('article.border-accent')).toBeNull()
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toContain(brief.highlights[1])
+    expect(rows[0]!.querySelector('svg')).not.toBeNull()
     const target = container.querySelector<HTMLElement>('#card-s1-i0')!
     target.scrollIntoView = vi.fn()
     await act(async () => rows[0]!.click())
@@ -152,6 +154,7 @@ describe('速览跳转', () => {
     const brief = parseBrief(MD.replace('1. 第一条速览', summary))
     await act(async () => root.render(<Harness brief={brief} />))
     const options = container.querySelector('section[aria-label="三句话速览"] details')!
+    expect(options.querySelector('summary')!.textContent).toContain('2 张卡片')
     await act(async () => options.querySelector('summary')!.click())
     const choices = options.querySelectorAll('button')
     expect([...choices].map(button => button.textContent)).toEqual(['甲事件', '丙事件'])
@@ -242,6 +245,7 @@ describe('紧凑阅读', () => {
   })
 
   it('对话面板按钮上的按键不会操作后台条目', async () => {
+    await key('g')
     const panel = document.createElement('section')
     panel.setAttribute('role', 'dialog')
     const action = panel.appendChild(document.createElement('button'))
@@ -255,6 +259,7 @@ describe('紧凑阅读', () => {
   })
 
   it('移动只改变选中项，组合键不移动，回车可展开选中条目', async () => {
+    await key('j')
     await key('j')
     expect(container.querySelector('[aria-expanded="true"]')).toBeNull()
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })) })
@@ -277,18 +282,73 @@ describe('BriefView 键盘模型', () => {
     expect(container.textContent).toContain('速览 1 条，未逐条绑定来源')
   })
 
-  it('s 收藏当前条目', async () => {
+  it('尚未选择时不隐式操作第一条，首次 j 定位首条', async () => {
+    for (const action of ['s', 'h', 'm', 'o']) await key(action)
+    expect(calls).toEqual([])
+    expect(window.open).not.toHaveBeenCalled()
+    expect(container.querySelector('article.border-accent')).toBeNull()
+    await key('j')
+    expect(document.activeElement?.id).toBe('card-s0-i0')
     await key('s')
     expect(calls).toEqual([['id-s0-i0', 'isSaved']])
   })
 
+  it('焦点离开正文后不再对旧选中条目执行操作，仍可用 j 导航回正文', async () => {
+    await key('g')
+    const menu = container.querySelector<HTMLButtonElement>('button[aria-label="简报详情与操作"]')!
+    menu.focus()
+    for (const action of ['s', 'h', 'm', 'o']) await key(action)
+    expect(calls).toEqual([])
+    expect(window.open).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(menu)
+    await key('j')
+    await key('m')
+    expect(calls).toEqual([['id-s0-i1', 'isRead']])
+  })
+
+  it('快捷键帮助接管焦点，按 Esc 只关闭帮助并返回原来的页头按钮', async () => {
+    // jsdom lacks the native modal focus cycle.
+    let previous: HTMLElement | null
+    HTMLDialogElement.prototype.showModal = function () {
+      previous = document.activeElement as HTMLElement
+      this.open = true
+      this.querySelector('button')!.focus()
+    }
+    HTMLDialogElement.prototype.close = function () {
+      this.open = false
+      previous?.focus()
+    }
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+      Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+    })
+    const render = (open: boolean) => root.render(<>
+      <Harness />
+      <ShortcutHelp open={open} onClose={() => render(false)} />
+    </>)
+    await act(async () => render(false))
+    const menu = container.querySelector<HTMLButtonElement>('button[aria-label="简报详情与操作"]')!
+    menu.focus()
+    await act(async () => menu.click())
+    await act(async () => render(true))
+    expect(document.activeElement?.closest('dialog[open]')).toBeTruthy()
+    await key('j')
+    expect(container.querySelector('article.border-accent')).toBeNull()
+    await key('Escape')
+    expect(container.querySelector('dialog[open]')).toBeNull()
+    expect(menu.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(menu)
+  })
+
   it('j 移到下一条，s 操作的是下一条', async () => {
+    await key('g')
     await key('j')
     await key('s')
     expect(calls).toEqual([['id-s0-i1', 'isSaved']])
   })
 
   it('k 在第一条上不越界', async () => {
+    await key('g')
     await key('k')
     await key('s')
     expect(calls[0]![0]).toBe('id-s0-i0')
@@ -313,6 +373,7 @@ describe('BriefView 键盘模型', () => {
   })
 
   it('h 隐藏当前条目，再按一次恢复', async () => {
+    await key('g')
     expect(container.querySelector('#item-s0-i0')).not.toBeNull()
     await key('h')
     expect(container.querySelector('#item-s0-i0')).toBeNull()
@@ -321,12 +382,14 @@ describe('BriefView 键盘模型', () => {
   })
 
   it('o 打开原文并标记已读', async () => {
+    await key('g')
     await key('o')
     expect(window.open).toHaveBeenCalledWith('https://example.com/a', '_blank', 'noopener,noreferrer')
     expect(calls).toEqual([['id-s0-i0', 'isRead']])
   })
 
   it('输入框聚焦时快捷键不生效（中文输入法要能正常打字）', async () => {
+    await key('g')
     const input = document.createElement('input')
     document.body.appendChild(input)
     input.focus()

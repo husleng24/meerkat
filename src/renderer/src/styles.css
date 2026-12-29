@@ -178,21 +178,24 @@ body {
   transform: rotate(225deg);
 }
 
-@media (hover: hover) {
-  .highlight-jump:not(:hover, :focus-visible) .highlight-hint { opacity: 0; }
+/* Keep the topic summary mounted while it shares the date row with a new edition. */
+.reading-inline > header { display: contents; }
+
+/* Keep the Today scroll port below the macOS hiddenInset drag region. */
+:root {
+  --app-drag-height: 26px;
 }
 
-/*
- * macOS 的 hiddenInset 把系统标题栏藏掉了，但没有自动留下可拖动区域：
- * 不给 -webkit-app-region: drag，窗口就只能靠系统残留的极窄标题栏拖动。
- * 这条 26px 的透明条从红黄绿右边开始，覆盖侧栏与内容区的顶部留白。
- */
+.app-drag-strip ~ main[data-page='today'] {
+  padding-top: var(--app-drag-height);
+}
+
 .app-drag-strip {
   position: fixed;
   top: 0;
   left: 78px;
   right: 0;
-  height: 26px;
+  height: var(--app-drag-height);
   z-index: 60;
   -webkit-app-region: drag;
   -webkit-user-select: none;

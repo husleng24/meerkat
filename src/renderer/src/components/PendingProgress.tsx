@@ -162,18 +162,16 @@ interface TodayProps {
   progress: ReturnType<typeof topicProgress>
   inline?: boolean
   onOpen: (id: string) => void
-  onRefresh: () => void
-  refreshing: boolean
-  onSources: () => void
+  onSources?: () => void
   onManage: () => void
 }
 
-export function TodayTracking({ progress, inline, onOpen, onRefresh, refreshing, onSources, onManage }: TodayProps) {
+export function TodayTracking({ progress, inline, onOpen, onSources, onManage }: TodayProps) {
   const { loading, failed, retry } = useStories()
   const [expanded, setExpanded] = useState(false)
   const [details, setDetails] = useState(false)
   const id = useId()
-  const frame = 'mx-auto max-w-[780px] px-9 pt-4 text-[12px] leading-5 max-[760px]:px-[22px]'
+  const frame = 'mb-3 text-[12px] leading-5'
   if (loading) return <p className={frame} role="status">正在读取跟踪状态…</p>
   if (failed) return (
     <p role="alert" className={frame + ' text-alert'}>
@@ -183,7 +181,7 @@ export function TodayTracking({ progress, inline, onOpen, onRefresh, refreshing,
   const { summary, quietSummary, pending, details: items, gaps, active } = progress
   const visible = expanded ? pending : pending.slice(0, 3)
   return (
-    <section aria-label="本主题跟踪" className={inline ? 'contents' : frame}>
+    <section aria-label="本主题跟踪" className={inline ? 'contents text-[12px] leading-5' : frame}>
       <div className={gaps.length ? 'text-amber-800' : 'text-ink-2'}>
         {items.length ? (
           <button aria-label="检查详情" title={details ? '收起详情' : '检查详情'} aria-controls={id}
@@ -198,18 +196,13 @@ export function TodayTracking({ progress, inline, onOpen, onRefresh, refreshing,
           </>
         )}
       </div>
-      {items.length > 0 && <div id={id} hidden={!details} className="order-last mt-2 min-w-0 basis-full divide-y divide-rule rounded-lg border border-rule bg-white px-3 text-ink-2">
+      {items.length > 0 && <div id={id} hidden={!details} className="order-1 mt-2 min-w-0 basis-full divide-y divide-rule rounded-lg border border-rule bg-white px-3 text-ink-2">
         {items.map(s => <div key={s.id} className="py-2">
           <button className="max-w-full truncate text-left text-accent hover:underline" onClick={() => onOpen(s.id)}>{s.title}</button>
           <WatchCheck story={s} />
           {s.coverageWarning && <p className="break-words text-amber-800">{s.coverageWarning}</p>}
         </div>)}
-        <div className="flex gap-4 py-2 text-accent">
-          <button className="hover:underline" disabled={refreshing} onClick={onRefresh}>
-            {refreshing ? '更新中…' : '重新采集本主题'}
-          </button>
-          <button className="hover:underline" onClick={onSources}>检查事实源</button>
-        </div>
+        {onSources && <button className="py-2 text-accent hover:underline" onClick={onSources}>检查事实源</button>}
       </div>}
       {visible.map(s => (
         <div key={s.id} className="mt-2 rounded-xl border border-rule bg-white px-4 py-3">

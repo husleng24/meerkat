@@ -87,6 +87,35 @@ describe('侧栏：扁平主题列表', () => {
     expect(topicButton(el, '芯片与算力').getAttribute('aria-current')).toBeNull()
   })
 
+  it('同名前缀的长主题可按全名区分，切换后仅新选中项滚入侧栏视区', async () => {
+    const domestic = topic({ id: 'a', name: '人工智能工程化周报 · 国内', unreadCount: 2 })
+    const overseas = topic({ id: 'b', name: '人工智能工程化周报 · 海外' })
+    const props = baseProps({ topics: [domestic, overseas] })
+    const el = await render(<Sidebar {...props} />)
+    const first = topicButton(el, domestic.name)
+    const second = topicButton(el, overseas.name)
+    expect(first.title).toContain(domestic.name)
+    expect(first.title).toContain('2 条未读')
+    expect(second.title).toBe(overseas.name)
+    expect(first.firstElementChild?.classList.contains('truncate')).toBe(false)
+    expect(second.firstElementChild?.classList.contains('truncate')).toBe(true)
+
+    first.scrollIntoView = vi.fn()
+    second.scrollIntoView = vi.fn()
+    first.focus()
+    await act(async () => root!.render(<Sidebar {...props} activeTopic="b" />))
+    expect(first.firstElementChild?.classList.contains('truncate')).toBe(true)
+    expect(second.firstElementChild?.classList.contains('truncate')).toBe(false)
+    expect(second.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', container: 'nearest' })
+    expect(first.scrollIntoView).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(first)
+
+    await act(async () => root!.render(
+      <Sidebar {...props} activeTopic="b" topics={[domestic, { ...overseas, unreadCount: 1 }]} />
+    ))
+    expect(second.scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
   it('未读点只出现在有未读的主题上', async () => {
     const el = await render(<Sidebar {...baseProps()} />)
     expect(topicButton(el, '模型与产品').querySelector('span[aria-label="2 条未读"]')).not.toBeNull()

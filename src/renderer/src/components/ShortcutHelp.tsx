@@ -1,6 +1,5 @@
-import { useEffect } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
-/** 单一真源：快捷键面板与各处提示都从这里取，避免两处写得不一样 */
 export const SHORTCUTS: Array<{ keys: string[]; what: string }> = [
   { keys: ['j', 'k'], what: '下一条 / 上一条' },
   { keys: ['g', '⇧G'], what: '跳到首条 / 末条' },
@@ -18,44 +17,40 @@ interface Props {
   onClose: () => void
 }
 
-/**
- * 快捷键帮助。
- *
- * 之前 `j/k/s/o/m/h` 只有正文底部一行小字提示——那条提示还占着版面。
- * 收进 `?` 之后，底部只留一句"按 ? 看全部"，学会了就不需要再看。
- */
 export function ShortcutHelp({ open, onClose }: Props): React.JSX.Element | null {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    if (open) dialog.current?.showModal()
+  }, [open])
 
   if (!open) return null
 
+  function close() {
+    // Let the browser restore the opener's focus before React unmounts the dialog.
+    dialog.current?.close()
+    onClose()
+  }
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/25 px-6 backdrop-blur-[2px]"
-      onClick={onClose}
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialog}
+      className="m-auto w-[420px] max-w-[calc(100vw-48px)] rounded-2xl bg-transparent text-ink backdrop:bg-ink/25 backdrop:backdrop-blur-[2px]"
+      onClick={event => { if (event.target === event.currentTarget) close() }}
+      onCancel={close}
+      onKeyDown={event => {
+        event.stopPropagation()
+        if (!event.nativeEvent.isComposing && (event.key === 'Escape' || event.key === '?')) {
+          event.preventDefault()
+          close()
+        }
+      }}
       aria-label="快捷键"
     >
-      <div
-        className="card w-full max-w-[420px] px-6 py-5"
-        onClick={(e) => e.stopPropagation()}
-        style={{ boxShadow: '0 24px 60px -30px rgba(11,18,32,0.45)' }}
-      >
+      <div className="card px-6 py-5">
         <div className="mb-3.5 flex items-baseline justify-between">
           <h2 className="text-[14px] font-bold tracking-[-0.01em] text-ink">快捷键</h2>
           <button
-            onClick={onClose}
+            onClick={close}
             aria-label="关闭"
             title="关闭 (Esc)"
             className="grid h-6 w-6 place-items-center rounded-md text-[13px] text-ink-3 transition-colors hover:bg-cream hover:text-ink"
@@ -77,11 +72,11 @@ export function ShortcutHelp({ open, onClose }: Props): React.JSX.Element | null
           ))}
         </ul>
 
-        <p className="mt-3 border-t border-rule pt-2.5 text-[10.5px] leading-relaxed text-ink-3">
-          输入框聚焦时快捷键不生效（中文输入法要能正常打字）。
+        <p className="mt-3 border-t border-rule pt-2.5 text-[12px] leading-relaxed text-ink-3">
+          未选中条目时，按 j 从第一条开始。s、o、m、h 只操作选中条目。输入时阅读快捷键不生效。
         </p>
       </div>
-    </div>
+    </dialog>
   )
 }
 

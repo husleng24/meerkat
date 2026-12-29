@@ -29,6 +29,7 @@ import { TopicNames, useTopics } from './lib/useTopics'
 import { useDomains } from './lib/useDomains'
 import { StoryProvider, useStories } from './lib/useStories'
 import { useOnboarding } from './lib/useOnboarding'
+import { useTopicRefresh } from './lib/useTopicRefresh'
 import { useRunStatus } from './lib/useRunStatus'
 import { ModelPrompt } from './components/ModelPrompt'
 
@@ -91,6 +92,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     reload: reloadBrief,
     urlToIds,
     trace,
+    latestCollection,
     comparison,
     previousDate
   } = useBriefData(viewDate, activeId || undefined)
@@ -103,9 +105,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   const searchInput = useRef<HTMLInputElement>(null)
   const hashParts = (typeof location !== 'undefined' ? location.hash : '').replace(/^#+/, '').split('/')
   const [helpOpen, setHelpOpen] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
-  const [refreshResult, setRefreshResult] = useState<{ revision: string; text: string } | null>(null)
-  const refreshError = refreshResult?.revision === revision ? refreshResult.text : ''
   const [modelPromptDismissed, setModelPromptDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('meerkat.modelPromptDismissed') === '1'
@@ -122,7 +121,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   const decisions = useDecisions(nav === 'today' ? brief : null, urlToIds, activeId, briefDate)
   const subRoute = hashParts[1]
   const progress = nav === 'today' && !viewDate && activeId ? topicProgress(tracking.stories, activeId) : null
-  const showGapActions = !tracking.failed && !!progress?.gaps.length
+  const trackingGap = !tracking.failed && !!progress?.gaps.length
   const go = useCallback((id: string, destination?: Destination): void => {
     if (id === 'search') searchInput.current?.focus()
     if (id === 'today') setViewDate(destination?.date ?? null)
@@ -171,30 +170,10 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     go('today')
   }, [setActiveId, go])
 
-  /** 报头右侧的"更新"：和设置页走同一个 run:now，跑完靠 brief:updated 广播刷新界面 */
-  const refresh = async (): Promise<void> => {
-    const api = window.meerkat?.runNow
-    if (!api || refreshing) return
-    setRefreshing(true)
-    setRefreshResult(null)
-    try {
-      const r = await api(activeId || undefined)
-      // 取消是用户的动作，不是错误；不要在报头下面留一条红色横幅
-      if (r && !r.ok && r.error !== '已取消') setRefreshResult({ revision, text: r.error ?? '更新失败' })
-      if (r?.keptExisting && r.notice) setRefreshResult({ revision, text: r.notice })
-    } catch (e) {
-      setRefreshResult({ revision, text: e instanceof Error ? e.message : '更新失败' })
-    } finally {
-      setRefreshing(false)
-    }
-  }
-
-  const reading = { date: briefDate, period, ...(!viewDate && { onRefresh: refresh, refreshing }) }
+  const { refresh, feedback } = useTopicRefresh(activeId, revision, latestCollection?.startedAt)
+  const reading = { date: briefDate, period, ...(!viewDate && { refresh, latestCollection }) }
   const emptyBrief = kind === 'no-change' || kind === 'incomplete'
-
-  useEffect(() => {
-    setRefreshResult(null)
-  }, [activeId, viewDate, nav])
+  const activeRun = runStatus.running && runStatus.topicId === activeId
 
   // ⌘1–9 直接切主题：侧栏是扁平列表，序号就是列表顺序（跨领域也成立）
   useEffect(() => {
@@ -271,10 +250,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
   const showBrief = nav === 'today' && !loading && brief && !emptyBrief
   const inline = !!(showBrief && period === 'today' && progress?.quietSummary && !tracking.loading && !tracking.failed)
-  const checks = progress && (
-    <TodayTracking key={activeId} progress={progress} inline={inline} onOpen={openStory} onManage={() => go('stories')}
-      onRefresh={refresh} refreshing={refreshing || runStatus.running} onSources={() => go('sources')} />
-  )
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -301,7 +276,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         <ContextSidebar nav={nav} />
       )}
 
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+      <main data-page={nav} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {nav !== 'today' && !settings && (
           <header className="flex items-center gap-4 px-10 pb-3 pt-6 max-[900px]:px-5">
             <h1 className="text-[20px] font-bold tracking-[-0.03em] text-ink">{library ? '资料库' : TITLES[nav]}</h1>
@@ -317,7 +292,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
         {nav !== 'today' && <div className="lumen-glow" />}
         <div key={nav === 'today' ? activeId : undefined} className="relative min-h-0 flex-1 overflow-y-auto">
-          {!inline && checks}
           {nav === 'today' && !viewDate && activeId && (
             <DeliveryNotice topicId={activeId} onOpen={() => go('settings', { section: 'delivery-settings' })} />
           )}
@@ -337,19 +311,60 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             </div>
           )}
 
+          {!loading && brief && nav === 'today' && !viewDate && kind === 'aggregate' && !trace?.notice && !modelPromptDismissed && (
+            <div className="mx-auto max-w-[780px] px-9 pt-4">
+              <ModelPrompt onOpenSettings={openModelSettings} onDismiss={dismissModelPrompt} />
+            </div>
+          )}
+
+          {nav === 'today' && !viewDate && feedback && (
+            <div className="mx-auto max-w-[780px] px-9 pt-3 text-[12px] leading-5 max-[760px]:px-[22px]">
+              <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-alert' : 'text-ink-2'}>
+                {feedback.text}
+              </p>
+            </div>
+          )}
+
+          {nav === 'today' && (
+            <div className={'mx-auto max-w-[780px] px-9 pt-3 max-[760px]:px-[22px]' +
+              (inline ? ' reading-inline flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] leading-5 text-ink-2' : '')}>
+              {progress && (
+                <TodayTracking progress={progress} inline={inline} onOpen={openStory} onManage={() => go('stories')}
+                  onSources={emptyBrief ? undefined : () => go('sources')} />
+              )}
+              {showBrief && (
+                <BriefView
+                  key={revision}
+                  trackingGap={trackingGap}
+                  {...reading}
+                  decisions={decisions}
+                  brief={brief}
+                  flags={flags}
+                  urlToIds={urlToIds}
+                  trace={trace}
+                  comparison={comparison}
+                  previousDate={previousDate}
+                  topicId={activeId}
+                  topicName={activeTopic?.name}
+                  rawMarkdown={raw}
+                  kind={kind}
+                  onOpenStory={openStory}
+                />
+              )}
+            </div>
+          )}
+
           {!loading && !briefError && nav === 'today' && !brief && !emptyBrief && (
             <div className="px-10 py-16">
               {viewDate && <h1 className="mb-2 text-[22px] font-bold text-ink">历史简报</h1>}
               <div className="text-[13px] text-ink-3">
                 {viewDate ? `${viewDate} 没有简报` : `「${activeTopic?.name ?? '这个领域'}」还没有简报`}
               </div>
-              {!viewDate && (runStatus.running ? (
+              {!viewDate && (activeRun ? (
                 <>
                   <div className="mt-3 flex items-center gap-2 text-[12px] text-ink-2">
                     <span className="h-[7px] w-[7px] rounded-full bg-accent" />
-                    {runStatus.topicId && runStatus.topicId !== activeId
-                      ? `「${topics.find((t) => t.id === runStatus.topicId)?.name ?? '另一个主题'}」正在采集`
-                      : '正在采集，完成后会自动出现'}
+                    正在采集，完成后会自动出现
                   </div>
                   <button
                     onClick={() => void cancelRun()}
@@ -360,21 +375,13 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
                 </>
               ) : (
                 <button
-                  onClick={refresh}
-                  disabled={refreshing}
+                  onClick={refresh.start}
+                  disabled={refresh.state !== 'idle' || runStatus.running}
                   className="mt-3 rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-paper transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
-                  {refreshing ? '运行中…' : '立即采集'}
+                  {refresh.state === 'running' ? '运行中…' : trackingGap ? '重新检查' : '立即采集'}
                 </button>
               ))}
-            </div>
-          )}
-
-          {nav === 'today' && refreshError && (
-            <div className="mx-auto max-w-[780px] px-9 pt-4">
-              <p className="rounded-lg bg-alert/10 px-3 py-2 text-[11.5px] leading-5 text-alert">
-                {refreshError}
-              </p>
             </div>
           )}
 
@@ -384,41 +391,14 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
               kind={kind}
               topicName={activeTopic?.name}
               trace={trace}
-              onRefresh={showGapActions ? undefined : reading.onRefresh}
-              onOpenSources={showGapActions ? undefined : () => go('sources')}
-            />
-          )}
-
-          {!loading && brief && nav === 'today' && !viewDate && kind === 'aggregate' && !trace?.notice && !modelPromptDismissed && (
-            <div className="mx-auto max-w-[780px] px-9 pt-4">
-              <ModelPrompt onOpenSettings={openModelSettings} onDismiss={dismissModelPrompt} />
-            </div>
-          )}
-
-          {showBrief && (
-            <BriefView
-              key={revision}
-              trackingStatus={inline && checks}
-              {...reading}
-              decisions={decisions}
-              brief={brief}
-              flags={flags}
-              urlToIds={urlToIds}
-              trace={trace}
-              comparison={comparison}
-              previousDate={previousDate}
-              topicId={activeId}
-              topicName={activeTopic?.name}
-              rawMarkdown={raw}
-              kind={kind}
-              onOpenStory={openStory}
+              onOpenSources={viewDate ? undefined : () => go('sources')}
             />
           )}
 
           {!loading && brief && nav === 'today' && !viewDate && activeId && !tracking.loading &&
             !tracking.stories.some(s => s.productId && s.topicId === activeId) && (
-              <aside className="mx-auto max-w-[780px] px-9 pb-6">
-                <NewProductTracking topics={topics} activeTopic={activeId} onOpen={id => {
+              <aside className="mx-auto max-w-[780px] px-9 pb-6 max-[760px]:px-[22px]">
+                <NewProductTracking placement="today" topics={topics} activeTopic={activeId} onOpen={id => {
                   openStory(id)
                   reloadTopics()
                   void sourceState.reload()

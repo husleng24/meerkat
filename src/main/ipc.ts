@@ -18,7 +18,7 @@ import { dispatchDelivery } from './delivery'
 import { createStore } from '../adapters/store-sqlite/store'
 import { fetchSource } from '../adapters/sources'
 import { summarizeProbe, type ProbeResult } from '../app/source-health'
-import { probeSource } from '../app/run-collect'
+import { latestCollection, probeSource } from '../app/run-collect'
 import { productIds } from '../core/domain/product'
 import { previewProduct, productHistory, startProduct } from '../app/product-watch'
 import { listStoryProgress, pendingProgressPage } from '../app/story-progress'
@@ -448,6 +448,7 @@ function runResult(out: DailyOutcome | RecomposeOutcome) {
     degraded: out.degraded,
     noChange: out.noChange,
     ...(out.notice ? { notice: out.notice } : {}),
+    ...(out.retainedReason ? { retainedReason: out.retainedReason } : {}),
     keptExisting: !out.save.write,
     briefKind: out.briefKind,
     linkGood: out.linkCheck.good,
@@ -524,10 +525,13 @@ export function registerIpc(): void {
    * previous 一并给出：界面要拿它做「和昨天比」。放在同一个响应里而不是
    * 单开一个 handler，是为了避免两次 IPC 之间库里刚好写了新简报、两期对不上。
    */
-  const buildBriefPayload = (b: ReturnType<Store['briefs']['latest']>): unknown => {
+  const buildBriefPayload = (b: ReturnType<Store['briefs']['latest']>, view: 'latest' | 'history'): unknown => {
     if (!b) return null
     const s = requireStore()
     const { urlToIds, trace } = briefCards(s, b)
+    const collection = view === 'latest' ? latestCollection(s, b.topicId) : undefined
+    // A fresh edition and its own collection share a start time. Rewrites only reuse local material.
+    const separate = collection && (collection.startedAt > b.createdAt || trace?.reusedSources !== undefined)
     // 上一期＝同一主题里日期更早的最近一份；首期没有就是 null
     const prev = s.briefs.list(60, b.topicId).find((x) => x.date < b.date)
     return {
@@ -541,6 +545,7 @@ export function registerIpc(): void {
       kind: briefKind(b, trace),
       urlToIds,
       trace,
+      ...(separate ? { latestCollection: collection } : {}),
       previous: prev ? { date: prev.date, markdown: prev.markdown } : null
     }
   }
@@ -550,16 +555,16 @@ export function registerIpc(): void {
   ipcMain.handle('brief:latest', (_e, raw: unknown) => {
     const parsed = briefTopicSchema.safeParse(raw)
     if (!parsed.success) return null
-    return buildBriefPayload(requireStore().briefs.latest(parsed.data))
+    return buildBriefPayload(requireStore().briefs.latest(parsed.data), 'latest')
   })
 
   ipcMain.handle('brief:get', (_e, raw: unknown) => {
     // 兼容两种入参：老调用只传日期，新调用带主题
     const legacy = z.string().max(20).safeParse(raw)
-    if (legacy.success) return buildBriefPayload(requireStore().briefs.byDate(legacy.data))
+    if (legacy.success) return buildBriefPayload(requireStore().briefs.byDate(legacy.data), 'history')
     const parsed = z.object({ date: z.string().max(20), topicId: topicIdSchema.optional() }).safeParse(raw)
     if (!parsed.success) return null
-    return buildBriefPayload(requireStore().briefs.byDate(parsed.data.date, parsed.data.topicId))
+    return buildBriefPayload(requireStore().briefs.byDate(parsed.data.date, parsed.data.topicId), 'history')
   })
 
   ipcMain.handle('review:week', () => weeklyReview(requireStore(), Date.now()))

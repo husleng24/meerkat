@@ -21,7 +21,7 @@ import type { ProductTarget } from '../../../app/product-watch'
 import type { DecisionNote, VideoCreator, VideoReport, StoryWatch } from '../../../core/domain/types'
 export type { StoryWatch, StoryUpdate } from '../../../core/domain/types'
 import type { PromptSaveInput, PromptTrialInput, PromptTrialResult, TrialRating } from '../../../app/prompt-profile'
-import type { BriefKind, BriefTrace, PromptEvaluation, PromptProfile, PromptProfileVersion, SelectionPolicy, Source } from '../../../core/domain/types'
+import type { BriefKind, BriefTrace, CollectionCoverage, PromptEvaluation, PromptProfile, PromptProfileVersion, SelectionPolicy, Source } from '../../../core/domain/types'
 
 export interface ProbeProgress {
   id: string
@@ -115,6 +115,8 @@ export interface BriefPayload {
   urlToIds?: ReportIds
   /** 这期引用了哪些条目、各自来源；旧简报没有 */
   trace?: BriefTrace
+  /** A different collection from the edition's evidence. Omitted in history. */
+  latestCollection?: CollectionCoverage
   /** 上一期（日期更早的最近一份）；首期为 null，界面据此隐藏「和昨天比」 */
   previous?: { date: string; markdown: string } | null
 }
@@ -675,6 +677,7 @@ export interface RunNowPayload {
   noChange?: boolean
   notice?: string
   keptExisting?: boolean
+  retainedReason?: string
   briefKind?: BriefKind
   /** 链接校验通过数 / 总数；没有链接时为 0 */
   linkGood?: number

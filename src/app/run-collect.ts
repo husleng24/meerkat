@@ -1,5 +1,6 @@
 /** Manual, scheduled and scripted collection share a single ingestion path. */
-import type { Source } from '../core/domain/types'
+import type { CollectionCoverage, Source, Topic } from '../core/domain/types'
+import { latestCollectionKey } from '../core/domain/schedule'
 import type { Store } from '../core/ports/store'
 import type { FetchContext, FetchResult } from '../core/ports/fetcher'
 import { buildCandidates, type SourceBatch } from '../core/pipeline/run'
@@ -25,16 +26,36 @@ export interface CollectProgress {
   n: number
 }
 
-export interface CollectOptions {
+export type CollectOptions = {
   now: number
-  /** Omit to collect every enabled source. */
-  sourceIds?: string[]
   /** Aborting stops scheduling and discards partial results. */
   signal?: AbortSignal
   windowHours: number
   arxivKeep: number
   concurrency: number
   onProgress?: (p: CollectProgress) => void
+} & (
+  /** Resolve current subscriptions once, at the start of the batch. */
+  | { topic: Topic; sourceIds?: never }
+  /** Unscoped collections do not attest to any topic's coverage. Omit IDs to fetch all enabled sources. */
+  | { topic?: never; sourceIds?: string[] }
+)
+
+/** Only committed, topic-scoped batches can attest to coverage. */
+export function latestCollection(store: Store, topicId: string): CollectionCoverage | undefined {
+  const saved = store.settings.get<CollectionCoverage>(latestCollectionKey(topicId))
+  if (!saved) return
+  const { startedAt, finishedAt, sourceCount, failedSources } = saved
+  if (![startedAt, finishedAt, sourceCount, failedSources].every(Number.isSafeInteger) ||
+      startedAt < 0 || finishedAt < startedAt || sourceCount < 1 || failedSources < 0 || failedSources > sourceCount) return
+  return { startedAt, finishedAt, sourceCount, failedSources }
+}
+
+function recordTopicCoverage(store: Store, topic: Topic, coverage: CollectionCoverage) {
+  if (store.topics.get(topic.id)?.createdAt !== topic.createdAt) return
+  const previous = latestCollection(store, topic.id)
+  if (previous && previous.startedAt >= coverage.startedAt) return
+  store.settings.set(latestCollectionKey(topic.id), coverage)
 }
 
 export interface CollectResult {
@@ -105,7 +126,9 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
 }> {
   const { store, clock = Date.now } = deps
   const started = opts.now
-  const allowed = opts.sourceIds ? new Set(opts.sourceIds) : null
+  const { topic } = opts
+  const sourceIds = topic ? store.topics.sourceIds(topic.id) : opts.sourceIds
+  const allowed = sourceIds ? new Set(sourceIds) : null
   const sources = store.sources.list().filter((s) => s.enabled && (allowed === null || allowed.has(s.id)))
   const runId = `run-${opts.now}`
 
@@ -192,21 +215,26 @@ export async function runCollect(deps: CollectDeps, opts: CollectOptions): Promi
     })
 
     const built = reconcileReleaseHistory(store.items, candidates)
-    const observedAt = clock()
     const itemIds = store.items.recordCollection(built.observations, built.items, opts.now)
 
     const errors = stats.filter((s) => !s.ok).map((s) => `${s.name}: ${s.note}`)
+    const observedAt = clock()
     store.runs.finish(runId, {
-      finishedAt: Date.now(),
+      finishedAt: observedAt,
       nRaw: built.nRaw,
       nKept: built.items.length,
       errorsJson: JSON.stringify(errors)
     })
+    if (topic && sources.length && stats.length === sources.length) {
+      recordTopicCoverage(store, topic, {
+        startedAt: started, finishedAt: observedAt, sourceCount: sources.length, failedSources: errors.length
+      })
+    }
 
     return {
       runId,
       nSources: sources.length,
-      nOk: stats.filter((s) => s.ok).length,
+      nOk: stats.length - errors.length,
       nRaw: built.nRaw,
       nFiltered: built.nFiltered,
       nKept: built.items.length,
