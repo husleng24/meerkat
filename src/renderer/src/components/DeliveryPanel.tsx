@@ -36,7 +36,7 @@ export function DeliveryNotice({ topicId, onOpen }: { topicId: string; onOpen: (
   const pending = rows.filter(r => r.topicId === topicId && needsAttention(r))
   if (!pending.length) return null
   return (
-    <div className="mx-auto max-w-[780px] px-9 pt-3">
+    <div className="today-notice pt-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-900">
         <span>简报已生成 · {pending.length} 条外发待处理 · 最近一期 {pending[0].date} {captions[pending[0].state]}</span>
         <button className="text-accent" onClick={onOpen}>查看交付记录</button>

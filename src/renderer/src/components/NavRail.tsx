@@ -105,29 +105,37 @@ const ITEMS: RailItem[] = [
 export function NavRail({ active, attentionSources, tracking, onNavigate, chat }: Props): React.JSX.Element {
   const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
   const current = isLibrary(active) ? 'search' : active === 'sources' ? 'settings' : active
+  const reading = current === 'today'
   return (
-    <div
-      className={`relative flex w-[64px] shrink-0 flex-col items-center gap-1 bg-white pb-4 ${isMac ? 'pt-10' : 'pt-3'}`}
-    >
+    <div className={[
+      'relative flex shrink-0 flex-col items-center',
+      reading ? 'w-[clamp(116px,10vw,150px)] gap-2 pb-[5vh] max-[900px]:w-[78px]' : 'w-[64px] gap-1 bg-white pb-4',
+      isMac ? 'pt-10' : reading ? 'pt-[2.5vh]' : 'pt-3'
+    ].join(' ')}>
       {/* The macOS traffic lights span both columns. Start the rule below them. */}
-      <span aria-hidden="true" className={`absolute bottom-0 right-0 w-px bg-rule ${isMac ? 'top-10' : 'top-0'}`} />
-      <nav aria-label="全局导航" className="flex flex-col gap-1">
+      {!reading && <span aria-hidden="true" className={`absolute bottom-0 right-0 w-px bg-rule ${isMac ? 'top-10' : 'top-0'}`} />}
+      <nav aria-label="全局导航" className={reading ? 'flex w-full flex-1 flex-col justify-start gap-[1vh]' : 'flex flex-col gap-1'}>
         {ITEMS.map(({ id, label, icon }) => {
           const status = id === 'stories' ? tracking : undefined
           const title = status
             ? `跟踪 · ${status.active} 个进行中 · ${status.pendingCount} 条进展待看`
             : id === 'today' ? '今日简报' : label
           return (
-            <div key={id} className="relative">
+            <div key={id} className={reading && id === 'settings' ? 'relative mt-auto' : 'relative'}>
               <button
                 type="button" onClick={() => onNavigate(id)}
                 aria-label={label} aria-current={current === id ? 'page' : undefined} title={title}
-                className={[
-                  'flex h-[54px] w-[52px] flex-col items-center justify-center gap-1 rounded-lg text-[11px] transition-colors',
-                  current === id ? 'bg-accent-soft font-semibold text-accent' : 'text-ink-2 hover:bg-cream hover:text-ink'
-                ].join(' ')}
+                className={reading
+                  ? 'flex h-[clamp(40px,5vh,54px)] w-full items-center pl-[41%] text-[clamp(16px,1.36vw,20px)] text-ink underline-offset-4 hover:text-accent hover:underline max-[900px]:pl-5 max-[900px]:text-[14px]'
+                  : [
+                      'flex h-[54px] w-[52px] flex-col items-center justify-center gap-1 rounded-lg text-[11px] transition-colors',
+                      current === id ? 'bg-accent-soft font-semibold text-accent' : 'text-ink-2 hover:bg-cream hover:text-ink'
+                    ].join(' ')}
               >
-                {icon}
+                {!reading && icon}
+                {reading && current === id && (
+                  <span aria-hidden="true" className="absolute left-[27%] size-2 rounded-full bg-[#b86246] max-[900px]:left-1.5 max-[900px]:size-1.5" />
+                )}
                 {label}
                 {status && status.quiet > 0 && (
                   <span aria-label={`${status.quiet} 个跟踪很久没有新进展`}
@@ -150,8 +158,8 @@ export function NavRail({ active, attentionSources, tracking, onNavigate, chat }
           )
         })}
       </nav>
-      <div className="mt-auto flex flex-col items-center gap-3 pt-3">
-        <RailPanels chat={chat} />
+      <div className={reading ? 'contents' : 'mt-auto flex flex-col items-center gap-3 pt-3'}>
+        <RailPanels chat={chat} reading={reading} />
       </div>
     </div>
   )
@@ -168,8 +176,8 @@ function initialPanel(): Panel {
   }
 }
 
-/** Both launchers share the same space. Keep their drafts mounted when switching panels. */
-export function RailPanels({ chat }: { chat?: ChatContext }) {
+/** Only one panel is open at a time. Keep the chat mounted when its launcher moves. */
+export function RailPanels({ chat, reading = false }: { chat?: ChatContext; reading?: boolean }) {
   const [panel, setPanel] = useState(initialPanel)
   const show = useCallback((next: Panel) => {
     setPanel(next)
@@ -181,10 +189,13 @@ export function RailPanels({ chat }: { chat?: ChatContext }) {
   }, [])
   const showChat = useCallback((open: boolean) => show(open ? 'chat' : null), [show])
   const showUpdate = useCallback((open: boolean) => show(open ? 'update' : null), [show])
+  const logo = reading ? <img src="./icon-meerkat-64.png" alt="" className="size-[clamp(24px,2vw,30px)]" /> : null
   return (
     <>
       <UpdateNotice open={panel === 'update'} setOpen={showUpdate} />
-      {chat && <ChatWidget {...chat} open={panel === 'chat'} setOpen={showChat} />}
+      <div className={reading ? 'order-first mb-[3.5vh] grid size-[clamp(36px,3vw,46px)] place-items-center' : 'contents'}>
+        {chat ? <ChatWidget {...chat} launcher={logo} open={panel === 'chat'} setOpen={showChat} /> : logo}
+      </div>
     </>
   )
 }

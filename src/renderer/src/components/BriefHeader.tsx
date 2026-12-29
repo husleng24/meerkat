@@ -20,7 +20,6 @@ export interface EditionProps {
   refresh?: TopicRefresh
   latestCollection?: BriefData['latestCollection']
   trackingGap?: boolean
-  topicName?: string
   rawMarkdown?: string
 }
 
@@ -54,7 +53,7 @@ const editionMethod = { model: '模型整理', aggregate: '本地聚合', short:
 const editionHeading = { history: '历史简报', today: '今日简报', latest: '最新简报' }
 
 export function BriefHeader({
-  brief, trace, kind = trace?.kind, date, period, topicName, rawMarkdown = '',
+  brief, trace, kind = trace?.kind, date, period, rawMarkdown = '',
   latestCollection, trackingGap, refresh,
   audit, allItems, comparison, previousDate, onJump
 }: Props) {
@@ -186,7 +185,7 @@ export function BriefHeader({
   )
 
   return (
-    <header className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] leading-5 text-ink-2"
+    <header className="edition-header"
       onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented || (!tools && !panel)) return
         event.preventDefault()
@@ -199,16 +198,28 @@ export function BriefHeader({
           more.current?.focus()
         }
       }}>
-      <h1 className={today ? 'sr-only' : 'text-[16px] font-semibold text-ink'}>{editionHeading[period]}</h1>
-      <time dateTime={date || undefined} title={dateLine}
-        className={today ? 'order-first text-[16px] font-semibold leading-6 text-ink' : ''}>
-        {year && <span className="sr-only">{year}</span>}
-        {dateLine.slice(year.length).replace('日周', '日 周')}
-      </time>
-      {method && kind !== 'model' && added === undefined && <span>{method}</span>}
-      {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
-      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 [overflow-wrap:anywhere]">
+      <div className="edition-date">
+        <h1 className={today ? 'sr-only' : 'text-ink'}>{editionHeading[period]}</h1>
+        <time dateTime={date || undefined} title={dateLine}>
+          {year && <span className="sr-only">{year}</span>}
+          {dateLine.slice(year.length).replace('日周', '日 周')}
+        </time>
+        {method && kind !== 'model' && added === undefined && <span>{method}</span>}
+        {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
         {warning && sourceButton}
+        <button type="button" ref={more} aria-expanded={tools} aria-controls={tools ? actionsId : undefined}
+          onClick={() => { setTools(!tools); setPanel(null) }}
+          aria-label="简报详情与操作" title={tools ? '收起简报详情' : '简报详情与操作'}
+          className="edition-more flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-rule/70 aria-expanded:bg-rule">
+          <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="currentColor">
+            <circle cx="4" cy="10" r="1.45" />
+            <circle cx="10" cy="10" r="1.45" />
+            <circle cx="16" cy="10" r="1.45" />
+          </svg>
+        </button>
+      </div>
+      <div className="edition-coverage empty:hidden">
+        {notice && (!failures || tools) && <span role="status">{notice}</span>}
         {!!failures && !tools && (
           <span className={latestCollection ? 'text-ink-2' : 'text-amber-800'} role="status">
             本期成稿时 {failures} 个信息源抓取失败
@@ -217,22 +228,11 @@ export function BriefHeader({
         {latestCollection && <LatestCollection collection={latestCollection} />}
         {retry && refreshButton}
         {!retry && refreshing && !tools && <span role="status">更新中…</span>}
-        <button type="button" ref={more} aria-expanded={tools} aria-controls={tools ? actionsId : undefined}
-          onClick={() => { setTools(!tools); setPanel(null) }}
-          aria-label="简报详情与操作" title={tools ? '收起简报详情' : '简报详情与操作'}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-rule/70 aria-expanded:bg-rule">
-          <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="currentColor">
-            <circle cx="4" cy="10" r="1.45" />
-            <circle cx="10" cy="10" r="1.45" />
-            <circle cx="16" cy="10" r="1.45" />
-          </svg>
-        </button>
       </div>
-      <div className="order-2 min-w-0 basis-full empty:hidden">
+      <div className="edition-panels min-w-0 basis-full empty:hidden">
         {tools && (
           <div id={actionsId} className="flex flex-wrap items-center justify-between gap-x-4 py-1">
             <div className="brief-facts">
-              {topicName && <span>{topicName}</span>}
               {meta.window && <span>{meta.window}</span>}
               {meta.picked && <span>精选 {meta.picked} 条</span>}
             </div>
@@ -250,9 +250,6 @@ export function BriefHeader({
               {!retry && refreshButton}
             </div>
           </div>
-        )}
-        {notice && (!failures || tools) && (
-          <p role="status" className="mt-1 text-amber-800 [overflow-wrap:anywhere]">{notice}</p>
         )}
         {shareUrl && (
           <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[11px] text-ink-2">

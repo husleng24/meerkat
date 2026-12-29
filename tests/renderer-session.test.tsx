@@ -229,9 +229,17 @@ describe('设置入口', () => {
   })
 })
 
+async function chooseTopic(name: string) {
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="切换主题"]')!
+  if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click())
+  const option = Array.from(host.querySelectorAll<HTMLButtonElement>('aside button')).find(b => b.textContent?.includes(name))
+  expect(option, name).toBeDefined()
+  await act(async () => option!.click())
+}
+
 describe('主题选择', () => {
-  async function createFromSidebar(name: string) {
-    await click('新建主题')
+  async function createFromPicker(name: string) {
+    await chooseTopic('新建主题')
     const input = host.querySelector<HTMLInputElement>('input[placeholder="主题名，回车创建"]')!
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, name)
@@ -240,7 +248,7 @@ describe('主题选择', () => {
     await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
   }
 
-  it('侧栏连续创建后，乱序刷新既不撤销后一次创建也不覆盖用户主动切换', async () => {
+  it('主题菜单连续创建后，乱序刷新既不撤销后一次创建也不覆盖用户主动切换', async () => {
     const existing = await api.topics.list()
     const first = Promise.withResolvers<typeof existing>()
     const second = Promise.withResolvers<typeof existing>()
@@ -248,21 +256,21 @@ describe('主题选择', () => {
     const create = vi.fn().mockResolvedValueOnce({ ok: true, id: 'one' }).mockResolvedValueOnce({ ok: true, id: 'two' })
     Object.assign(api.topics, { list, create })
     await render()
-    await createFromSidebar('第一项')
+    await createFromPicker('第一项')
     expect(localStorage.getItem('meerkat.topic')).toBe('one')
-    await createFromSidebar('第二项')
+    await createFromPicker('第二项')
     await act(async () => first.resolve([...existing, { ...existing[0]!, id: 'one' }]))
     expect(localStorage.getItem('meerkat.topic')).toBe('two')
-    await click('主题b')
+    await chooseTopic('主题b')
     await act(async () => second.resolve([...existing, { ...existing[0]!, id: 'one' }, { ...existing[0]!, id: 'two' }]))
     expect(localStorage.getItem('meerkat.topic')).toBe('b')
   })
 
-  it('侧栏创建遇到 ID 冲突时不选中已有主题', async () => {
+  it('主题菜单创建遇到 ID 冲突时不选中已有主题', async () => {
     const create = vi.fn().mockResolvedValue({ ok: false, error: '主题已存在' })
     Object.assign(api.topics, { create })
     await render()
-    await createFromSidebar('新主题')
+    await createFromPicker('新主题')
     expect(create).toHaveBeenCalledOnce()
     expect(localStorage.getItem('meerkat.topic')).toBe('a')
     expect(host.textContent).toContain('创建失败')
@@ -275,13 +283,13 @@ describe('主题选择', () => {
     const create = vi.fn().mockReturnValue(pending.promise)
     Object.assign(api.topics, { create, list })
     await render()
-    await createFromSidebar('新主题')
+    await createFromPicker('新主题')
     const input = host.querySelector<HTMLInputElement>('input[placeholder="主题名，回车创建"]')!
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       input.blur()
     })
-    await click('主题b')
+    await chooseTopic('主题b')
     await act(async () => pending.resolve({ ok: true, id: 'new' }))
     expect(create).toHaveBeenCalledOnce()
     expect(localStorage.getItem('meerkat.topic')).toBe('b')
@@ -479,8 +487,8 @@ describe('简报页头', () => {
       expect(document.activeElement).toBe(button)
       expect(button.getAttribute('aria-expanded')).toBe('true')
     }
-    await click('主题b')
-    await click('主题a')
+    await chooseTopic('主题b')
+    await chooseTopic('主题a')
     expect(host.querySelector('button[aria-label="检查详情"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
@@ -509,7 +517,7 @@ describe('简报页头', () => {
     expect(main.textContent).not.toMatch(/取消|正在采集|检查中/)
     const check = [...main.querySelectorAll('button')].find(button => button.textContent === '重新检查')
     expect(check?.disabled).toBe(true)
-    await click('主题b')
+    await chooseTopic('主题b')
     expect(main.textContent).toContain('正在采集')
     expect(main.textContent).toContain('取消')
   })
@@ -555,7 +563,7 @@ describe('简报页头', () => {
     }
   }
 
-  it('当日仅显示一次日期，主题与时段可在简报详情中核对', async () => {
+  it('当日仅显示一次主题和日期，时段可在简报详情中核对', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
     api.briefLatest.mockResolvedValue(shortBrief())
     await render()
@@ -566,7 +574,8 @@ describe('简报页头', () => {
     expect(time?.querySelector('.sr-only')?.textContent).toBe('2026年')
     expect(header.querySelectorAll('time')).toHaveLength(1)
     await click('简报详情与操作')
-    expect(header.textContent).toContain('主题a')
+    expect(host.querySelector('[aria-label="切换主题"]')?.textContent).toBe('主题a')
+    expect(header.textContent).not.toContain('主题a')
     expect(header.textContent?.match(/近 48 小时/g)).toHaveLength(1)
   })
 
@@ -852,7 +861,7 @@ describe('简报的阅读状态', () => {
     expect(host.querySelector('h1')?.textContent).toBe('今日简报')
     expect(host.querySelector('main header h1')?.classList.contains('sr-only')).toBe(true)
     await click('简报详情与操作')
-    expect(host.querySelector('main header')?.textContent).toContain('主题a')
+    expect(host.querySelector('[aria-label="切换主题"]')?.textContent).toBe('主题a')
     await click('重新检查')
     expect(runNow.mock.calls).toEqual([['a']])
   })
@@ -976,21 +985,21 @@ describe('简报的阅读状态', () => {
     await draft()
     await click('保存判断')
     if (scenario === '切换主题后输入') {
-      await click('主题b')
-      await click('主题a')
+      await chooseTopic('主题b')
+      await chooseTopic('主题a')
     }
     if (scenario === '取消后重新输入') await click('取消')
     const note = scenario === '取消后重新输入' ? '草稿甲' : '草稿乙'
     await draft(note)
     await act(async () => pending.resolve())
     expect(editor()?.value).toBe(note)
-    await click('主题b')
-    await click('主题a')
+    await chooseTopic('主题b')
+    await chooseTopic('主题a')
     await openCard()
     expect(editor()?.value).toBe(note)
     await click('取消')
-    await click('主题b')
-    await click('主题a')
+    await chooseTopic('主题b')
+    await chooseTopic('主题a')
     await openCard()
     expect(editor()).toBeNull()
   })
@@ -1002,11 +1011,11 @@ describe('简报的阅读状态', () => {
     await click('简报详情与操作')
     await click('更新')
     expect(host.textContent).toContain('更新中')
-    await click('主题b')
+    await chooseTopic('主题b')
     expect(host.textContent).not.toMatch(/更新中|检查中|正在采集/)
-    await click('主题a')
+    await chooseTopic('主题a')
     expect(host.textContent).toContain('更新中')
-    await click('主题b')
+    await chooseTopic('主题b')
     await act(async () => pending.resolve({ ok: true, keptExisting: true, notice: '保留主题甲的简报' }))
     expect(host.textContent).toContain('文章b1')
     expect(host.textContent).not.toContain('保留主题甲的简报')
@@ -1032,9 +1041,9 @@ describe('简报的阅读状态', () => {
     await click('手机阅读')
     const incoming = Promise.withResolvers<ReturnType<typeof edition>>()
     api.briefLatest.mockReturnValueOnce(incoming.promise)
-    await click('主题b')
+    await chooseTopic('主题b')
     expect(host.textContent).not.toContain('文章a1')
-    await click('主题a')
+    await chooseTopic('主题a')
     await act(async () => {
       incoming.resolve(edition('b'))
       share.resolve({ ok: true, url: 'https://example.org/old' })
@@ -1050,18 +1059,18 @@ describe('简报的阅读状态', () => {
     await click('简报详情与操作')
     await click('手机阅读')
     expect(host.textContent).toContain('https://example.org/share')
-    await click('主题b')
+    await chooseTopic('主题b')
     expect(host.textContent).toContain('文章b1')
     expect(editor()).toBeNull()
     expect(host.textContent).not.toContain('https://example.org/share')
     expect(api.share.stop).toHaveBeenCalled()
-    await click('主题a')
+    await chooseTopic('主题a')
     await openCard()
     expect(editor()?.value).toBe('草稿甲')
     await click('保存判断')
     expect(api.decisions.save).toHaveBeenCalledWith({ itemId: 'a1', note: '草稿甲' })
-    await click('主题b')
-    await click('主题a')
+    await chooseTopic('主题b')
+    await chooseTopic('主题a')
     await openCard()
     expect(editor()).toBeNull()
   })

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { BriefItem } from '../lib/parseBrief'
 import type { BriefData } from '../lib/useBriefData'
@@ -20,9 +20,13 @@ interface Props extends EditionProps {
 /** Key by edition revision so panels, sharing and reading state stay with their own brief. */
 export function BriefView({ flags, urlToIds, decisions, onOpenStory, topicId, ...edition }: Props): React.JSX.Element {
   const { brief, trace } = edition
+  const listId = useId()
+  const [open, setOpen] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   const allItems = useMemo(() => brief.sections.flatMap((s) => s.items), [brief])
   const highlights = useMemo(() => resolveHighlights(brief.highlights, allItems), [brief.highlights, allItems])
+  const foldable = highlights.length > 0 && allItems.length > 0
+  const folded = foldable && !open
   const { idOf } = flags
   const evidence = useMemo(() => evidenceByUrl(trace), [trace])
   const [cursor, setCursor] = useState<number>()
@@ -44,23 +48,26 @@ export function BriefView({ flags, urlToIds, decisions, onOpenStory, topicId, ..
     return auditTrust(items, !!trace)
   }, [cards, trace])
 
-  const jumpTo = useCallback((index: number) => {
+  const jumpTo = useCallback((index: number, expand = false) => {
     const item = allItems[index]
     if (!item) return
+    const reveal = expand && !flags.of(idOf(item.key)).isHidden && !expanded.get(item.key)
+    // Measure only after both the index and the target have their final height.
+    if (folded || reveal) {
+      flushSync(() => {
+        setOpen(true)
+        if (reveal) toggleCard(item.key)
+      })
+    }
     setCursor(index)
     const card = listRef.current?.querySelector<HTMLElement>(`#card-${item.key}`)
     card?.focus({ preventScroll: true })
     card?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  }, [allItems])
+  }, [allItems, flags, idOf, folded, expanded])
 
   function jumpToCard(key: string) {
     const index = cards.get(key)?.index
-    if (index === undefined) return
-    // The scroll target must have its expanded height before centering.
-    if (!flags.of(idOf(key)).isHidden && !expanded.get(key)) {
-      flushSync(() => toggleCard(key))
-    }
-    jumpTo(index)
+    if (index !== undefined) jumpTo(index, true)
   }
 
   useEffect(() => {
@@ -112,27 +119,39 @@ export function BriefView({ flags, urlToIds, decisions, onOpenStory, topicId, ..
   return (
     <>
       <BriefHeader {...edition} audit={audit} allItems={allItems} onJump={jumpToCard} />
-      <div ref={listRef} className="order-3 mt-2 min-w-0 basis-full pb-16 text-ink @container">
-        {flags.error && (
-          <p role="alert" className="my-3 rounded-lg bg-alert/10 px-4 py-3 text-[12px] text-alert">{flags.error}</p>
-        )}
-        {highlights.length > 0 && (
-          <section aria-label="三句话速览">
-            {highlights.map((row, i) => (
-              <HighlightRow key={i} {...row} number={i + 1} onJump={jumpToCard} />
-            ))}
-          </section>
-        )}
-
+      {flags.error && (
+        <p role="alert" className="basis-full py-2 text-alert">{flags.error}</p>
+      )}
+      {highlights.length > 0 && (
+        <section aria-label="三句话速览" className="brief-highlights">
+          {highlights.map((row, i) => <HighlightRow key={i} {...row} onJump={jumpToCard} />)}
+        </section>
+      )}
+      {foldable && (
+        <button type="button" className="brief-toggle" aria-expanded={open} aria-controls={listId}
+          onClick={event => {
+            if (open) {
+              setCursor(undefined)
+              setOpen(false)
+            } else {
+              flushSync(() => setOpen(true))
+              event.currentTarget.scrollIntoView({ block: 'start' })
+            }
+          }}>
+          {open ? '收起简报' : `展开 ${allItems.length} 条简报`}
+          <DownArrow className={open ? 'rotate-180' : ''} />
+        </button>
+      )}
+      <div ref={listRef} id={listId} hidden={folded} className="brief-items min-w-0 basis-full text-ink @container">
         {brief.sections.map((section) => {
           const visible = section.items.filter((i) => !flags.of(flags.idOf(i.key)).isHidden).length
           return (
             <section key={section.items[0]?.key ?? section.heading} className="mt-5">
-              <h2 className="mb-2.5 flex items-center gap-2 pl-0.5 text-[13px] font-bold text-ink">
+              <h2 className="mb-2.5 flex items-center gap-2 pl-0.5 text-[13px] font-semibold text-ink">
                 {section.heading.replace(/^[\u2460-\u2473]\s*/, '')}
-                <span className="text-[11px] font-medium tabular-nums text-ink-3">{visible}</span>
+                <span className="text-[11px] font-normal tabular-nums text-ink-3">{visible}</span>
               </h2>
-              <div className="overflow-hidden rounded-xl border border-rule bg-white/85 divide-y divide-rule">
+              <div className="-mx-4 divide-y divide-rule">
                 {section.items.map((item) => {
                   const { index: globalIndex, evidence: cardEvidence } = cards.get(item.key)!
                   const id = flags.idOf(item.key)
@@ -183,14 +202,9 @@ export function BriefView({ flags, urlToIds, decisions, onOpenStory, topicId, ..
         })}
 
         {brief.punchline && (
-          <section className="relative mt-6 overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#111827,#1f2937)] px-6 py-5">
-            <div className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[radial-gradient(circle,rgba(99,102,241,0.5),transparent_70%)]" />
-            <div className="relative">
-              <div className="mb-2 text-[12px] font-semibold tracking-[0.18em] text-[#9ca3af]">今日一句</div>
-              <p className="max-w-[58ch] text-[15.5px] font-semibold leading-[1.75] tracking-[-0.01em] text-[#f3f4f6]">
-                {brief.punchline}
-              </p>
-            </div>
+          <section className="mt-8 border-t border-rule pt-5">
+            <h2 className="mb-2 text-[13px] text-ink-2">今日一句</h2>
+            <p className="leading-loose">{brief.punchline}</p>
           </section>
         )}
 
@@ -208,42 +222,35 @@ export function BriefView({ flags, urlToIds, decisions, onOpenStory, topicId, ..
   )
 }
 
-function HighlightRow({ text, targets, number, onJump }: {
+function DownArrow({ className }: { className: string }) {
+  return (
+    <svg className={className} aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+      <path d="M8 2v11m-5-5 5 5 5-5" />
+    </svg>
+  )
+}
+
+function HighlightRow({ text, targets, onJump }: {
   text: string
   targets: BriefItem[]
-  number: number
   onJump: (key: string) => void
 }): React.JSX.Element {
-  const content = (
-    <>
-      <span className="w-3 shrink-0 text-[12px] leading-6 tabular-nums text-ink-3">
-        {number}
-      </span>
-      <span className="min-w-0 text-pretty text-[14px] leading-6 [overflow-wrap:anywhere]">{text}</span>
-    </>
-  )
-  const row = 'flex w-full gap-2.5 py-2 text-left text-ink'
   const [target] = targets
-  if (!target) return <div className={row}>{content}</div>
-  const action = `${row} group cursor-pointer hover:text-accent focus-visible:outline-accent`
-  const hint = 'ml-auto shrink-0 self-center text-[12px] text-ink-3 group-hover:text-accent group-focus-visible:text-accent'
+  if (!target) return <p>{text}</p>
+  const hint = 'ml-2 inline-block align-middle text-[12px] leading-none text-ink-3 group-hover:text-accent group-focus-visible:text-accent'
   if (targets.length === 1) {
     return (
-      <button type="button" className={action} title={`跳转到「${target.title}」`} onClick={() => onJump(target.key)}>
-        {content}
-        <svg className={hint} aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
-          <path d="M8 2v11m-5-5 5 5 5-5" />
-        </svg>
+      <button type="button" className="group cursor-pointer text-left" title={`跳转到「${target.title}」`} onClick={() => onJump(target.key)}>
+        {text}<DownArrow className={hint} />
       </button>
     )
   }
   return (
     <details>
-      <summary className={action}>
-        {content}
-        <span className={hint}>{targets.length} 张卡片</span>
+      <summary className="group cursor-pointer list-none">
+        {text}<span className={hint}>{targets.length} 张卡片</span>
       </summary>
-      <div className="flex flex-col gap-1 pb-3 pl-[26px]">
+      <div className="flex flex-col gap-1 pt-2">
         {targets.map(item => (
           <button
             key={item.key}

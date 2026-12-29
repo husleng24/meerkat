@@ -87,7 +87,7 @@ To use the changes, open 设置 → 手动运行 (运行与导出 in the develop
 
 ## Ask questions, group coverage and explore videos
 
-- **Ask about an edition** by opening chat at the bottom right (bottom of the sidebar in the development build). Pick a configured provider. Each topic has one conversation per day. The model receives the brief and thread history. Unselected raw material stays out of this chat. See [Brief chat](AI-CHAT.md).
+- **Ask about an edition** by clicking the Meerkat icon at the top left of Today, or the chat button at the bottom of the sidebar on other pages. Pick a configured provider. Each topic has one conversation per day. The model receives the brief and thread history. Unselected raw material stays out of this chat. See [Brief chat](AI-CHAT.md).
 - **Investigate an item** by selecting text to ask a question. Within a news card, you can also choose Track (跟踪). In a comment, try `@agent 请整理这件事的时间线` to request a timeline. Expand the [timeline](EVENT-TIMELINE.md) for sources, gaps and open questions. With no model or invalid citations, reports appear grouped by date.
 - **Browse by company or person** in Entities (实体). Meerkat recognizes official OpenAI and Anthropic sites and GitHub release links alongside aliases. For example, it can file a Claude Code release under Anthropic even when the title is just a version number. Add aliases to improve matching. Merge related events or choose 拆分事件 to split one. Restore automatic grouping with 恢复自动事件. Event and item judgments remain separate.
 - **Explore a video** in 视频解读. Add a YouTube creator by `@handle` or channel URL and choose from the latest 12 videos. Captions are required. Meerkat does no audio transcription. A model can suggest what to watch, timestamps and chapters. The transcript comes from the captions. Copy the report or export Markdown.
@@ -95,7 +95,7 @@ To use the changes, open 设置 → 手动运行 (运行与导出 in the develop
 ## Send, share and update
 
 - **Scheduled delivery**. In 设置 → 每日推送, configure a webhook or SMTP, save and send a test. Open 定时简报交付记录 and filter for 待处理. When a delivery needs attention for the current topic, Today also shows 查看交付记录. If the result is unknown (结果未知), check the destination before resending. See [Delivery and retries](DATA.en.md#scheduled-delivery).
-- **Phone reading**. Click 手机阅读 in Today. Open the link on your phone on the same trusted network. Anyone who can reach the computer and has the link can read the snapshot. Stop sharing when done. Links expire after 30 minutes. See [Phone reading](DATA.en.md#phone-reading).
+- **Phone reading**. Open the top-right menu (…) in Today and click 手机阅读. Open the link on your phone on the same trusted network. Anyone who can reach the computer and has the link can read the snapshot. Stop sharing when done. Links expire after 30 minutes. See [Phone reading](DATA.en.md#phone-reading).
 - **Export**. In 设置 → 手动运行 (运行与导出 in the development build), export the selected topic’s latest brief as Markdown, HTML or PDF, or choose 复制富文本 to paste into email.
 - **Updates**. Click the download icon with a red dot near the lower left, or click 检查更新 in 设置 → 关于 (关于与反馈 in the development build). Check the version and installer, download in your browser, quit from the tray and install manually. Review [backup and recovery](DATA.en.md#upgrades-and-recovery) first.
 
@@ -107,7 +107,7 @@ These changes are not in the v0.2.2 installers. See the [development build scree
 
 | Destination | What to do |
 | --- | --- |
-| Today (今日) | Start with pending updates for the selected topic. Click the tracking summary to see when checks ran and what they covered. 查看依据 shows the evidence. 稍后再看 keeps the update pending. |
+| Today (今日) | Click the topic beside the date to switch or create a topic. Review pending updates, then use 展开 N 条简报 or press j to read the full list. Click the tracking summary to see when checks ran and what they covered. 查看依据 shows the evidence. 稍后再看 keeps the update pending. |
 | Tracking (跟踪) | Manage alerts for products and events. Open 复核与记录 on a tracked product to check release evidence. Expand 设置个人条件 to enter your environment and retest criteria. |
 | Weekly review (周回顾) | For outstanding checks (当前待核事项), click 回到复核. Below, review the last seven days of product decisions, notes and updates. Marking an update seen keeps it in this history. |
 | Library (资料库) | Switch between search (搜索), past briefs (历史简报), videos (视频解读) and entities (实体). Click 今日 to return to the latest edition. |

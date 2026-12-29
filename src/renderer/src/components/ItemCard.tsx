@@ -130,22 +130,25 @@ export function ItemCard({
   return (
     <article
       id={`item-${item.key}`}
+      aria-current={selected || undefined}
       data-item-id={tracking?.itemId}
       data-item-title={title}
       data-topic-id={selectedTopic}
       onClick={onSelect}
       onFocus={onSelect}
-      className={`border-l-2 [overflow-wrap:anywhere] ${selected ? 'border-accent bg-accent-soft/35' : 'border-transparent'}`}
+      className="[overflow-wrap:anywhere] aria-[current=true]:bg-accent-soft/65"
     >
       <h3>
         <button
           type="button"
           aria-expanded={expanded ?? false}
           onClick={onToggle}
-          className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-accent-soft/40 focus-visible:outline-offset-[-2px]"
+          className={`flex w-full items-center gap-3 px-4 py-3 text-left focus-visible:outline-offset-[-2px] ${selected ? '' : 'hover:bg-accent-soft/35'}`}
         >
           <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 @min-[570px]:flex-row @min-[570px]:items-baseline @min-[570px]:justify-between">
-            <span className={`text-[14.5px] font-semibold leading-[1.55] ${read ? 'text-ink-2' : 'text-ink'}`}>{item.title}</span>
+            <span className={`text-[14.5px] leading-[1.55] ${expanded ? 'font-medium' : 'font-normal'} ${read ? 'text-ink-2' : 'text-ink'}`}>
+              {item.title}
+            </span>
             <span className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] leading-5 @min-[570px]:shrink-0 @min-[570px]:max-w-[45%]">
               {saved && <span aria-label="已收藏" className="text-accent">★</span>}
               {!expanded && editor && <DraftStatus draft={editor.draft} pending={editor.pending} />}

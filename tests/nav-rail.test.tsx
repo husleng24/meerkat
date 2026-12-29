@@ -24,6 +24,7 @@ afterEach(async () => {
   root = null
   host = null
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('左侧常驻导航栏', () => {
@@ -35,8 +36,40 @@ describe('左侧常驻导航栏', () => {
     const el = await render(<NavRail active="today" attentionSources={0} onNavigate={onNavigate} />)
     const buttons = [...el.querySelectorAll('nav button')]
     expect(buttons.map(b => b.textContent)).toEqual(['今日', '跟踪', '周回顾', '资料库', '设置'])
+    expect(el.querySelector('nav svg')).toBeNull()
+    expect(el.querySelector('img')?.getAttribute('src')).toBe('./icon-meerkat-64.png')
+    expect(el.querySelector('[aria-label="打开 AI 对话"]')).toBeNull()
     for (const button of buttons) await act(async () => (button as HTMLButtonElement).click())
     expect(onNavigate.mock.calls).toEqual([['today'], ['stories'], ['review'], ['search'], ['settings']])
+  })
+
+  it('今日图标可打开对话，切到其他页面保留草稿，返回后仍可从图标继续', async () => {
+    vi.stubGlobal('meerkat', {
+      chat: { models: async () => [], ensure: async () => ({ id: 'brief', scope: 'brief' }), messages: async () => [] }
+    })
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
+    const node = (active: string) => (
+      <NavRail active={active} attentionSources={3} onNavigate={vi.fn()}
+        chat={{ topicId: 'a', briefDate: '2026-12-29', hasPrevious: false }} />
+    )
+    const el = await render(node('today'))
+    const launcher = el.querySelector<HTMLButtonElement>('[aria-label="打开 AI 对话"]')!
+    expect(launcher.querySelector('img')).not.toBeNull()
+    expect(el.querySelector('[aria-label="3 个事实源需关注"]')).not.toBeNull()
+    await act(async () => launcher.click())
+    const draft = el.querySelector('textarea')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(draft, '待核对的来源')
+      draft.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => root!.render(node('stories')))
+    expect(el.querySelector('nav svg')).not.toBeNull()
+    expect(el.querySelector('textarea')?.value).toBe('待核对的来源')
+    await act(async () => launcher.click())
+    await act(async () => root!.render(node('today')))
+    expect(el.querySelector('[aria-label="打开 AI 对话"]')).toBe(launcher)
+    await act(async () => launcher.click())
+    expect(el.querySelector('textarea')?.value).toBe('待核对的来源')
   })
 
   it.each(['search', 'timeline', 'videos', 'entities'])('资料库的 %s 高亮所属分组，子页都可以直达', async (active) => {

@@ -98,7 +98,38 @@ afterEach(async () => {
   container.remove()
 })
 
-describe('速览跳转', () => {
+describe('速览与正文', () => {
+  const openButton = () => container.querySelector<HTMLButtonElement>('button.brief-toggle[aria-controls]')!
+  const index = () => document.getElementById(openButton().getAttribute('aria-controls')!)!
+
+  it('速览先读，展开条数取自实际正文，折叠后保留展开状态但不对隐藏的条目执行快捷键', async () => {
+    expect(openButton().textContent).toContain('展开 3 条简报')
+    expect(openButton().getAttribute('aria-expanded')).toBe('false')
+    expect(index().hidden).toBe(true)
+    await act(async () => openButton().click())
+    expect(index().hidden).toBe(false)
+    await act(async () => index().querySelector<HTMLButtonElement>('article h3 button')!.click())
+    await act(async () => openButton().click())
+    expect(index().hidden).toBe(true)
+    await key('m')
+    expect(calls).toEqual([])
+    await key('j')
+    expect(openButton().getAttribute('aria-expanded')).toBe('true')
+    expect(index().hidden).toBe(false)
+    expect(document.activeElement?.id).toBe('card-s0-i0')
+    expect(index().querySelector('article')?.textContent).toContain('甲的正文')
+    expect(calls).toEqual([])
+  })
+
+  it('无速览时直接读正文，无正文时不提供空的展开操作', async () => {
+    await act(async () => root.render(<Harness brief={{ ...defaultBrief, highlights: [] }} />))
+    expect(openButton()).toBeNull()
+    expect(container.querySelector('article')!.closest('[hidden]')).toBeNull()
+    await act(async () => root.render(<Harness brief={{ ...defaultBrief, sections: [] }} />))
+    expect(openButton()).toBeNull()
+    expect(container.textContent).toContain('第一条速览')
+  })
+
   it('公司或补丁版本冲突时保留速览文字，不提供跳错卡片的入口', async () => {
     const brief = parseBrief(`## 三句话速览
 1. OpenAI API 预计下月推出新功能。
@@ -124,7 +155,7 @@ describe('速览跳转', () => {
 - **OpenAI 开源离线语音识别工具** 代码托管在 GitHub。[丙](https://example.org/c)`)
     await act(async () => root.render(<Harness brief={brief} />))
     const rows = container.querySelectorAll<HTMLButtonElement>('section[aria-label="三句话速览"] button')
-    expect(container.querySelector('article.border-accent')).toBeNull()
+    expect(container.querySelector('article[aria-current="true"]')).toBeNull()
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toContain(brief.highlights[1])
     expect(rows[0]!.querySelector('svg')).not.toBeNull()
@@ -133,7 +164,7 @@ describe('速览跳转', () => {
     await act(async () => rows[0]!.click())
     expect(target.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }))
     expect(document.activeElement).toBe(target)
-    expect(target.querySelector('article')?.classList.contains('border-accent')).toBe(true)
+    expect(container.querySelector('article[aria-current="true"]')).toBe(target.querySelector('article'))
     expect(target.querySelector('h3 button')?.getAttribute('aria-expanded')).toBe('true')
     expect(target.textContent).toContain('代码托管在 GitHub')
     expect(window.open).not.toHaveBeenCalled()
@@ -160,6 +191,7 @@ describe('速览跳转', () => {
     expect([...choices].map(button => button.textContent)).toEqual(['甲事件', '丙事件'])
     await act(async () => choices[1]!.click())
     expect(container.querySelectorAll('h3 button[aria-expanded="true"]')).toHaveLength(1)
+    expect(index().hidden).toBe(false)
     expect(container.querySelector('#item-s1-i0')?.textContent).toContain('丙的正文')
     await key('s')
     expect(calls).toEqual([['id-s1-i0', 'isSaved']])
@@ -261,7 +293,8 @@ describe('紧凑阅读', () => {
   it('移动只改变选中项，组合键不移动，回车可展开选中条目', async () => {
     await key('j')
     await key('j')
-    expect(container.querySelector('[aria-expanded="true"]')).toBeNull()
+    expect(container.querySelector('.brief-toggle')?.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('article [aria-expanded="true"]')).toBeNull()
     await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })) })
     await key('s')
     expect(calls).toEqual([['id-s0-i1', 'isSaved']])
@@ -286,7 +319,7 @@ describe('BriefView 键盘模型', () => {
     for (const action of ['s', 'h', 'm', 'o']) await key(action)
     expect(calls).toEqual([])
     expect(window.open).not.toHaveBeenCalled()
-    expect(container.querySelector('article.border-accent')).toBeNull()
+    expect(container.querySelector('article[aria-current="true"]')).toBeNull()
     await key('j')
     expect(document.activeElement?.id).toBe('card-s0-i0')
     await key('s')
@@ -333,7 +366,7 @@ describe('BriefView 键盘模型', () => {
     await act(async () => render(true))
     expect(document.activeElement?.closest('dialog[open]')).toBeTruthy()
     await key('j')
-    expect(container.querySelector('article.border-accent')).toBeNull()
+    expect(container.querySelector('article[aria-current="true"]')).toBeNull()
     await key('Escape')
     expect(container.querySelector('dialog[open]')).toBeNull()
     expect(menu.getAttribute('aria-expanded')).toBe('true')

@@ -7,7 +7,6 @@ interface Props {
   date: string
   kind: 'incomplete' | 'no-change'
   period: BriefData['period']
-  topicName?: string
   trace: BriefData['trace']
   refresh?: TopicRefresh
   latestCollection?: BriefData['latestCollection']
@@ -18,7 +17,6 @@ export function NoChangeView({
   date,
   kind,
   period,
-  topicName,
   trace,
   refresh,
   latestCollection,
@@ -35,13 +33,12 @@ export function NoChangeView({
     ? '跟踪进展单独记录，可在「跟踪」查看。'
     : '这期简报没有留存完整的来源统计。'
   return (
-    <div className="mx-auto max-w-[780px] px-9 pb-5 max-[760px]:px-[22px]">
-      <section className="card px-6 py-5">
+    <div className="today-notice pb-5">
+      <section className="border-t border-rule py-5">
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium tabular-nums text-ink-3">
-          {topicName && <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-accent">{topicName}</span>}
           {date}
         </div>
-        <h1 className="mt-3 text-[20px] font-bold leading-tight tracking-[-0.03em] text-ink">
+        <h1 className="mt-3 text-[17px] leading-normal text-ink">
           {historical ? '历史简报' : heading}
         </h1>
         {historical && <p className="mt-2 font-medium text-ink">{heading}</p>}
@@ -55,15 +52,15 @@ export function NoChangeView({
         <dl className="mt-4 grid grid-cols-3 gap-3 border-t border-cream pt-3 text-[12px]">
           <div>
             <dt className="text-ink-3">信息源</dt>
-            <dd className="mt-1 text-[18px] font-semibold tabular-nums text-ink">{sourceCount ?? '—'}</dd>
+            <dd className="mt-1 text-[16px] tabular-nums text-ink">{sourceCount ?? '—'}</dd>
           </div>
           <div>
             <dt className="text-ink-3">新候选</dt>
-            <dd className="mt-1 text-[18px] font-semibold tabular-nums text-ink">{candidates ?? '—'}</dd>
+            <dd className="mt-1 text-[16px] tabular-nums text-ink">{candidates ?? '—'}</dd>
           </div>
           <div>
             <dt className="text-ink-3">此前已收录</dt>
-            <dd className="mt-1 text-[18px] font-semibold tabular-nums text-ink">{droppedAsBriefed ?? '—'}</dd>
+            <dd className="mt-1 text-[16px] tabular-nums text-ink">{droppedAsBriefed ?? '—'}</dd>
           </div>
         </dl>
 

@@ -160,18 +160,17 @@ export function WatchCheck({ story }: { story: StoryPayload }) {
 
 interface TodayProps {
   progress: ReturnType<typeof topicProgress>
-  inline?: boolean
   onOpen: (id: string) => void
   onSources?: () => void
   onManage: () => void
 }
 
-export function TodayTracking({ progress, inline, onOpen, onSources, onManage }: TodayProps) {
+export function TodayTracking({ progress, onOpen, onSources, onManage }: TodayProps) {
   const { loading, failed, retry } = useStories()
   const [expanded, setExpanded] = useState(false)
   const [details, setDetails] = useState(false)
   const id = useId()
-  const frame = 'mb-3 text-[12px] leading-5'
+  const frame = 'today-tracking'
   if (loading) return <p className={frame} role="status">正在读取跟踪状态…</p>
   if (failed) return (
     <p role="alert" className={frame + ' text-alert'}>
@@ -181,13 +180,13 @@ export function TodayTracking({ progress, inline, onOpen, onSources, onManage }:
   const { summary, quietSummary, pending, details: items, gaps, active } = progress
   const visible = expanded ? pending : pending.slice(0, 3)
   return (
-    <section aria-label="本主题跟踪" className={inline ? 'contents text-[12px] leading-5' : frame}>
-      <div className={gaps.length ? 'text-amber-800' : 'text-ink-2'}>
+    <section aria-label="本主题跟踪" className={frame}>
+      <div className={gaps.length ? 'text-amber-800' : 'text-accent'}>
         {items.length ? (
           <button aria-label="检查详情" title={details ? '收起详情' : '检查详情'} aria-controls={id}
             aria-describedby={id + '-summary'} aria-expanded={details} className="brief-disclosure py-1"
             onClick={() => setDetails(!details)}>
-            <span id={id + '-summary'} role="status">{inline && !details && quietSummary ? quietSummary : summary}</span>
+            <span id={id + '-summary'} role="status">{!details && quietSummary ? `跟踪已检查，${quietSummary}。` : summary}</span>
           </button>
         ) : (
           <>
@@ -205,7 +204,7 @@ export function TodayTracking({ progress, inline, onOpen, onSources, onManage }:
         {onSources && <button className="py-2 text-accent hover:underline" onClick={onSources}>检查事实源</button>}
       </div>}
       {visible.map(s => (
-        <div key={s.id} className="mt-2 rounded-xl border border-rule bg-white px-4 py-3">
+        <div key={s.id} className="today-pending mt-2 border-t border-rule py-3 font-sans text-[12px] leading-5">
           <div className="flex items-start justify-between gap-3">
             <h3 className="min-w-0 break-words text-[14px] font-semibold text-ink">{progressHeadline(s, s.pending[0])}</h3>
             <button className="shrink-0 text-accent hover:underline" onClick={() => onOpen(s.id)}>查看跟踪</button>

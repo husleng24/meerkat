@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Sidebar } from './components/Sidebar'
+import { TopicPicker } from './components/TopicPicker'
 import { isLibrary, LibraryNavigation, NavRail } from './components/NavRail'
 import { ContextSidebar } from './components/ContextSidebar'
 import { BriefView } from './components/BriefView'
@@ -175,7 +175,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   const emptyBrief = kind === 'no-change' || kind === 'incomplete'
   const activeRun = runStatus.running && runStatus.topicId === activeId
 
-  // ⌘1–9 直接切主题：侧栏是扁平列表，序号就是列表顺序（跨领域也成立）
+  // Number shortcuts follow the same order as the topic picker.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (onboarding.shouldShow || nav === 'onboarding') return
@@ -249,10 +249,9 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
   }
 
   const showBrief = nav === 'today' && !loading && brief && !emptyBrief
-  const inline = !!(showBrief && period === 'today' && progress?.quietSummary && !tracking.loading && !tracking.failed)
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className={`flex h-full overflow-hidden${nav === 'today' ? ' today-page' : ''}`}>
       {/* 没有它，隐藏标题栏的窗口无法拖动 */}
       {IS_MAC && <div className="app-drag-strip" aria-hidden="true" />}
       <NavRail
@@ -264,17 +263,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           topicId: activeId, briefDate: loading ? null : briefDate, revision, hasPrevious: previousDate.length > 0
         } : undefined}
       />
-      {nav === 'today' ? (
-        <Sidebar
-          topics={topics}
-          activeTopic={activeId}
-          onPickTopic={pickTopic}
-          topicsAvailable={topicsAvailable}
-          onCreateTopic={async (input) => createTopic({ ...input, domainId: activeDomain })}
-        />
-      ) : (
-        <ContextSidebar nav={nav} />
-      )}
+      {nav !== 'today' && <ContextSidebar nav={nav} />}
 
       <main data-page={nav} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {nav !== 'today' && !settings && (
@@ -291,6 +280,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         )}
 
         {nav !== 'today' && <div className="lumen-glow" />}
+        {nav === 'today' && <div className="today-landscape" aria-hidden="true" />}
         <div key={nav === 'today' ? activeId : undefined} className="relative min-h-0 flex-1 overflow-y-auto">
           {nav === 'today' && !viewDate && activeId && (
             <DeliveryNotice topicId={activeId} onOpen={() => go('settings', { section: 'delivery-settings' })} />
@@ -312,13 +302,13 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           )}
 
           {!loading && brief && nav === 'today' && !viewDate && kind === 'aggregate' && !trace?.notice && !modelPromptDismissed && (
-            <div className="mx-auto max-w-[780px] px-9 pt-4">
+            <div className="today-notice pt-4">
               <ModelPrompt onOpenSettings={openModelSettings} onDismiss={dismissModelPrompt} />
             </div>
           )}
 
           {nav === 'today' && !viewDate && feedback && (
-            <div className="mx-auto max-w-[780px] px-9 pt-3 text-[12px] leading-5 max-[760px]:px-[22px]">
+            <div className="today-notice pt-3 text-[12px] leading-5">
               <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-alert' : 'text-ink-2'}>
                 {feedback.text}
               </p>
@@ -326,10 +316,16 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           )}
 
           {nav === 'today' && (
-            <div className={'mx-auto max-w-[780px] px-9 pt-3 max-[760px]:px-[22px]' +
-              (inline ? ' reading-inline flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] leading-5 text-ink-2' : '')}>
+            <div className="today-sheet">
+              <TopicPicker
+                topics={topics}
+                activeTopic={activeId}
+                onPickTopic={pickTopic}
+                topicsAvailable={topicsAvailable}
+                onCreateTopic={input => createTopic({ ...input, domainId: activeDomain })}
+              />
               {progress && (
-                <TodayTracking progress={progress} inline={inline} onOpen={openStory} onManage={() => go('stories')}
+                <TodayTracking progress={progress} onOpen={openStory} onManage={() => go('stories')}
                   onSources={emptyBrief ? undefined : () => go('sources')} />
               )}
               {showBrief && (
@@ -345,7 +341,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
                   comparison={comparison}
                   previousDate={previousDate}
                   topicId={activeId}
-                  topicName={activeTopic?.name}
                   rawMarkdown={raw}
                   kind={kind}
                   onOpenStory={openStory}
@@ -355,7 +350,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           )}
 
           {!loading && !briefError && nav === 'today' && !brief && !emptyBrief && (
-            <div className="px-10 py-16">
+            <div className="today-notice py-6">
               {viewDate && <h1 className="mb-2 text-[22px] font-bold text-ink">历史简报</h1>}
               <div className="text-[13px] text-ink-3">
                 {viewDate ? `${viewDate} 没有简报` : `「${activeTopic?.name ?? '这个领域'}」还没有简报`}
@@ -389,7 +384,6 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             <NoChangeView
               {...reading}
               kind={kind}
-              topicName={activeTopic?.name}
               trace={trace}
               onOpenSources={viewDate ? undefined : () => go('sources')}
             />
@@ -397,7 +391,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
 
           {!loading && brief && nav === 'today' && !viewDate && activeId && !tracking.loading &&
             !tracking.stories.some(s => s.productId && s.topicId === activeId) && (
-              <aside className="mx-auto max-w-[780px] px-9 pb-6 max-[760px]:px-[22px]">
+              <aside className="today-follow-up">
                 <NewProductTracking placement="today" topics={topics} activeTopic={activeId} onOpen={id => {
                   openStory(id)
                   reloadTopics()
@@ -480,7 +474,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           )}
 
           {nav === 'today' && viewDate && (
-            <div className="mx-auto mt-5 flex max-w-[780px] items-center gap-2 rounded-lg bg-accent-soft/60 px-4 py-2 text-[11.5px] text-ink-2">
+            <div className="today-notice mb-6 flex items-center gap-2 border-t border-rule py-3 text-[13px] text-ink-2">
               正在回看 {viewDate}
               <button onClick={() => setViewDate(null)} className="ml-auto font-medium text-accent hover:underline">
                 回到最新

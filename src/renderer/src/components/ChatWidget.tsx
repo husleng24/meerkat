@@ -36,9 +36,10 @@ function CommentCoverage({ target }: { target: Exclude<ChatTarget, { scope: 'bri
 }
 
 /** 面板选择当前对话对象，加载、重试与发送交由会话模块处理。 */
-export function ChatWidget({ topicId, briefDate, revision, hasPrevious, open, setOpen }: ChatContext & {
+export function ChatWidget({ topicId, briefDate, revision, hasPrevious, open, setOpen, launcher }: ChatContext & {
   open: boolean
   setOpen: (open: boolean) => void
+  launcher?: React.ReactElement | null
 }): React.JSX.Element {
   const [comment, setComment] = useState<Exclude<ChatTarget, { scope: 'brief' }> | null>(null)
   const [models, setModels] = useState<ChatModelPayload[]>([])
@@ -198,13 +199,13 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious, open, se
     }
   }
 
-  if (!api) return <></>
+  if (!api) return <>{launcher}</>
 
   return (
     <>
       {open && (
         <section
-          className="fixed bottom-4 left-[76px] z-40 flex h-[min(82vh,640px)] w-[420px] flex-col overflow-hidden rounded-2xl border border-rule bg-white"
+          className="absolute bottom-4 left-full z-40 ml-3 flex h-[min(82vh,640px)] w-[420px] flex-col overflow-hidden rounded-2xl border border-rule bg-white"
           style={{ boxShadow: '0 30px 80px -40px rgba(11,18,32,.45), 0 2px 8px rgba(11,18,32,.05)' }}
           role="dialog"
           aria-label="AI 对话"
@@ -407,13 +408,14 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious, open, se
         title={`问一问（${modifier}J）`}
         aria-expanded={open}
         aria-label={open ? '收起 AI 对话' : '打开 AI 对话'}
-        className="grid h-9 w-9 place-items-center rounded-full text-white transition-transform hover:scale-105"
-        style={{
+        className={launcher ? 'grid size-9 place-items-center rounded-lg hover:bg-cream aria-expanded:bg-accent-soft'
+          : 'grid h-9 w-9 place-items-center rounded-full text-white transition-transform hover:scale-105'}
+        style={launcher ? undefined : {
           background: 'linear-gradient(135deg,#4f46e5,#06b6d4)',
           boxShadow: '0 12px 30px -10px rgba(79,70,229,.55)'
         }}
       >
-        <span className="text-[18px] leading-none">{open ? '×' : '✦'}</span>
+        {launcher ?? <span className="text-[18px] leading-none">{open ? '×' : '✦'}</span>}
       </button>
     </>
   )

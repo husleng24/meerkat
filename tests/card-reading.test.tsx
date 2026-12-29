@@ -181,16 +181,22 @@ describe('卡片标记的最终状态', () => {
     expect(bridge.flags.set.mock.calls).toEqual([['main', { isRead: true }]])
   })
 
-  it('首个保存仍在进行时取消收藏并标为已读，保存完成后侧栏和重载都显示最后选择', async () => {
+  it('首个保存仍在进行时取消收藏并标为已读，保存完成后主题菜单和重载都显示最后选择', async () => {
     const { flags, first, bridge } = desktop()
     await focusFirstCard()
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="切换主题"]')!
+    await act(async () => trigger.click())
     expect(host.querySelector('[aria-label="1 条未读"]')).not.toBeNull()
+    await act(async () => trigger.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('article h3 button')!.focus())
     await key('s')
     await key('s')
     await key('m')
     expect(bridge.flags.set).toHaveBeenCalledTimes(1)
     await act(async () => first.resolve({ ok: true }))
     expect(flags).toMatchObject({ isSaved: false, isRead: true })
+    await act(async () => trigger.click())
+    expect(host.querySelector('aside[aria-label="主题列表"]')?.textContent).toContain('测试主题')
     expect(host.querySelector('[aria-label="1 条未读"]')).toBeNull()
     await act(async () => root.render(null))
     await act(async () => root.render(<App />))
