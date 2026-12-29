@@ -61,13 +61,21 @@ it('事件判断与首篇条目的判断各有修订标识，同一事件删除�
   store.stories.create({ id, title: 'Orbit', query: 'Orbit', aliases: ['Orbit'], status: 'active', missCount: 0,
     topicId: 'ai', itemId: 'start', eventKey, watch: { mode: 'counter' }, createdAt: at, updatedAt: at })
   const basis = store.stories.basis(id)
+  const gap = '官方采集异常，可能遗漏进展'
+  store.stories.update(id, {
+    check: { basis, at, covered: 0, total: 1, outcome: 'unsupported' },
+    coverageWarning: gap + '。无法核对跟踪对象或提醒条件，请检查目标和设置'
+  })
   const evidence = { itemId: 'news', title: '正式发布', summary: '', sourceName: '来源', url: 'https://example.org' }
   store.stories.addUpdate({ storyId: id, batchId: at, at, basis, kind: 'counter', previous: '跟踪', reason: '核对', evidence })
   const status = () => store.stories.summaries()[0]!.updates[0]!.basisStatus
   store.decisions.upsert({ itemId: 'start', note: changed, createdAt: at, updatedAt: at })
   expect(status()).toBeUndefined()
+  expect(store.stories.get(id)?.check?.outcome).toBe('unsupported')
   save(changed)
   expect(status()).toBe('changed')
+  expect(store.stories.get(id)?.check).toBeUndefined()
+  expect(store.stories.summaries()[0]?.coverageWarning).toBe(gap)
   store.eventNotes.remove(eventKey)
   expect(status()).toBe('deleted')
   expect(store.stories.summaries()[0]?.judgment).toBeUndefined()

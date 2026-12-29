@@ -95,6 +95,22 @@ describe('跟踪总览', () => {
     expect(el.textContent).not.toContain('暂无跟踪')
   })
 
+  it('无法核对跟踪对象时单独说明规则问题，来源缺口不会遮住提示', async () => {
+    const unsupported = { ...check, verifiedAt: undefined, outcome: 'unsupported' as const }
+    const rows = [story({ watch, check: unsupported })]
+    vi.stubGlobal('meerkat', { stories: { list: async () => rows } })
+    const el = await render(today(rows))
+    await act(async () => el.querySelector<HTMLButtonElement>('button[aria-label="检查详情"]')!.click())
+    expect(el.textContent).toContain('1 项检查不完整')
+    expect(el.textContent).toContain('无法核对跟踪对象')
+    expect(el.textContent).toContain('原始来源 1/1')
+    expect(el.textContent).not.toContain('覆盖不全')
+    const gap = story({ watch, coverageWarning: '官方来源采集异常', check: { ...unsupported, covered: 0 } })
+    await act(async () => root!.render(<StoryProvider>{today([gap])}</StoryProvider>))
+    expect(el.textContent).toContain('无法核对跟踪对象')
+    expect(el.textContent).toContain('官方来源采集异常')
+  })
+
   it('重复检查不遮住尚未读的首次发布，待看标题区别于跟踪原题与最新原材料', async () => {
     const rows = [story({ watch, check, title: '仍在测试', pending: [pending], pendingCount: 1, updates: [pending] })]
     vi.stubGlobal('meerkat', { stories: { list: async () => rows } })

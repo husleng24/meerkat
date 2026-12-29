@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { UpdateNotice } from '../src/renderer/src/components/UpdateNotice'
+import { RailPanels } from '../src/renderer/src/components/NavRail'
 import type { UpdateCheckPayload } from '../src/renderer/src/lib/ipc-types'
 
 let root: Root | null = null
@@ -50,7 +50,7 @@ describe('Sidebar update notice', () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       update: { latest: async () => info, onAvailable: () => () => {}, open }
     }
-    const el = await render(<UpdateNotice />)
+    const el = await render(<RailPanels />)
     const icon = el.querySelector('button') as HTMLButtonElement
     expect(icon.getAttribute('aria-label')).toContain('有新版本 v0.2.0')
     expect(el.querySelector('svg')).not.toBeNull()
@@ -69,7 +69,7 @@ describe('Sidebar update notice', () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       update: { latest: async () => info, onAvailable: () => () => {}, open }
     }
-    const el = await render(<UpdateNotice />)
+    const el = await render(<RailPanels />)
     const icon = el.querySelector('button') as HTMLButtonElement
 
     await act(async () => icon.click())
@@ -95,7 +95,7 @@ describe('Sidebar update notice', () => {
         open: vi.fn()
       }
     }
-    const el = await render(<UpdateNotice />)
+    const el = await render(<RailPanels />)
     await act(async () => (el.querySelector('button') as HTMLButtonElement).click())
     expect(el.textContent).toContain('Windows 安装包未签名')
     expect(el.textContent).not.toContain('macOS 包已签名并公证')
@@ -107,7 +107,7 @@ describe('Sidebar update notice', () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       update: { latest: async () => withoutAsset, onAvailable: () => () => {}, open }
     }
-    const fallback = await render(<UpdateNotice />)
+    const fallback = await render(<RailPanels />)
     await act(async () => (fallback.querySelector('button') as HTMLButtonElement).click())
     expect(fallback.textContent).toContain('未找到匹配当前设备的安装包')
     expect(fallback.textContent).toContain('打开 Release 页')
@@ -128,9 +128,29 @@ describe('Sidebar update notice', () => {
         open: vi.fn()
       }
     }
-    const el = await render(<UpdateNotice />)
+    const el = await render(<RailPanels />)
     expect(el.querySelector('button')).not.toBeNull()
+    await act(async () => el.querySelector('button')!.click())
+    expect(el.querySelector('[role="dialog"]')).not.toBeNull()
     await act(async () => push!({ ...info, current: '0.2.0', hasUpdate: false, download: undefined }))
+    expect(el.querySelector('button')).toBeNull()
+    await act(async () => push!(info))
+    expect(el.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('a late initial read cannot reopen a notice cleared by a newer check', async () => {
+    const initial = Promise.withResolvers<UpdateCheckPayload>()
+    ;(window as unknown as { meerkat: unknown }).meerkat = {
+      update: {
+        latest: () => initial.promise,
+        onAvailable: (notify: (v: UpdateCheckPayload) => void) => {
+          notify({ ...info, hasUpdate: false })
+          return () => {}
+        }
+      }
+    }
+    const el = await render(<RailPanels />)
+    await act(async () => initial.resolve(info))
     expect(el.querySelector('button')).toBeNull()
   })
 
@@ -138,7 +158,7 @@ describe('Sidebar update notice', () => {
     ;(window as unknown as { meerkat: unknown }).meerkat = {
       update: { latest: async () => ({ ...info, hasUpdate: false }), onAvailable: () => () => {}, open: vi.fn() }
     }
-    const el = await render(<UpdateNotice />)
+    const el = await render(<RailPanels />)
     expect(el.textContent).toBe('')
   })
 })

@@ -81,11 +81,12 @@ function mapAtomEntry(e: XmlNode): RawItem | null {
   const summary = text(e['summary']) || text(e['content'])
   const authorNode = e['author']
   const author = text(Array.isArray(authorNode) ? authorNode[0] : (authorNode as XmlNode | undefined)?.['name'])
-  const published = parseDateLoose(text(e['published']) || text(e['updated']))
+  const published = parseDateLoose(text(e['published']))
+  const updated = parseDateLoose(text(e['updated']))
   return {
     title,
     url: link,
-    ...(published !== undefined ? { publishedAt: published } : {}),
+    ...(published !== undefined ? { publishedAt: published } : updated !== undefined ? { selectionAt: updated } : {}),
     ...(summary ? { summary } : {}),
     ...(author ? { author } : {})
   }

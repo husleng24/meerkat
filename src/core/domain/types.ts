@@ -88,7 +88,10 @@ export interface Source {
 export interface RawItem {
   title: string
   url: string
+  /** A publication timestamp supplied by the source. */
   publishedAt?: number
+  /** Fallback for filtering and scoring only, never publication evidence. */
+  selectionAt?: number
   summary?: string
   author?: string
   points?: number
@@ -454,6 +457,7 @@ export interface Story {
   threadId?: string
   watch?: StoryWatch
   check?: StoryCheck
+  /** Source or persistence gaps can outlive a judgment. Rule outcomes belong to the current check. */
   coverageWarning?: string
   status: 'active' | 'paused' | 'archived'
   /** 连续多少次采集没有新命中 */

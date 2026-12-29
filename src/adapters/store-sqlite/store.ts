@@ -5,6 +5,7 @@ import type { DB } from './db'
 import { openDatabase, schemaVersion } from './db'
 import { lastRunKey, skippedSlotKey } from '../../core/domain/schedule'
 import { entityMatcher } from '../../core/domain/entity'
+import { withoutEstimatedDate } from '../../core/pipeline/dates'
 import type { ReleaseStatus, ReviewedDecision, StorySummary } from '../../core/ports/store'
 import type { ProductId, ReleaseObservation, ReleaseRecord, ReleaseScan } from '../../core/domain/product'
 import { basisStatus, comparisonKey, describeStoryUpdate, factIndex, storyChangeKey, type StoryUpdateId } from '../../core/domain/story'
@@ -198,9 +199,15 @@ const toChatThread = (r: ChatThreadRow): ChatThread => ({
 })
 
 function currentCheck(row: StoryRow) {
-  if (!row.check_json) return
-  const check = JSON.parse(row.check_json) as Story['check']
-  if (check && !basisStatus(check.basis, toBasis(row))) return check
+  const check = row.check_json ? JSON.parse(row.check_json) as Story['check'] : undefined
+  // Older rows appended the rule outcome to the independent source warning.
+  const warning = check?.outcome === 'unsupported'
+    ? row.coverage_warning?.replace(/(?:^|。)无法核对跟踪对象或提醒条件，请检查目标和设置$/, '')
+    : row.coverage_warning
+  return {
+    check: check && !basisStatus(check.basis, toBasis(row)) ? check : undefined,
+    ...(warning ? { coverageWarning: warning } : {})
+  }
 }
 
 const toStory = (r: StoryRow): Story => ({
@@ -215,8 +222,7 @@ const toStory = (r: StoryRow): Story => ({
   ...(r.product_id !== null ? { productId: r.product_id } : {}),
   ...(r.members_json ? { members: JSON.parse(r.members_json) as Story['members'] } : {}),
   ...(r.watch_json ? { watch: JSON.parse(r.watch_json) as Story['watch'] } : {}),
-  check: currentCheck(r),
-  ...(r.coverage_warning ? { coverageWarning: r.coverage_warning } : {}),
+  ...currentCheck(r),
   status: r.status === 'paused' || r.status === 'archived' ? r.status : 'active',
   missCount: r.miss_count,
   ...(r.last_match_at !== null ? { lastMatchAt: r.last_match_at } : {}),
@@ -617,6 +623,21 @@ class SqliteItemStore implements ItemStore {
     return new Set(rows)
   }
 
+  citationSources(ids: string[]) {
+    const origins = new Map<string, Pick<Source, 'name' | 'kind'>[]>()
+    if (!ids.length) return origins
+    const rows = this.db.prepare(`
+      SELECT r.item_id, s.name, s.kind FROM item_sources r JOIN sources s ON s.id = r.source_id
+      WHERE r.item_id IN (SELECT value FROM json_each(?))
+    `).all(JSON.stringify(ids)) as Array<{ item_id: string; name: string; kind: SourceKind }>
+    for (const { item_id, name, kind } of rows) {
+      const sources = origins.get(item_id) ?? []
+      sources.push({ name, kind })
+      origins.set(item_id, sources)
+    }
+    return origins
+  }
+
   archivedIds(ids: string[]): Set<string> {
     if (!ids.length) return new Set()
     const rows = this.db.prepare(`
@@ -642,7 +663,8 @@ class SqliteItemStore implements ItemStore {
   trackingCandidates(ids: string[], sourceIds?: string[], batchId?: number): Observation[] {
     if (!ids.length) return []
     const rows = this.db.prepare(`
-      SELECT i.*, r.reports_json FROM item_sources r JOIN items i ON i.id = r.item_id
+      SELECT i.*, r.reports_json, s.kind FROM item_sources r JOIN items i ON i.id = r.item_id
+      JOIN sources s ON s.id = r.source_id
       WHERE r.item_id IN (SELECT value FROM json_each(@ids))
         AND (@sources IS NULL OR r.source_id IN (SELECT value FROM json_each(@sources)))
         AND (@batch IS NULL OR r.batch_id = @batch OR (
@@ -653,11 +675,13 @@ class SqliteItemStore implements ItemStore {
       ORDER BY r.item_id, r.source_id
     `).all({
       ids: JSON.stringify(ids), sources: sourceIds ? JSON.stringify(sourceIds) : null, batch: batchId ?? null
-    }) as Array<ItemRow & { content_updated_at: number | null; variants_json: string | null; reports_json: string | null }>
+    }) as Array<ItemRow & { kind: SourceKind; content_updated_at: number | null; variants_json: string | null; reports_json: string | null }>
     return rows.flatMap((row) => {
-      if (row.reports_json) return JSON.parse(row.reports_json) as Observation[]
-      const variants: Observation[] = row.variants_json ? JSON.parse(row.variants_json) : []
-      return [{ ...toItem(row), changedAt: row.content_updated_at ?? row.fetched_at }, ...variants]
+      const reports: Observation[] = row.reports_json ? JSON.parse(row.reports_json) : [
+        { ...toItem(row), changedAt: row.content_updated_at ?? row.fetched_at },
+        ...(row.variants_json ? JSON.parse(row.variants_json) : [])
+      ]
+      return reports.map(report => withoutEstimatedDate(report, row.kind))
     })
   }
 
@@ -702,12 +726,16 @@ class SqliteItemStore implements ItemStore {
 
   forTopicSince(topicId: string, ts: number): Item[] {
     const rows = this.db.prepare(`
-      SELECT i.*, r.reports_json FROM item_sources r JOIN items i ON i.id = r.item_id
+      SELECT i.*, r.reports_json, origin.kind FROM item_sources r JOIN items i ON i.id = r.item_id
+      JOIN sources origin ON origin.id = r.source_id
       JOIN topic_sources s ON s.source_id = r.source_id
       WHERE s.topic_id = ? AND COALESCE(r.reports_json->>'$[0].publishedAt',
         r.reports_json->>'$[0].fetchedAt', i.published_at, i.fetched_at) >= ?
-    `).all(topicId, ts) as Array<ItemRow & { reports_json: string | null }>
-    return rows.map((row) => row.reports_json ? JSON.parse(row.reports_json)[0] as Item : toItem(row))
+    `).all(topicId, ts) as Array<ItemRow & { kind: SourceKind; reports_json: string | null }>
+    return rows.map(row => {
+      const report = row.reports_json ? JSON.parse(row.reports_json)[0] as Item : toItem(row)
+      return withoutEstimatedDate(report, row.kind)
+    })
   }
 
   /** 已推送按 (主题, 条目) 记：A 主题推过的，B 主题仍可以推 */

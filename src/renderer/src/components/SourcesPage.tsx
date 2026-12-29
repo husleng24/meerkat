@@ -61,7 +61,10 @@ export function SourcesPage({
   onTopicsChanged
 }: Props): React.JSX.Element {
   const { probing, progress } = state
-  const [adding, setAdding] = useState(initialAdding)
+  const [adding, setAdding] = useState(false)
+  useEffect(() => {
+    if (initialAdding) setAdding(true)
+  }, [initialAdding])
   const [editing, setEditing] = useState<Source | null>(null)
   const [notice, setNotice] = useState('')
   // 源 → 它属于哪些主题：加源之后这里是用户唯一的反馈，所以每次主题变化都重取

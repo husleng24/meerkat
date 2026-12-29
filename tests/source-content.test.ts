@@ -4,6 +4,9 @@ import { fetchSource } from '../src/adapters/sources'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { COLLECT_DEFAULTS, probeSource, runCollect } from '../src/app/run-collect'
 import { applyImport, buildPack, parsePack } from '../src/app/source-pack'
+import { buildBriefTrace, parseBriefTrace } from '../src/app/brief-trace'
+import { buildCandidates } from '../src/core/pipeline/run'
+import { scoreItem } from '../src/core/pipeline/rank'
 import type { Source } from '../src/core/domain/types'
 
 vi.mock('../src/adapters/http/client', () => ({ httpGet: vi.fn(), httpGetJson: vi.fn() }))
@@ -22,6 +25,60 @@ function respond(body: string) {
 }
 
 afterEach(() => vi.resetAllMocks())
+
+it.each([
+  ['github-trending', '<article class="Box-row"><h2><a href="/org/agent">AI</a></h2>1,234 stars today</article>', 'repo', 0],
+  ['hfpapers', '{"id":"2311.12345","title":"Language models on a daily chart","numComments":9}', 'hfpapers', 18]
+] as const)('%s 的热榜时间参与评分和回看窗口，不进入发布、判断或简报依据', async (kind, body, type, age) => {
+  const store = createMemoryStore()
+  try {
+    const chart = { ...source, kind }
+    store.sources.upsert(chart)
+    respond(body)
+    const result = await runCollect({ store, fetchSource, clock: () => now + 1 }, { ...COLLECT_DEFAULTS, ...ctx })
+    expect(result.items).toHaveLength(1)
+    const item = result.items[0]!
+    expect(item.score).toBe(scoreItem({ ...item, type, tier: chart.tier, publishedAt: now - age * 3_600_000 }, ctx))
+    expect(item.publishedAt).toBeUndefined()
+    expect(item.fetchedAt).toBe(now + 1)
+    const first = store.items.trackingCandidates([item.id])[0]!
+    expect(first.publishedAt).toBeUndefined()
+    const trace = buildBriefTrace(result.items, [item.id], [chart], { candidates: 1, droppedAsBriefed: 0, filterOverridden: false })
+    expect(parseBriefTrace(JSON.stringify(trace))?.cited[0]).not.toHaveProperty('publishedAt')
+    await runCollect({ store, fetchSource, clock: () => now + 1_001 }, { ...COLLECT_DEFAULTS, ...ctx, now: now + 1_000 })
+    expect(store.items.trackingCandidates([item.id])[0]?.changedAt).toBe(first.changedAt)
+    const short = await runCollect({ store, fetchSource }, { ...COLLECT_DEFAULTS, now: now + 2_000, windowHours: 12 })
+    expect(short.nKept).toBe(age > 12 ? 0 : 1)
+  } finally {
+    store.close()
+  }
+})
+
+it('视频相对时间与 Atom 更新时间只用于选材，确切发布时间优先且保留原值', async () => {
+  const video = {
+    contentId: 'item', metadata: { lockupMetadataViewModel: {
+      title: { content: 'AI interview' },
+      metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: '6h ago' } }] }] } }
+    } }
+  }
+  const yt = { ...source, kind: 'youtube' as const, channelId: 'abc' }
+  respond(`<script>var ytInitialData = ${JSON.stringify({ lockupViewModel: video })};</script>`)
+  const videos = await fetchSource(yt, ctx)
+  const atom = { ...source, kind: 'atom' as const }
+  respond(`<feed>
+    <entry><title>Updated</title><link href="https://example.org/update"/><updated>2026-12-18T06:00:00Z</updated></entry>
+    <entry><title>Published</title><link href="https://example.org/new"/><published>2026-12-18T10:00:00Z</published><updated>2026-12-18T11:00:00Z</updated></entry>
+  </feed>`)
+  const posts = await fetchSource(atom, ctx)
+  if (!videos.ok || !posts.ok) throw new Error('采集失败')
+  const run = (windowHours: number) => buildCandidates([
+    { source: yt, items: videos.items }, { source: atom, items: posts.items }
+  ], { now, windowHours, arxivKeep: 1 })
+  const published = Date.parse('2026-12-18T10:00:00Z')
+  expect(run(6).observations.map(i => i.publishedAt)).toEqual([undefined, undefined, published])
+  expect(run(5).observations.map(i => i.publishedAt)).toEqual([published])
+  expect(run(1).nRaw).toBe(0)
+})
 
 it('旧内容超出窗口仍证明列表可解析，采集与测试共享空结果判定，恢复后清除告警', async () => {
   const store = createMemoryStore()

@@ -57,6 +57,8 @@ export interface ItemStore {
   origins(itemIds: string[]): ItemOrigins[]
   /** 历史引用可以长于原始条目，只有仍在库中的条目可以写标记。 */
   existingIds(ids: string[]): Set<string>
+  /** Resolve live citation origins in one read, including other sources of a shared report. */
+  citationSources(ids: string[]): Map<string, Pick<Source, 'name' | 'kind'>[]>
   /** An article is archived only when all its sources are disabled and detached. */
   archivedIds(ids: string[]): Set<string>
   /** Restrict collected articles to actual observations in the batch. Standalone imports have no batch. */

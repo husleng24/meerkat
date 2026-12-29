@@ -78,8 +78,8 @@ export function parseYoutubePage(html: string, source: Source, now: number, opts
     for (const row of rows) for (const p of row.metadataParts ?? []) if (p.text?.content) parts.push(p.text.content)
 
     const agePart = parts.find((p) => p.toLowerCase().includes('ago'))
-    const publishedAt = agePart ? parseRelAge(agePart, now) : undefined
-    if (publishedAt === undefined) continue // 时间解析不出来就不收，避免把老视频当新内容
+    const selectionAt = agePart ? parseRelAge(agePart, now) : undefined
+    if (selectionAt === undefined) continue
 
     parsedCount++
     if (opts.aiFilter !== false && !source.alwaysKeep && !/ai|llm|gpt|claude|gemini|model|agent|neural|robot/i.test(title)) continue
@@ -88,7 +88,7 @@ export function parseYoutubePage(html: string, source: Source, now: number, opts
     out.push({
       title,
       url: `https://www.youtube.com/watch?v=${videoId}`,
-      publishedAt,
+      selectionAt,
       summary: `观看 ${views.toLocaleString('en-US')} · ${source.name}`,
       type: 'video',
       points: 0
@@ -96,7 +96,7 @@ export function parseYoutubePage(html: string, source: Source, now: number, opts
   }
 
   if (lockups.length && !parsedCount) throw new Error('已连接，未能解析 YouTube 视频或发布时间')
-  out.sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
+  out.sort((a, b) => (b.selectionAt ?? 0) - (a.selectionAt ?? 0))
   return { items: out.slice(0, opts.limit ?? 3), parsedCount }
 }
 

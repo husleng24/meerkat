@@ -1,3 +1,13 @@
+import type { SourceKind } from '../domain/types'
+
+/** Older collectors stored chart times and relative video ages as publication dates. */
+export function withoutEstimatedDate<T extends { publishedAt?: number }>(report: T, kind: SourceKind): T {
+  if (report.publishedAt === undefined || (kind !== 'github-trending' && kind !== 'hfpapers' && kind !== 'youtube')) return report
+  const copy = { ...report }
+  delete copy.publishedAt
+  return copy
+}
+
 /**
  * 日期解析：兼容 RSS 的 RFC822、Atom 的 ISO8601、以及 "Oct 18, 2026" 这类写法。
  * 与 radar.py::parse_date 等价（Python 用 email.utils + fromisoformat + strptime 三段）。

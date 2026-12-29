@@ -130,7 +130,7 @@ const outcomes = {
   belowThreshold: '有相关变化，尚未达到提醒条件',
   insufficient: '有相关材料，证据不足以确认进展',
   noJudgment: '缺少判断，无法核对反证',
-  unsupported: '无法核对当前判断或条件，请修改判断或编辑提醒',
+  unsupported: '无法核对跟踪对象或条件，请检查判断和提醒设置',
   unverified: '暂时无法确认是否有进展'
 }
 
@@ -148,7 +148,7 @@ export function WatchCheck({ story }: { story: StoryPayload }) {
     <p className="flex flex-wrap gap-x-2">
       <span>最近检查 {storyTime.format(check.at)}</span>
       <span>{scope} {check.total ? `${check.covered}/${check.total}` : '未知'}</span>
-      {(check.outcome !== 'unsupported' || !story.coverageWarning) && <span>{result}</span>}
+      <span>{result}</span>
       {story.productId && !incomplete && check.verifiedAt !== undefined && <span>检查至 {storyTime.format(check.verifiedAt)}</span>}
       {incomplete && (
         <span className="text-amber-800">{check.verifiedAt === undefined

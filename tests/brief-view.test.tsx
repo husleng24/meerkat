@@ -98,6 +98,19 @@ afterEach(async () => {
 })
 
 describe('速览跳转', () => {
+  it('公司或补丁版本冲突时保留速览文字，不提供跳错卡片的入口', async () => {
+    const brief = parseBrief(`## 三句话速览
+1. OpenAI API 预计下月推出新功能。
+2. Claude Code v2.1.11 取消旧版插件限制。
+## 产品
+- **Anthropic API 预计下月推出新功能** [公告](https://example.org/a)
+- **Claude Code v2.1.10 取消旧版插件限制** [日志](https://example.org/b)`)
+    await act(async () => root.render(<Harness brief={brief} />))
+    const panel = container.querySelector('section[aria-label="三句话速览"]')!
+    for (const line of brief.highlights) expect(panel.textContent).toContain(line)
+    expect(panel.querySelector('button, details, a')).toBeNull()
+  })
+
   it('第二条速览按内容跨板块定位，同步高亮和快捷键，不打开外链或标记已读', async () => {
     const brief = parseBrief(`## 三句话速览
 1. 暂无对应报道

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildBriefTrace, parseBriefTrace } from '../src/app/brief-trace'
+import { briefCards } from '../src/app/brief-cards'
+import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import type { Item, Source } from '../src/core/domain/types'
 
 const source: Source = {
@@ -31,6 +33,36 @@ const item: Item & { sourceName: string } = {
 }
 
 describe('简报来源证据', () => {
+  it('旧热榜估时不冒充发布日期，同一地址的真实订阅日期不受影响，不改写历史快照', () => {
+    const store = createMemoryStore()
+    try {
+      const chart = { ...source, kind: 'hfpapers' as const, id: 'custom-chart', name: '自定义榜单' }
+      const paper = { ...item, url: 'https://huggingface.co/papers/2311.12345' }
+      const listed = { ...paper, sourceId: chart.id, sourceName: chart.name }
+      store.sources.upsertMany([chart, source])
+      store.topics.setSources('ai', [chart.id, source.id])
+      store.items.upsertMany([listed, paper])
+      const old = (row: typeof paper) => {
+        const trace = buildBriefTrace([row], [row.id], [chart, source], { candidates: 1, droppedAsBriefed: 0, filterOverridden: false })
+        trace.cited[0]!.publishedAt = item.publishedAt
+        const irJson = JSON.stringify(trace)
+        const brief = { id: 'edition', topicId: 'ai', markdown: '## 论文\n- **论文** [来源](' + row.url + ')',
+          createdAt: 1, date: '2026-01-01', tokensIn: 0, tokensOut: 0, model: 'model', irJson }
+        const cards = briefCards(store, brief)
+        expect(brief.irJson).toBe(irJson)
+        expect(cards.urlToIds).toEqual({ [row.url]: [row.id] })
+        return cards.trace!.cited[0]!
+      }
+      expect(old(listed).publishedAt).toBeUndefined()
+      expect(old(paper).publishedAt).toBe(item.publishedAt)
+      for (const reports of [store.items.forTopicSince('ai', 0), store.items.trackingCandidates([item.id])]) {
+        expect(reports.find(r => r.sourceId === chart.id)).not.toHaveProperty('publishedAt')
+        expect(reports.find(r => r.sourceId === source.id)?.publishedAt).toBe(item.publishedAt)
+      }
+    } finally {
+      store.close()
+    }
+  })
   it('只为被引用的条目建 trace，并保留主链接', () => {
     const merged = { ...item, id: 'i2', url: 'https://example.com/b', sourceName: 'Tech.eu' }
     const trace = buildBriefTrace([item, merged], ['i1'], [source], {

@@ -2,7 +2,7 @@
 import type { Item, RawItem, Source } from '../domain/types'
 import { toItem } from './normalize'
 import { dedupeAll, type DedupedItem, type Sourced } from './dedupe'
-import { scoreItem, type ScoreContext } from './rank'
+import { scoreItem, selectionTime, type ScoreContext } from './rank'
 import { itemTypeOf } from '../policy/ranking'
 
 export interface SourceBatch {
@@ -31,9 +31,10 @@ const HOUR_MS = 3_600_000
 
 /** A source may override the collection window. */
 export function withinWindow(item: RawItem, source: Source, now: number, windowHours: number): boolean {
-  if (item.publishedAt === undefined) return true
+  const at = selectionTime(item)
+  if (at === undefined) return true
   const hours = source.windowHours ?? windowHours
-  return item.publishedAt >= now - hours * HOUR_MS
+  return at >= now - hours * HOUR_MS
 }
 
 export function buildCandidates(batches: SourceBatch[], opts: BuildOptions): BuildResult {
@@ -51,33 +52,10 @@ export function buildCandidates(batches: SourceBatch[], opts: BuildOptions): Bui
     let picked = fresh
     if (source.kind === 'arxiv') {
       // Limit delayed arXiv dumps by score before mixing sources.
-      picked = [...fresh]
-        .sort(
-          (a, b) =>
-            scoreItem(
-              {
-                title: b.title,
-                summary: b.summary ?? '',
-                tier: source.tier,
-                type: itemTypeOf(source),
-                ...(b.publishedAt !== undefined ? { publishedAt: b.publishedAt } : {}),
-                ...(b.points !== undefined ? { points: b.points } : {})
-              },
-              ctx
-            ) -
-            scoreItem(
-              {
-                title: a.title,
-                summary: a.summary ?? '',
-                tier: source.tier,
-                type: itemTypeOf(source),
-                ...(a.publishedAt !== undefined ? { publishedAt: a.publishedAt } : {}),
-                ...(a.points !== undefined ? { points: a.points } : {})
-              },
-              ctx
-            )
-        )
-        .slice(0, opts.arxivKeep)
+      const score = (item: RawItem) => scoreItem({
+        ...item, summary: item.summary ?? '', tier: source.tier, type: itemTypeOf(source)
+      }, ctx)
+      picked = [...fresh].sort((a, b) => score(b) - score(a)).slice(0, opts.arxivKeep)
     }
 
     for (const raw of picked) {

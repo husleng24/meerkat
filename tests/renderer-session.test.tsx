@@ -100,6 +100,63 @@ async function draft(note = '草稿甲'): Promise<void> {
 describe('设置入口', () => {
   const active = () => host.querySelector('main section:not([hidden])')
 
+  async function fill(input: HTMLInputElement, text: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('新增事实源切换分类后保留名称、地址和订阅主题，返回不自动提交', async () => {
+    const add = vi.fn()
+    Object.assign(api.sources, { add })
+    await render()
+    await click('设置')
+    await click('管理全部事实源')
+    await click('新增事实源')
+    const name = () => host.querySelector<HTMLInputElement>('[placeholder="例如：我的博客"]')
+    const url = () => host.querySelector<HTMLInputElement>('[placeholder="https://example.com/feed.xml"]')
+    await fill(name()!, '团队日志')
+    await fill(url()!, 'https://example.org/feed')
+    const picked = () => name()?.closest('fieldset')?.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+    expect(picked()?.length).toBeGreaterThan(1)
+    await act(async () => picked()![1]!.click())
+    await click('本主题订阅')
+    await click('管理全部事实源')
+    expect(name()?.value).toBe('团队日志')
+    expect(url()?.value).toBe('https://example.org/feed')
+    expect(picked()?.[1]?.checked).toBe(true)
+    expect(add).not.toHaveBeenCalled()
+  })
+
+  it('管理页已打开过，从本主题订阅仍可直达新增表单', async () => {
+    await render()
+    await click('设置')
+    await click('管理全部事实源')
+    await click('本主题订阅')
+    await click('新建事实源')
+    expect(location.hash).toBe('#sources/add')
+    expect(host.querySelector('[placeholder="例如：我的博客"]')).not.toBeNull()
+  })
+
+  it('编辑已有事实源时切换设置分类，返回仍可继续修改名称', async () => {
+    const update = vi.fn()
+    Object.assign(api.sources, { update, list: async () => [{
+      id: 'test', name: '开发日志', kind: 'rss', url: 'https://example.org/feed',
+      tier: 1, bucketHint: 'product', enabled: true, failStreak: 0
+    }] })
+    await render()
+    await click('设置')
+    await click('管理全部事实源')
+    await act(async () => host.querySelector<HTMLButtonElement>('[title="点击编辑名称与地址"]')!.click())
+    const name = () => [...host.querySelectorAll('input')].find(input => input.value.startsWith('开发日志'))
+    await fill(name()!, '开发日志新版')
+    await click('本主题订阅')
+    await click('管理全部事实源')
+    expect(name()?.value).toBe('开发日志新版')
+    expect(update).not.toHaveBeenCalled()
+  })
+
   it('从聚合简报直达模型与密钥，从全局导航重新进入时显示主题', async () => {
     api.briefLatest.mockResolvedValue({ ...edition(), kind: 'aggregate', model: 'none' })
     await render()
@@ -638,6 +695,33 @@ describe('简报的阅读状态', () => {
     for (const card of cards) expect(card.textContent).toContain('第二张更新')
   })
 
+  it('收起判断后仍能辨别未保存、保存中与失败，展开重试成功后清除提示', async () => {
+    const pending = Promise.withResolvers<void>()
+    api.decisions.save.mockImplementationOnce(async () => {
+      await pending.promise
+      throw new Error('写入失败')
+    })
+    await render()
+    await draft('需要重测')
+    const heading = host.querySelector<HTMLButtonElement>('article h3 button')!
+    const collapse = () => act(async () => heading.click())
+    await collapse()
+    expect(heading.textContent).toContain('判断未保存')
+    await openCard()
+    await click('保存判断')
+    await collapse()
+    expect(heading.textContent).toContain('判断保存中')
+    await act(async () => pending.resolve())
+    expect(heading.getAttribute('aria-expanded')).toBe('false')
+    expect(heading.textContent).toContain('判断保存失败')
+    await openCard()
+    expect(editor()?.value).toBe('需要重测')
+    await click('保存判断')
+    await collapse()
+    expect(heading.textContent).not.toContain('判断')
+    expect(api.decisions.save).toHaveBeenCalledTimes(2)
+  })
+
   it('保存中拒绝重复写入，失败保留草稿供重试', async () => {
     const pending = Promise.withResolvers<void>()
     api.decisions.save.mockImplementationOnce(async () => {
@@ -687,6 +771,10 @@ describe('简报的阅读状态', () => {
     await click('删除')
     expect(host.textContent).toContain('删除被拒绝')
     expect(editor()?.value).toBe('修改内容')
+    const heading = host.querySelectorAll<HTMLButtonElement>('article h3 button')[1]!
+    await act(async () => heading.click())
+    expect(heading.textContent).toContain('判断删除失败')
+    await openCard(1)
     await click('取消')
     expect(host.querySelectorAll('article')[1]!.textContent).toContain('草稿甲')
   })
@@ -800,6 +888,40 @@ describe('简报的阅读状态', () => {
     await click('旧简报无来源证据')
     expect(host.textContent).not.toContain('已核对')
   })
+})
+
+it('软件更新和对话只显示一个面板，切换快捷键与 Escape 保留对话草稿和焦点', async () => {
+  const update = { hasUpdate: true, current: '1', latest: '2', url: 'https://example.org/release' }
+  Object.assign(api, {
+    update: { latest: async () => update, onAvailable: () => () => {} },
+    chat: {
+      models: async () => [], ensure: async () => ({ id: 'brief', scope: 'brief' }),
+      messages: async () => [], onUpdated: () => () => {}
+    }
+  })
+  await render()
+  const dialogue = (name: string) => host.querySelector('[role="dialog"][aria-label="' + name + '"]')
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="有新版本 2，查看更新"]')!
+  const chat = () => host.querySelector<HTMLTextAreaElement>('#chat-input')!
+  await click('打开 AI 对话')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(chat(), '未发送的问题')
+    chat().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => trigger.click())
+  expect(dialogue('软件更新')).not.toBeNull()
+  expect(dialogue('AI 对话')).toBeNull()
+  expect(dialogue('软件更新')?.contains(document.activeElement)).toBe(true)
+  await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true })) })
+  expect(dialogue('软件更新')).toBeNull()
+  expect(chat().value).toBe('未发送的问题')
+  expect(document.activeElement).toBe(chat())
+  await act(async () => { chat().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(document.activeElement).toBe(host.querySelector('[aria-label="打开 AI 对话"]'))
+  await act(async () => trigger.click())
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
 })
 
 describe('桌面数据读取', () => {

@@ -4,7 +4,7 @@
  * 组成：层级权重 + 时效衰减 + 互动量 + 信号词 − 噪声/类型惩罚。
  * 返回保留两位小数，与 Python 的 round(s, 2) 对齐（golden test 靠这个）。
  */
-import type { Item, Source } from '../domain/types'
+import type { Item, RawItem, Source } from '../domain/types'
 import {
   ARXIV_EXTRA_PENALTY,
   ENGAGEMENT_MAX,
@@ -32,27 +32,28 @@ import {
 export interface ScoreContext {
   /** 当前时间（毫秒） */
   now: number
-  /** 全局回看窗口（小时）；没有发布时间的条目按窗口上限计龄 */
+  /** Age used when neither publication nor selection time is available. */
   windowHours: number
   formulaVersion?: number
 }
 
 /** 只依赖评分的字段，方便单测 */
-export interface Scorable {
+export interface Scorable extends Pick<RawItem, 'publishedAt' | 'selectionAt'> {
   title: string
   summary: string
   tier: number
   type: string
-  publishedAt?: number
   points?: number
+}
+
+export function selectionTime(input: Pick<RawItem, 'publishedAt' | 'selectionAt'>) {
+  return input.publishedAt ?? input.selectionAt
 }
 
 export function scoreItem(input: Scorable, ctx: ScoreContext): number {
   const { now, windowHours } = ctx
-  const ageHours =
-    typeof input.publishedAt === 'number'
-      ? Math.max(0, (now - input.publishedAt) / 3_600_000)
-      : windowHours
+  const at = selectionTime(input)
+  const ageHours = at === undefined ? windowHours : Math.max(0, (now - at) / 3_600_000)
 
   const recency = RECENCY_MAX * Math.exp(-ageHours / RECENCY_HALFLIFE_HOURS)
   let s = (TIER_WEIGHT[input.tier] ?? TIER_WEIGHT_FALLBACK) + recency

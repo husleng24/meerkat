@@ -81,6 +81,5 @@ export function watchCheck(store: Store, story: Story, batch: StoryBatch, outcom
     verifiedAt: complete && evaluable ? at : story.check?.verifiedAt,
     outcome: !complete && evaluable && outcome !== 'progress' ? 'unverified' : outcome
   }
-  const warning = outcome === 'unsupported' ? '无法核对跟踪对象或提醒条件，请检查目标和设置' : ''
-  return { check, coverageWarning: [coverageWarning, warning].filter(Boolean).join('。') }
+  return { check, coverageWarning }
 }

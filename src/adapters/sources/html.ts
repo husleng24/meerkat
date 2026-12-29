@@ -59,8 +59,8 @@ export function parseHfPapers(raw: string, now: number, keep: number): RawItem[]
     out.push({
       title,
       url: `https://huggingface.co/papers/${pid}`,
-      // 热榜每天更新，按"今天早些时候"计龄，避免和新发布的新闻抢时效分
-      publishedAt: now - 18 * HOUR,
+      // Daily chart placement carries less recency weight than a new publication.
+      selectionAt: now - 18 * HOUR,
       summary: `HF 热榜第 ${rank} 位 · ${comments} 条评论`,
       type: 'hfpapers',
       points: Math.max(1, 60 - rank * 8),

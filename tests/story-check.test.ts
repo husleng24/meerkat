@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createMemoryStore } from '../src/adapters/store-sqlite/store'
 import { configureWatch, refreshStories, setStoryStatus, startWatch } from '../src/app/story-tracking'
+import { listStoryProgress, topicProgress } from '../src/app/story-progress'
 import type { StoryBatch } from '../src/app/story-tracking'
 import type { Item } from '../src/core/domain/types'
 
@@ -38,6 +39,10 @@ function check(t: number, stats: StoryBatch['sourceStats'], reports: Item[] = []
   return store.stories.get(id)!
 }
 
+function judgment(note: string) {
+  store.decisions.upsert({ itemId: 'base', note, createdAt: start, updatedAt: start })
+}
+
 it('只有版本号的条目无法确定跟踪对象，来源正常也不能证明没有进展', () => {
   store.items.upsertMany([report('version', 'v2.0', start - 1)])
   id = startWatch(store, { topicId: 'ai', itemId: 'version', watch: { mode: 'progress' } }).storyId!
@@ -45,7 +50,8 @@ it('只有版本号的条目无法确定跟踪对象，来源正常也不能证�
   const result = check(1, [origin], [report('patch', 'v2.1', start + 1)])
   expect(result.check).toMatchObject({ covered: 1, total: 1, outcome: 'unsupported' })
   expect(result.check?.verifiedAt).toBeUndefined()
-  expect(result.coverageWarning).toContain('跟踪对象')
+  expect(result.coverageWarning).toBeUndefined()
+  expect(topicProgress(listStoryProgress(store), 'ai').gaps.map(story => story.id)).toEqual([id])
   expect(store.stories.updates(id)).toEqual([])
 })
 
@@ -131,7 +137,6 @@ it('静默原因来自实际比较，区分证据不足、条件未达、重复�
 })
 
 it('反证模式随判断变化失效，缺失或无法解析的判断不能视为有效检查', () => {
-  const judgment = (note: string) => store.decisions.upsert({ itemId: 'base', note, createdAt: start, updatedAt: start })
   judgment('Orbit 自托管版还不支持 SAML')
   expect(configureWatch(store, id, { mode: 'counter' }).ok).toBe(true)
   expect(check(1, [origin]).check?.verifiedAt).toBe(start + 2)
@@ -139,7 +144,48 @@ it('反证模式随判断变化失效，缺失或无法解析的判断不能视�
   expect(store.stories.summaries()[0]?.check).toBeUndefined()
   expect(check(2, [origin]).check?.outcome).toBe('unsupported')
   expect(store.stories.get(id)?.check?.verifiedAt).toBeUndefined()
+  const summary = () => topicProgress(listStoryProgress(store), 'ai').summary
+  expect(summary()).toBe('1 项检查不完整')
+  judgment('Orbit 自托管版还不支持 SAML')
+  expect(summary()).toBe('1 项尚未检查')
+  expect(store.stories.get(id)?.coverageWarning).toBeUndefined()
+  expect(check(3, [origin]).check?.verifiedAt).toBe(start + 4)
+  expect(summary()).toBe('1 项已检查 · 暂无待看进展')
+  judgment('继续关注')
+  expect(check(4, [origin]).check?.outcome).toBe('unsupported')
   store.decisions.remove('base')
-  expect(check(3, [origin]).check?.outcome).toBe('noJudgment')
+  expect(summary()).toBe('1 项尚未检查')
+  expect(check(5, [origin]).check?.outcome).toBe('noJudgment')
   expect(store.stories.get(id)?.check?.verifiedAt).toBeUndefined()
+  expect(summary()).toBe('1 项检查不完整')
+})
+
+it('修改反证判断只使规则结论失效，真实来源故障保留至下次采集', () => {
+  judgment('继续关注')
+  expect(configureWatch(store, id, { mode: 'counter' }).ok).toBe(true)
+  const gap = check(1, [{ ...origin, ok: false }])
+  expect(gap.check?.outcome).toBe('unsupported')
+  expect(gap.coverageWarning).toContain(origin.name)
+  expect(gap.coverageWarning).not.toContain('跟踪对象')
+  judgment('Orbit 自托管版还不支持 SAML')
+  const status = topicProgress(listStoryProgress(store), 'ai')
+  expect(status.gaps[0]?.coverageWarning).toEqual(gap.coverageWarning)
+  expect(status.gaps[0]?.check).toBeUndefined()
+  expect(check(2, [origin]).coverageWarning).toBeUndefined()
+})
+
+it('旧版保存的规则警告与来源问题分离，独立的写入失败不随判断消失', () => {
+  judgment('继续关注')
+  expect(configureWatch(store, id, { mode: 'counter' }).ok).toBe(true)
+  check(1, [origin])
+  const legacy = '无法核对跟踪对象或提醒条件，请检查目标和设置'
+  store.stories.update(id, { coverageWarning: legacy })
+  expect(store.stories.get(id)?.check?.outcome).toBe('unsupported')
+  expect(store.stories.get(id)?.coverageWarning).toBeUndefined()
+  judgment('Orbit 自托管版还不支持 SAML')
+  expect(store.stories.list()[0]?.coverageWarning).toBeUndefined()
+  const failure = '本轮跟踪结果未能保存，检查尚未完成'
+  store.stories.update(id, { coverageWarning: failure })
+  expect(store.stories.summaries()[0]?.coverageWarning).toBe(failure)
+  expect(check(2, [origin]).coverageWarning).toBeUndefined()
 })

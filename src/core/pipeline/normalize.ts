@@ -24,8 +24,9 @@ export function toItem(raw: RawItem, source: Source, ctx: ScoreContext): Item {
       summary,
       tier: source.tier,
       type: raw.type ?? itemTypeOf(source),
-      ...(raw.publishedAt !== undefined ? { publishedAt: raw.publishedAt } : {}),
-      ...(raw.points !== undefined ? { points: raw.points } : {})
+      publishedAt: raw.publishedAt,
+      selectionAt: raw.selectionAt,
+      points: raw.points
     },
     ctx
   )

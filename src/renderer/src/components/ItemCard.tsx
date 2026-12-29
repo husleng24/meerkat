@@ -32,6 +32,17 @@ interface Props {
 
 const linkStyle = 'text-accent hover:underline underline-offset-2'
 
+function DraftStatus({ draft, pending }: Pick<DecisionEditor, 'draft' | 'pending'>) {
+  if (!draft) return null
+  if (pending) return <span role="status">{pending === 'save' ? '判断保存中' : '判断删除中'}</span>
+  if (draft.error) return (
+    <span role="alert" className="text-alert" title={draft.error.message}>
+      {draft.error.action === 'save' ? '判断保存失败' : '判断删除失败'} · 展开重试
+    </span>
+  )
+  return <span className="text-amber-800">判断未保存</span>
+}
+
 function ReadingMeta({ item, evidence }: Pick<Props, 'item' | 'evidence'>) {
   const { primary, links, missing } = evidence
   const claim = classifyClaim(item.title, item.body)
@@ -135,8 +146,9 @@ export function ItemCard({
         >
           <span className="flex min-w-0 flex-1 flex-col gap-x-4 gap-y-0.5 @min-[570px]:flex-row @min-[570px]:items-baseline @min-[570px]:justify-between">
             <span className={`text-[14.5px] font-semibold leading-[1.55] ${read ? 'text-ink-2' : 'text-ink'}`}>{item.title}</span>
-            <span className="flex items-center gap-1.5 @min-[570px]:shrink-0 @min-[570px]:max-w-[45%]">
+            <span className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] leading-5 @min-[570px]:shrink-0 @min-[570px]:max-w-[45%]">
               {saved && <span aria-label="已收藏" className="text-accent">★</span>}
+              {!expanded && editor && <DraftStatus draft={editor.draft} pending={editor.pending} />}
               <ReadingMeta item={item} evidence={evidence} />
             </span>
           </span>
@@ -225,7 +237,7 @@ function Judgment({ editor }: { editor: DecisionEditor }) {
                 删除
               </button>
             )}
-            {draft.error && <span className="text-alert">{draft.error}</span>}
+            {draft.error && !editor.pending && <span role="alert" className="text-alert">{draft.error.message}</span>}
           </div>
         </div>
       ) : editor.resume ? (

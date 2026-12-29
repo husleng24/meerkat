@@ -1,7 +1,9 @@
+import { useCallback, useState } from 'react'
+import { ChatWidget, type ChatContext } from './ChatWidget'
 import { UpdateNotice } from './UpdateNotice'
 
 interface Props {
-  children?: React.ReactNode
+  chat?: ChatContext
   active: string
   attentionSources: number
   tracking?: { active: number; quiet: number; pendingCount: number }
@@ -100,7 +102,7 @@ const ITEMS: RailItem[] = [
   { id: 'settings', label: '设置', icon: <GearIcon /> }
 ]
 
-export function NavRail({ active, attentionSources, tracking, onNavigate, children }: Props): React.JSX.Element {
+export function NavRail({ active, attentionSources, tracking, onNavigate, chat }: Props): React.JSX.Element {
   const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform)
   const current = isLibrary(active) ? 'search' : active === 'sources' ? 'settings' : active
   return (
@@ -149,9 +151,40 @@ export function NavRail({ active, attentionSources, tracking, onNavigate, childr
         })}
       </nav>
       <div className="mt-auto flex flex-col items-center gap-3 pt-3">
-        <UpdateNotice />
-        {children}
+        <RailPanels chat={chat} />
       </div>
     </div>
+  )
+}
+
+const chatPreference = 'meerkat.chat.open'
+type Panel = 'chat' | 'update' | null
+
+function initialPanel(): Panel {
+  try {
+    return localStorage.getItem(chatPreference) === '1' ? 'chat' : null
+  } catch {
+    return null
+  }
+}
+
+/** Both launchers share the same space. Keep their drafts mounted when switching panels. */
+export function RailPanels({ chat }: { chat?: ChatContext }) {
+  const [panel, setPanel] = useState(initialPanel)
+  const show = useCallback((next: Panel) => {
+    setPanel(next)
+    try {
+      localStorage.setItem(chatPreference, next === 'chat' ? '1' : '0')
+    } catch {
+      // The current window can still switch panels without persistent preferences.
+    }
+  }, [])
+  const showChat = useCallback((open: boolean) => show(open ? 'chat' : null), [show])
+  const showUpdate = useCallback((open: boolean) => show(open ? 'update' : null), [show])
+  return (
+    <>
+      <UpdateNotice open={panel === 'update'} setOpen={showUpdate} />
+      {chat && <ChatWidget {...chat} open={panel === 'chat'} setOpen={showChat} />}
+    </>
   )
 }

@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ChatWidget } from '../src/renderer/src/components/ChatWidget'
+import { RailPanels } from '../src/renderer/src/components/NavRail'
 import type { ChatBridge, ChatMessagePayload, ChatThreadPayload } from '../src/renderer/src/lib/ipc-types'
 
 let root: Root
@@ -58,7 +58,7 @@ afterEach(async () => {
 })
 
 const render = async (topicId = 'ai') =>
-  act(async () => root.render(<ChatWidget topicId={topicId} briefDate={date} hasPrevious={false} />))
+  act(async () => root.render(<RailPanels chat={{ topicId, briefDate: date, hasPrevious: false }} />))
 
 const comment = async (eventKey: string) => act(async () => {
   window.dispatchEvent(new CustomEvent('meerkat:comment-event', { detail: { eventKey, title: eventKey, itemId: '报道' } }))

@@ -20,27 +20,44 @@ function installHint(download: UpdateCheckPayload['download']): string {
   return '未找到匹配当前设备的安装包，请打开 Release 页选择。安装前先退出 Meerkat，数据会自动保留。'
 }
 
-export function UpdateNotice(): React.JSX.Element | null {
+export function UpdateNotice({ open, setOpen }: {
+  open: boolean
+  setOpen: (open: boolean) => void
+}): React.JSX.Element | null {
   const [info, setInfo] = useState<UpdateCheckPayload | null>(null)
-  const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+
+  const close = (): void => {
+    setOpen(false)
+    trigger.current?.focus()
+  }
 
   useEffect(() => {
     const api = window.meerkat?.update
     if (!api) return
-    void api.latest().then((v) => {
-      if (v) setInfo(v)
+    let current = true
+    void api.latest().then(v => { if (current && v) setInfo(v) })
+    const off = api.onAvailable(v => {
+      current = false
+      setInfo(v)
     })
-    return api.onAvailable((v) => setInfo(v))
+    return () => { current = false; off() }
   }, [])
 
   useEffect(() => {
     if (!open) return
+    if (!info?.hasUpdate || !info.url) {
+      setOpen(false)
+      return
+    }
+    closeButton.current?.focus()
     const onPointerDown = (e: PointerEvent): void => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') close()
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKey)
@@ -48,13 +65,13 @@ export function UpdateNotice(): React.JSX.Element | null {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, info, setOpen])
 
   if (!info?.hasUpdate || !info.url) return null
 
   const openUrl = (url: string): void => {
     void window.meerkat?.update?.open(url)
-    setOpen(false)
+    close()
   }
   const download = info.download
   const primaryUrl = download?.url ?? info.url
@@ -70,7 +87,8 @@ export function UpdateNotice(): React.JSX.Element | null {
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        ref={trigger}
+        onClick={() => setOpen(!open)}
         aria-label={`有新版本 ${info.latest}，查看更新`}
         aria-expanded={open}
         title={`当前 v${info.current}，有新版本 ${info.latest}`}
@@ -86,14 +104,14 @@ export function UpdateNotice(): React.JSX.Element | null {
         <div
           role="dialog"
           aria-label="软件更新"
-          className="absolute bottom-full left-0 z-40 mb-2 w-[300px] rounded-xl border border-rule bg-white p-3.5 shadow-xl"
+          className="absolute bottom-full left-0 z-40 mb-2 max-h-[calc(100vh-132px)] w-[300px] overflow-y-auto rounded-xl border border-rule bg-white p-3.5 shadow-xl"
         >
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <p className="text-[12px] font-bold text-ink">发现新版本 {info.latest}</p>
               <p className="mt-0.5 text-[10.5px] text-ink-3">当前 v{info.current}</p>
             </div>
-            <button onClick={() => setOpen(false)} aria-label="关闭" className="text-[14px] leading-none text-ink-3 hover:text-ink">
+            <button ref={closeButton} onClick={close} aria-label="关闭" className="text-[14px] leading-none text-ink-3 hover:text-ink">
               ×
             </button>
           </div>
@@ -118,7 +136,7 @@ export function UpdateNotice(): React.JSX.Element | null {
                 查看完整说明
               </button>
             )}
-            <button onClick={() => setOpen(false)} className="ml-auto text-[10.5px] text-ink-3 hover:text-ink">
+            <button onClick={close} className="ml-auto text-[10.5px] text-ink-3 hover:text-ink">
               稍后
             </button>
           </div>

@@ -17,7 +17,6 @@ import { useSortedSources, useSources } from './lib/useSources'
 import { useFlags } from './lib/useFlags'
 import { ShortcutHelp } from './components/ShortcutHelp'
 import { NoChangeView } from './components/NoChangeView'
-import { ChatWidget } from './components/ChatWidget'
 import { TrackingReview } from './components/TrackingReview'
 import { StoryNotice } from './components/StoryNotice'
 import { DeliveryNotice } from './components/DeliveryPanel'
@@ -279,11 +278,10 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
         attentionSources={summary.attention}
         tracking={tracking}
         onNavigate={go}
-      >
-        {activeId && (
-          <ChatWidget topicId={activeId} briefDate={loading ? null : briefDate} revision={revision} hasPrevious={previousDate.length > 0} />
-        )}
-      </NavRail>
+        chat={activeId ? {
+          topicId: activeId, briefDate: loading ? null : briefDate, revision, hasPrevious: previousDate.length > 0
+        } : undefined}
+      />
       {nav === 'today' ? (
         <Sidebar
           topics={topics}
@@ -432,8 +430,9 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           {settings && (
             <SettingsPage
               initialSection={settingsEntry}
+              managingSources={nav === 'sources'}
               onShowSources={open => go(open ? 'sources' : 'settings')}
-              sourceManager={nav === 'sources' && (sourceState.loadError ? (
+              sourceManager={sourceState.loadError ? (
                 <div role="alert" className="px-10 py-16 text-[13px] text-ink-2">
                   {sourceState.loadError}
                   <button onClick={sourceState.reload} className="ml-3 font-medium text-accent hover:underline">重试</button>
@@ -445,7 +444,7 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
                   onCreateTopic={input => createTopic({ ...input, domainId: activeDomain })}
                   onTopicsChanged={reloadTopics}
                 />
-              ))}
+              )}
               topicId={activeId}
               topics={topics}
               domains={domains}

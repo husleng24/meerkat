@@ -114,7 +114,7 @@ export const githubTrendingFetcher: Fetcher = {
         items.push({
           title: `${repo} — ${clip(desc, 90)}`,
           url: `https://github.com/${repo}`,
-          publishedAt: ctx.now,
+          selectionAt: ctx.now,
           summary: `${desc} · 今日 +${stars} star`,
           type: 'repo',
           points: stars

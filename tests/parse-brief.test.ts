@@ -46,6 +46,36 @@ describe('parseBrief：真实简报', () => {
     expect(rows.map(row => row.targets)).toEqual([[], cards])
   })
 
+  it('通用词、共同品牌和正文里的对比对象不能消除标题主体冲突', () => {
+    const cards = parseBrief(`## 产品
+- **Anthropic API 预计下月推出新功能** 用法接近 OpenAI API。[原文](https://example.org/a)
+- **Orbit Studio 更新团队计费规则** 与 Orbit Cloud 的规则不同。[原文](https://example.org/b)`).sections[0]!.items
+    const rows = resolveHighlights([
+      'OpenAI API 预计下月推出新功能',
+      'Orbit Cloud 更新团队计费规则',
+      'Anthropic API 预计下月推出新功能，与 OpenAI 对比'
+    ], cards)
+    expect(rows.map(row => row.targets)).toEqual([[], [], [cards[0]]])
+  })
+
+  it('补丁号参与定位，正文提及相邻版本不能覆盖标题的版本', () => {
+    const cards = parseBrief(`## 产品
+- **Claude Code v2.1.10 取消旧版插件限制** 与 v2.1.11 对照。[原文](https://example.org/a)
+- **Claude Code 2.1.11 取消了旧版插件限制** [原文](https://example.org/b)`).sections[0]!.items
+    const line = 'Claude Code v2.1.11 取消旧版插件限制'
+    expect(resolveHighlights([line], cards.slice(0, 1))[0]!.targets).toEqual([])
+    expect(resolveHighlights([line], cards)[0]!.targets).toEqual([cards[1]])
+  })
+
+  it('速览指明版本时，无版本标题还需正文支持该版本', () => {
+    const cards = parseBrief(`## 产品
+- **Claude Code 取消旧版插件限制** 从 v2.1.10 开始生效。[原文](https://example.org/a)
+- **Claude Code 取消旧版插件限制** 从 v2.1.11 开始生效。[原文](https://example.org/b)
+- **Claude Code 取消旧版插件限制** [原文](https://example.org/c)`).sections[0]!.items
+    const rows = resolveHighlights(['Claude Code v2.1.11 取消旧版插件限制', 'Claude Code 取消旧版插件限制。'], cards)
+    expect(rows.map(row => row.targets)).toEqual([[cards[1]], cards])
+  })
+
   it('板块数量与顺序', () => {
     expect(parsed.sections.length).toBeGreaterThanOrEqual(5)
     expect(parsed.sections[0]!.heading).toBe('① 模型与产品')

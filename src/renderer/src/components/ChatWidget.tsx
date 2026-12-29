@@ -9,7 +9,7 @@ import type { ChatModelPayload } from '../lib/ipc-types'
 import { useWatchCoverage } from '../lib/useWatchCoverage'
 import { matchesChatTarget, useChatSession, type ChatTarget } from '../lib/useChatSession'
 
-interface Props {
+export interface ChatContext {
   topicId: string
   /** Do not open a default thread while the edition is still loading. */
   briefDate: string | null
@@ -18,7 +18,6 @@ interface Props {
   hasPrevious: boolean
 }
 
-const OPEN_KEY = 'meerkat.chat.open'
 const MODEL_KEY = 'meerkat.chat.model'
 
 /** A comment belongs to its current topic, even if another topic covers more sources. */
@@ -37,8 +36,10 @@ function CommentCoverage({ target }: { target: Exclude<ChatTarget, { scope: 'bri
 }
 
 /** 面板选择当前对话对象，加载、重试与发送交由会话模块处理。 */
-export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props): React.JSX.Element {
-  const [open, setOpen] = useState(() => readFlag(OPEN_KEY, false))
+export function ChatWidget({ topicId, briefDate, revision, hasPrevious, open, setOpen }: ChatContext & {
+  open: boolean
+  setOpen: (open: boolean) => void
+}): React.JSX.Element {
   const [comment, setComment] = useState<Exclude<ChatTarget, { scope: 'brief' }> | null>(null)
   const [models, setModels] = useState<ChatModelPayload[]>([])
   const [model, setModel] = useState(() => readString(MODEL_KEY) || 'deepseek-flash')
@@ -46,6 +47,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
   const [input, setInput] = useState<{ target: ChatTarget; text: string } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const launcherRef = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const modifier = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
   const api = window.meerkat?.chat
@@ -74,14 +76,17 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
     }
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setOpen(true)
-    writeFlag(OPEN_KEY, true)
-  }, [])
+  }, [setOpen])
 
   useLayoutEffect(() => {
     if (!returnFocus.current) return
     if (open) composerRef.current?.focus()
     else {
-      returnFocus.current.focus()
+      if (document.activeElement === document.body) {
+        const previous = returnFocus.current
+        const target = previous.isConnected && previous !== document.body ? previous : launcherRef.current
+        target?.focus()
+      }
       returnFocus.current = null
     }
   }, [open])
@@ -159,8 +164,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
   const toggle = useCallback(() => {
     if (!open) return showPanel()
     setOpen(false)
-    writeFlag(OPEN_KEY, false)
-  }, [open, showPanel])
+  }, [open, showPanel, setOpen])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -398,6 +402,7 @@ export function ChatWidget({ topicId, briefDate, revision, hasPrevious }: Props)
       )}
 
       <button
+        ref={launcherRef}
         onClick={toggle}
         title={`问一问（${modifier}J）`}
         aria-expanded={open}
@@ -429,23 +434,6 @@ function AssistantContent({ text, contextJson }: { text: string; contextJson?: s
     }
   }
   return <ChatMarkdown text={text} />
-}
-
-function readFlag(key: string, fallback: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key)
-    return v === null ? fallback : v === '1'
-  } catch {
-    return fallback
-  }
-}
-
-function writeFlag(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? '1' : '0')
-  } catch {
-    /* 隐私模式忽略 */
-  }
 }
 
 function readString(key: string): string {

@@ -3,10 +3,12 @@ import type { DecisionNotePayload } from './ipc-types'
 import type { ParsedBrief } from './parseBrief'
 import { cardItemIds, type ReportIds } from '../../../app/brief-cards'
 
+type Action = 'save' | 'remove'
+
 interface Draft {
   card: string
   note: string
-  error?: string
+  error?: { action: Action; message: string }
 }
 
 export interface DecisionEditor {
@@ -14,6 +16,7 @@ export interface DecisionEditor {
   draft?: Draft
   resume: boolean
   busy: boolean
+  pending?: Action
   open: () => void
   edit: (note: string) => void
   cancel: () => void
@@ -42,7 +45,10 @@ export function useDecisions(
   }, [brief, urlToIds])
 
   const [saved, setSaved] = useState(() => new Map<string, DecisionNotePayload | undefined>())
-  const [edits, setEdits] = useState(() => ({ drafts: new Map<string, Draft>(), writing: new Set<string>() }))
+  const [edits, setEdits] = useState(() => ({
+    drafts: new Map<string, Draft>(),
+    writing: new Map<string, { draft: Draft; action: Action }>()
+  }))
   const latest = useRef(edits)
 
   // Event handlers must see pending writes even before React renders the next snapshot.
@@ -78,38 +84,42 @@ export function useDecisions(
     const cards = cardsByItem.get(itemId)
     const owner = draft && cards?.has(draft.card) ? draft.card : cards?.values().next().value
     const active = owner === card ? draft : undefined
+    const write = edits.writing.get(itemId)
 
-    function edit(note?: string, error?: string) {
+    function edit(note?: string, error?: Draft['error']) {
       const drafts = new Map(latest.current.drafts)
       if (note === undefined) drafts.delete(key)
       else drafts.set(key, { card, note, error })
       publish({ drafts })
     }
 
-    async function commit(action: 'save' | 'remove') {
+    async function commit(action: Action) {
       // Writes affect the persisted item across editions. Drafts are edition-local.
       const isCurrent = () => latest.current.drafts.get(key) === active
       if (!active || !isCurrent() || latest.current.writing.has(itemId)) return
+      const fail = (message: string) => {
+        if (isCurrent()) edit(active.note, { action, message })
+      }
       const api = window.meerkat?.decisions
-      if (!api) return edit(active.note, '预览模式下不可用')
+      if (!api) return fail('预览模式下不可用')
       const note = active.note.trim()
-      if (action === 'save' && !note) return edit(active.note, '写一句你的判断')
+      if (action === 'save' && !note) return fail('写一句你的判断')
       const failure = action === 'save' ? '保存失败' : '删除失败'
-      publish({ writing: new Set(latest.current.writing).add(itemId) })
+      publish({ writing: new Map(latest.current.writing).set(itemId, { draft: active, action }) })
       try {
         const result = action === 'save'
           ? await api.save({ itemId, note })
           : { ...await api.remove(itemId), decision: undefined }
         if (!result.ok || (action === 'save' && !result.decision)) {
-          if (isCurrent()) edit(active.note, result.error ?? failure)
+          fail(result.error ?? failure)
           return
         }
         setSaved(previous => new Map(previous).set(itemId, result.decision))
         if (isCurrent()) edit()
       } catch {
-        if (isCurrent()) edit(active.note, failure)
+        fail(failure)
       } finally {
-        const writing = new Set(latest.current.writing)
+        const writing = new Map(latest.current.writing)
         writing.delete(itemId)
         publish({ writing })
       }
@@ -119,7 +129,8 @@ export function useDecisions(
       decision,
       draft: active,
       resume: !!draft && !active,
-      busy: edits.writing.has(itemId),
+      busy: !!write,
+      pending: write && write.draft === active ? write.action : undefined,
       open: () => edit(draft?.note ?? decision?.note ?? ''),
       edit,
       cancel: () => edit(),
