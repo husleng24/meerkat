@@ -123,6 +123,7 @@ describe('速览跳转', () => {
 - **OpenAI 开源离线语音识别工具** 代码托管在 GitHub。[丙](https://example.org/c)`)
     await act(async () => root.render(<Harness brief={brief} />))
     const rows = container.querySelectorAll<HTMLButtonElement>('section[aria-label="三句话速览"] button')
+    expect(container.querySelector('article.border-accent')).toBeNull()
     expect(rows).toHaveLength(1)
     expect(rows[0]!.textContent).toContain(brief.highlights[1])
     const target = container.querySelector<HTMLElement>('#card-s1-i0')!
@@ -209,6 +210,8 @@ describe('紧凑阅读', () => {
     }
     await act(async () => root.render(<Harness brief={brief} trace={trace} />))
     const [a, b, c] = container.querySelectorAll('article')
+    expect(container.textContent).not.toContain('模型整理')
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label$="来源与引用"]')!.click())
     expect(container.textContent).toContain('模型整理')
     expect(a!.textContent).toContain('媒体甲')
     expect(a!.textContent).toContain('10-28')

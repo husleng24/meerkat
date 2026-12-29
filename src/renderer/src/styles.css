@@ -127,76 +127,39 @@ body {
     transform 0.18s ease;
 }
 
-/* Use the reading column's width after the navigation and topic rails. */
-.brief-heading {
-  --separator-space: 8px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas:
-    "heading actions actions"
-    "meta    meta    compare";
-  align-items: center;
-  gap: 5px 8px;
-}
-
-.brief-meta,
-.brief-facts {
-  grid-area: meta;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  flex-wrap: wrap;
-}
-
-.brief-meta { column-gap: 12px; }
-.brief-source { max-width: 100%; }
-
-.brief-facts > span,
-.brief-source {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  min-width: 0;
-}
-
-.brief-when > span::before,
-.brief-facts > span:not(:first-child)::before {
-  content: '·';
-  margin-inline: var(--separator-space);
-  color: var(--color-ink-3);
-}
-
+/* Let the edition and its controls wrap as groups, then break only long labels. */
+.brief-facts,
+.brief-actions,
 .brief-disclosure {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-  text-align: left;
-}
-
-.brief-source .brief-disclosure {
   min-width: 0;
-  margin-left: -4px;
-  padding-inline: 4px;
 }
 
-.brief-source[data-warning='true'] {
-  color: #934400;
+.brief-facts,
+.brief-actions {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
-.brief-compare {
-  grid-area: compare;
-  justify-self: end;
-  margin-right: -8px;
-  white-space: nowrap;
+.brief-facts > span + span::before {
+  content: '·';
+  margin-inline: 6px;
+  color: var(--color-ink-3);
 }
 
-.brief-disclosure:is(:hover, [aria-expanded='true']) {
+.brief-actions { column-gap: 16px; }
+.brief-actions > button { padding-block: 5px; }
+.brief-actions > button:disabled { opacity: 0.55; }
+.brief-actions > button:enabled:hover,
+.brief-disclosure[aria-expanded='true'],
+.brief-disclosure:hover {
   color: var(--color-accent);
-  background: var(--color-panel);
+}
+
+.brief-disclosure {
+  gap: 7px;
+  text-align: left;
 }
 
 .brief-disclosure::after {
@@ -215,85 +178,8 @@ body {
   transform: rotate(225deg);
 }
 
-/* Today's date stays with the topic when the statistics move to a second line. */
-.brief-heading[data-period='today'] {
-  --separator-space: 6px;
-  row-gap: 2px;
-
-  .brief-title { gap: 11px; }
-  .brief-when { flex: none; white-space: nowrap; }
-  time { color: var(--color-ink); font-weight: 500; }
-  .brief-disclosure { gap: 6px; }
-}
-
-@container (width >= 685px) {
-  .brief-heading[data-period='today']:not([data-wrap]) {
-    grid-template-columns: fit-content(257px) minmax(0, 1fr) auto auto;
-    grid-template-areas: "heading meta compare actions";
-    column-gap: 10px;
-
-    .brief-meta { margin-left: -10px; flex-wrap: nowrap; }
-    .brief-facts { flex: none; }
-    .brief-compare { margin-right: 0; padding-inline: 5px; }
-    .brief-facts > span:first-child::before,
-    .brief-facts:empty + .brief-source::before {
-      content: '·';
-      margin-inline: var(--separator-space);
-      color: var(--color-ink-3);
-    }
-  }
-}
-
-@container (370px <= width <= 536px) {
-  .brief-heading:not([data-period='today']) {
-    grid-template-areas:
-      "heading compare actions"
-      "meta    meta    meta";
-    column-gap: 6px;
-    .brief-compare { margin-right: 0; }
-  }
-}
-
-@container (width <= 442px) {
-  .brief-heading { --separator-space: 6px; }
-}
-
-@container (width < 407px) {
-  .brief-heading[data-period='today'] {
-    --separator-space: 5px;
-    column-gap: 5px;
-    .brief-title { gap: 8px; }
-  }
-}
-
-/* Leave room for the full year on past editions. */
-@container (370px <= width < 424px) {
-  .brief-heading:not([data-period='today']) { --separator-space: 3px; }
-}
-
-@container (width < 370px) {
-  .brief-heading {
-    grid-template-areas:
-      "heading heading actions"
-      "meta    meta    meta"
-      "source  source  compare";
-    row-gap: 4px;
-  }
-  .brief-meta { display: contents; }
-  .brief-source { grid-area: source; }
-
-  .brief-heading[data-period='today'] {
-    grid-template-columns: fit-content(88px) minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      "heading date date actions"
-      "window  meta meta meta"
-      "source  source source compare";
-    .brief-title, .brief-when { display: contents; }
-    .brief-title > span { grid-area: heading; }
-    time { grid-area: date; }
-    .brief-when > span { grid-area: window; white-space: nowrap; }
-    .brief-when > span::before { content: none; }
-  }
+@media (hover: hover) {
+  .highlight-jump:not(:hover, :focus-visible) .highlight-hint { opacity: 0; }
 }
 
 /*

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { BriefItem, ParsedBrief } from '../lib/parseBrief'
 import type { BriefData } from '../lib/useBriefData'
@@ -16,6 +16,7 @@ import type { SemanticBindingPayload } from '../lib/ipc-types'
 
 interface Props {
   brief: ParsedBrief
+  trackingStatus?: React.ReactNode
   flags: FlagsApi
   urlToIds: BriefData['urlToIds']
   decisions: ReturnType<typeof useDecisions>
@@ -37,30 +38,24 @@ interface Props {
 
 // Only compact known publication notices. Keep older and custom warnings intact.
 function editionNotice(trace: Props['trace']) {
-  const notice = trace?.notice
-  if (trace?.kind !== 'short' || trace.reusedSources !== undefined || !trace.candidates) return { notice }
-
-  const label = shortLabel(trace.candidates)
-  if (!trace.failedSources && notice === label) return { added: trace.candidates }
-  if (
-    trace.failedSources && trace.sourceCount !== undefined &&
-    notice === `${coverageWarning(trace.failedSources, trace.sourceCount)} · ${label}`
-  ) {
-    return {
-      added: trace.candidates,
-      notice: `覆盖不全 · ${trace.sourceCount} 个信息源中有 ${trace.failedSources} 个抓取失败`
-    }
-  }
-  return { notice }
+  if (!trace?.notice || trace.reusedSources !== undefined) return { notice: trace?.notice }
+  const { notice, failedSources, sourceCount } = trace
+  const added = trace.kind === 'short' && trace.candidates ? trace.candidates : undefined
+  const label = added && shortLabel(added)
+  if (!failedSources) return notice === label ? { added } : { notice }
+  if (sourceCount === undefined) return { notice }
+  const warning = coverageWarning(failedSources, sourceCount)
+  if (notice !== (label ? `${warning} · ${label}` : warning)) return { notice }
+  return { added, failures: failedSources, notice: `覆盖不全 · ${sourceCount} 个信息源中有 ${failedSources} 个抓取失败` }
 }
 
-function sourceSummary(audit: TrustAudit) {
+function sourceWarning(audit: TrustAudit) {
   if (audit.unsupported === null) return '旧简报无来源证据'
   if (audit.unsupported) return `${audit.unsupported} 条缺少来源证据`
   if (audit.partial) return '部分链接缺少来源证据'
   if (audit.sources === 1 && audit.topShare === 100) return `仅来自 ${audit.topSource}`
-  const top = audit.topShare >= 60 ? ` · ${audit.topSource} 占 ${audit.topShare}%` : ''
-  return `引用 ${audit.sources} 个来源${top}`
+  if (audit.topShare >= 60) return `引用 ${audit.sources} 个来源 · ${audit.topSource} 占 ${audit.topShare}%`
+  return ''
 }
 
 function readMeta(meta: string) {
@@ -80,6 +75,7 @@ const editionHeading = { history: '历史简报', today: '今日简报', latest:
 /** Key by edition revision so open panels, sharing and model results stay with their own brief. */
 export function BriefView({
   brief,
+  trackingStatus,
   flags,
   urlToIds,
   decisions,
@@ -102,12 +98,14 @@ export function BriefView({
   const highlights = useMemo(() => resolveHighlights(brief.highlights, allItems), [brief.highlights, allItems])
   const { idOf } = flags
   const evidence = useMemo(() => evidenceByUrl(trace), [trace])
-  const [cursor, setCursor] = useState(0)
+  const [cursor, setCursor] = useState<number>()
   const [expanded, setExpanded] = useState<Map<string, boolean>>(() => new Map())
   function toggleCard(key: string) {
     setExpanded(current => new Map(current).set(key, !current.get(key)))
   }
-  const [panel, setPanel] = useState<'sources' | 'compare' | null>(null)
+  const [panel, setPanel] = useState<'actions' | 'sources' | 'compare' | null>(null)
+  const actionsId = useId()
+  const more = useRef<HTMLButtonElement>(null)
   const cards = useMemo(() => new Map(allItems.map((item, index) => [item.key, {
     index, item, evidence: readingEvidence(item, evidence, urlToIds, idOf(item.key))
   }])), [allItems, evidence, urlToIds, idOf])
@@ -250,18 +248,19 @@ export function BriefView({
       if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
       const target = e.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="dialog"]'))) return
-      const current = allItems[cursor]
+      const index = cursor ?? 0
+      const current = allItems[index]
       if (!current) return
 
       switch (e.key) {
         case 'j': {
           e.preventDefault()
-          jumpTo(Math.min(cursor + 1, allItems.length - 1))
+          jumpTo(Math.min(index + 1, allItems.length - 1))
           break
         }
         case 'k': {
           e.preventDefault()
-          jumpTo(Math.max(cursor - 1, 0))
+          jumpTo(Math.max(index - 1, 0))
           break
         }
         case 'g':
@@ -293,122 +292,105 @@ export function BriefView({
   const meta = readMeta(brief.meta)
   const today = period === 'today'
   const year = today ? /^\d+年/.exec(dateLine)?.[0] ?? '' : ''
-  const timing = (
-    <>
-      <time dateTime={date || undefined} title={dateLine}>
-        {year && <span className="sr-only">{year}</span>}
-        {dateLine.slice(year.length).replace('日周', '日 周')}
-      </time>
-      {meta.window && <span>{meta.window}</span>}
-    </>
-  )
-  const { added, notice } = editionNotice(trace)
+  const { added, notice, failures } = editionNotice(trace)
+  const retry = notice && trace?.failedSources ? onRefresh : undefined
   const canCompare = comparison && comparison.yesterdayTotal > 0
-  const sourceLabel = sourceSummary(audit)
-  const headingRef = useRef<HTMLDivElement>(null)
-
-  useLayoutEffect(() => {
-    const heading = headingRef.current
-    if (!heading || !today) return
-    // A long topic or source can outgrow even the widest reading column.
-    const fit = () => {
-      heading.removeAttribute('data-wrap')
-      const labels = heading.querySelectorAll('.truncate')
-      if (Array.from(labels).some(label => label.scrollWidth > label.clientWidth)) {
-        heading.setAttribute('data-wrap', '')
-      }
-    }
-    fit()
-    window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
-  }, [today, topicName, dateLine, brief.meta, kind, added, sourceLabel, canCompare, refreshing, shareBusy])
+  const warning = sourceWarning(audit)
+  const method = kind && editionMethod[kind]
+  const sourceButton = (
+    <button
+      type="button"
+      className={`brief-source brief-disclosure ${warning ? 'text-amber-800' : ''}`}
+      title={warning ? '查看来源与引用' : undefined}
+      aria-label={warning ? `${warning}，来源与引用` : '来源与引用'}
+      aria-expanded={panel === 'sources'}
+      onClick={() => setPanel(panel === 'sources' ? 'actions' : 'sources')}
+    >
+      <span>{warning || '来源与引用'}</span>
+    </button>
+  )
 
   return (
-    <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-16 pt-4 max-[760px]:px-[22px] @container">
-      <header className="mb-4 border-b border-ink/10 pb-2">
-        <div ref={headingRef} data-period={period} className="brief-heading text-[12px] text-ink-2">
-          <div className="brief-title flex min-w-0 items-center gap-3 [grid-area:heading] @max-[289px]:gap-1.5">
-            <h1 className={today ? 'sr-only' : 'shrink-0 text-[22px] font-bold leading-tight tracking-[-0.03em] text-ink'}>
-              {editionHeading[period]}
-            </h1>
-            {topicName && (
-              <span className="truncate rounded-full bg-accent-soft px-2.5 py-0.5 text-accent" title={topicName}>
-                {topicName}
-              </span>
-            )}
-            {today && <div className="brief-when">{timing}</div>}
+    <div ref={listRef} className="mx-auto max-w-[780px] px-9 pb-16 pt-3 max-[760px]:px-[22px] @container">
+      <header className="mb-2 text-[12px] leading-5 text-ink-2" onKeyDown={event => {
+        if (event.key !== 'Escape' || !panel) return
+        event.preventDefault()
+        setPanel(null)
+        more.current?.focus()
+      }}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <h1 className={today ? 'sr-only' : 'text-[16px] font-semibold text-ink'}>
+            {editionHeading[period]}
+          </h1>
+          <time dateTime={date || undefined} title={dateLine}
+            className={today ? 'text-[16px] font-semibold leading-6 text-ink' : ''}>
+            {year && <span className="sr-only">{year}</span>}
+            {dateLine.slice(year.length).replace('日周', '日 周')}
+          </time>
+          {trackingStatus}
+          {method && kind !== 'model' && added === undefined && <span>{method}</span>}
+          {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
+          <div className="ml-auto flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+            {warning && sourceButton}
+            {refreshing && !panel && <span role="status">更新中…</span>}
+            <button type="button" ref={more} aria-expanded={!!panel} aria-controls={actionsId}
+              onClick={() => setPanel(panel ? null : 'actions')}
+              aria-describedby={failures && !panel ? actionsId + '-gap' : undefined}
+              aria-label="简报详情与操作" title={panel ? '收起简报详情' : '简报详情与操作'}
+              className="flex min-h-8 min-w-8 shrink-0 items-center justify-center gap-2 rounded-md hover:bg-rule/70 aria-expanded:bg-rule">
+              {failures && !panel && <span id={actionsId + '-gap'} className="pl-1 text-amber-800" role="status">{failures} 个信息源抓取失败</span>}
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20" fill="currentColor">
+                <circle cx="4" cy="10" r="1.45" />
+                <circle cx="10" cy="10" r="1.45" />
+                <circle cx="16" cy="10" r="1.45" />
+              </svg>
+            </button>
           </div>
-          <div className="-mr-2 flex items-center justify-self-end gap-1 whitespace-nowrap [grid-area:actions] @max-[289px]:[&>button]:px-1.5">
-            {onRefresh && (
-              <>
-                <button
-                  onClick={onRefresh}
-                  disabled={refreshing}
-                  title="立即采集并重新生成今天的简报（约 1–2 分钟）"
-                  className="rounded-md px-2 py-1.5 hover:bg-white hover:text-accent disabled:opacity-50"
-                >
-                  {refreshing ? '更新中…' : '更新'}
+        </div>
+        <div id={actionsId} hidden={!panel}>
+          {panel && (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 py-2">
+              <div className="brief-facts">
+                {topicName && <span>{topicName}</span>}
+                {meta.window && <span>{meta.window}</span>}
+                {meta.picked && <span>精选 {meta.picked} 条</span>}
+              </div>
+              <div className="brief-actions">
+                {!warning && sourceButton}
+                {canCompare && (
+                  <button type="button" className="brief-disclosure" aria-expanded={panel === 'compare'}
+                    onClick={() => setPanel(panel === 'compare' ? 'actions' : 'compare')}>
+                    与上期对比
+                  </button>
+                )}
+                <button onClick={() => void startShare()} disabled={shareBusy} title="生成手机可读的临时链接">
+                  {shareBusy ? '生成中…' : '手机阅读'}
                 </button>
-                <span className="h-3 w-px bg-ink/15" />
-              </>
-            )}
-            <button
-              onClick={() => void startShare()}
-              disabled={shareBusy}
-              title="生成手机可读的临时链接"
-              className="rounded-md px-2 py-1.5 hover:bg-white hover:text-accent disabled:opacity-50"
-            >
-              {shareBusy ? '生成中…' : '手机阅读'}
-            </button>
-          </div>
-          <div className="brief-meta">
-            <div className="brief-facts">
-              {!today && timing}
-              {kind && editionMethod[kind] && <span>{editionMethod[kind]}</span>}
-              {added !== undefined && <span role="status">简讯新增 {added} 条</span>}
-              {meta.sources && <span>{meta.sources} 个<span className="@max-[443px]:hidden">信息</span>源</span>}
-              {meta.picked && <span>精选 {meta.picked} 条</span>}
+                {onRefresh && !retry && (
+                  <button onClick={onRefresh} disabled={refreshing} title="立即采集并重新生成今天的简报（约 1–2 分钟）">
+                    {refreshing ? '更新中…' : '更新'}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="brief-source" data-warning={audit.unsupported !== 0 || audit.partial > 0 || audit.topShare >= 60}>
-              <button
-                type="button"
-                className="brief-disclosure"
-                title={`${sourceLabel}，查看来源与引用`}
-                aria-label={`${sourceLabel}，来源与引用`}
-                aria-expanded={panel === 'sources'}
-                onClick={() => setPanel(panel === 'sources' ? null : 'sources')}
-              >
-                <span className="truncate">{sourceLabel}</span>
-              </button>
-            </div>
-          </div>
-          {canCompare && (
-            <button
-              type="button"
-              className="brief-disclosure brief-compare"
-              aria-expanded={panel === 'compare'}
-              onClick={() => setPanel(panel === 'compare' ? null : 'compare')}
-            >
-              与上期对比
-            </button>
           )}
         </div>
         {flags.error && (
           <p role="alert" className="my-3 rounded-lg bg-alert/10 px-4 py-3 text-[12px] text-alert">{flags.error}</p>
         )}
-        {notice && (
-          <div role="status" className="my-3 flex flex-wrap items-center gap-3 rounded-lg bg-amber-50 px-3 py-2.5 text-[12px] leading-5 text-amber-900">
+        {notice && (!failures || panel) && (
+          <div role="status" className="mt-1 flex flex-wrap items-baseline gap-x-3 text-amber-800 [overflow-wrap:anywhere]">
             <span>{notice}</span>
-            {!!trace?.failedSources && onRefresh && (
-              <button className="ml-auto shrink-0 text-accent hover:underline" onClick={onRefresh} disabled={refreshing}>
+            {retry && (
+              <button className="py-1 text-ink-2 underline decoration-ink-3/50 underline-offset-4 hover:text-ink disabled:opacity-50"
+                onClick={retry} disabled={refreshing} title="重新采集本主题并生成今天的简报">
                 {refreshing ? '检查中…' : '重新检查'}
               </button>
             )}
           </div>
         )}
-
         {shareUrl && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[11px] text-ink-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-[11px] text-ink-2">
             <span className="font-medium text-accent">手机阅读</span>
             <a href={shareUrl} target="_blank" rel="noreferrer" className="min-w-0 break-all text-ink underline underline-offset-2">
               {shareUrl}
@@ -429,9 +411,11 @@ export function BriefView({
         {panel === 'sources' && (
           <section className="mt-2 mb-1 rounded-xl border border-rule bg-white p-4 text-[12px] text-ink-2 [overflow-wrap:anywhere]">
             <h2 className="mb-2 text-[13px] font-semibold text-ink">来源与引用</h2>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-2">
+              {kind === 'model' && <span>{method}</span>}
+              {meta.sources && <span>成功采集 {meta.sources} 个信息源</span>}
               <span title="按来源名去重，单一来源占比达到 60% 时提示集中">
-                来源 <strong className="font-semibold text-ink-2">{audit.sources}</strong>
+                引用 <strong className="font-semibold">{audit.sources}</strong> 个来源
                 {audit.topSource ? ` · ${audit.topSource} ${audit.topShare}%` : ''}
                 {audit.topShare >= 60 && <span className="ml-1 text-amber-700">集中</span>}
               </span>
@@ -522,11 +506,9 @@ export function BriefView({
       </header>
 
       {highlights.length > 0 && (
-        <section aria-label="三句话速览" className="overflow-hidden rounded-xl border border-rule bg-white/85 px-4">
+        <section aria-label="三句话速览">
           {highlights.map((row, i) => (
-            <div key={i} className="border-t border-rule first:border-t-0">
-              <HighlightRow {...row} number={i + 1} onJump={jumpToCard} />
-            </div>
+            <HighlightRow key={i} {...row} number={i + 1} onJump={jumpToCard} />
           ))}
         </section>
       )}
@@ -622,21 +604,24 @@ function HighlightRow({ text, targets, number, onJump }: {
 }): React.JSX.Element {
   const content = (
     <>
-      <span className="w-4 shrink-0 pt-px text-[15px] font-bold leading-[1.35] tabular-nums tracking-[-0.02em] text-accent">
+      <span className="w-3 shrink-0 text-[12px] leading-6 tabular-nums text-ink-3">
         {number}
       </span>
-      <span className="min-w-0 text-[14px] leading-[1.6] [overflow-wrap:anywhere] tracking-[-0.008em]">{text}</span>
+      <span className="min-w-0 text-pretty text-[14px] leading-6 [overflow-wrap:anywhere]">{text}</span>
     </>
   )
-  const row = 'flex w-full gap-2.5 py-2.5 text-left text-ink'
+  const row = 'flex w-full gap-2.5 py-2 text-left text-ink'
   const [target] = targets
   if (!target) return <div className={row}>{content}</div>
-  const action = `${row} cursor-pointer rounded-lg hover:text-accent focus-visible:outline-accent`
+  const action = `${row} highlight-jump cursor-pointer hover:text-accent focus-visible:outline-accent`
+  const hint = 'highlight-hint ml-auto shrink-0 self-center text-[12px] text-ink-2'
   if (targets.length === 1) {
     return (
       <button type="button" className={action} title={`跳转到「${target.title}」`} onClick={() => onJump(target.key)}>
         {content}
-        <span aria-hidden="true" className="ml-auto shrink-0 self-center text-accent">↓</span>
+        <svg className={hint} aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <path d="M8 2v11m-5-5 5 5 5-5" />
+        </svg>
       </button>
     )
   }
@@ -644,7 +629,7 @@ function HighlightRow({ text, targets, number, onJump }: {
     <details>
       <summary className={action}>
         {content}
-        <span className="ml-auto shrink-0 self-center text-[11px] text-accent">{targets.length} 张卡片</span>
+        <span className={hint}>{targets.length} 张卡片</span>
       </summary>
       <div className="flex flex-col gap-1 pb-3 pl-[26px]">
         {targets.map(item => (

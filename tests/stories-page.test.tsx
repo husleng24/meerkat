@@ -66,6 +66,17 @@ describe('跟踪总览', () => {
   const today = (rows: StoryPayload[]) => <TodayTracking progress={topicProgress(rows, 'ai')}
     refreshing={false} onOpen={vi.fn()} onSources={vi.fn()} onManage={vi.fn()} onRefresh={vi.fn()} />
 
+  it('只有即时跟踪全部查完且无待看进展时才提供精简摘要', () => {
+    const checked = story({ id: 'checked', watch, check })
+    const compact = (...rows: StoryPayload[]) => topicProgress(rows, 'ai').quietSummary
+    expect(compact(checked)).toBe('暂无待看进展')
+    expect(compact()).toBeUndefined()
+    expect(compact(story({ watch: { mode: 'weekly' } }))).toBeUndefined()
+    expect(compact(checked, story({ watch }))).toBeUndefined()
+    expect(compact(checked, story({ watch, check, coverageWarning: '来源失败' }))).toBeUndefined()
+    expect(compact(checked, story({ watch, check, pending: [pending], pendingCount: 1 }))).toBeUndefined()
+  })
+
   it('首页常驻摘要分别计算完整检查、缺口和待查，不用来源数或其他主题补齐', async () => {
     const product = story({ watch, productId: 'claude-code', check: { ...check, verifiedAt: at - 500 } })
     const rows = [

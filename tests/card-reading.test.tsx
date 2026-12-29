@@ -142,6 +142,7 @@ describe('卡片标记的最终状态', () => {
     Element.prototype.scrollIntoView = vi.fn()
     await act(async () => root.render(<App />))
     const click = (text: string) => act(async () => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text))!.click())
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="简报详情与操作"]')!.click())
     await click('与上期对比')
     expect(host.textContent).toContain('再次提及 1')
     await click('重复提到的第二张')

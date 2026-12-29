@@ -269,6 +269,13 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
     )
   }
 
+  const showBrief = nav === 'today' && !loading && brief && !emptyBrief
+  const inline = !!(showBrief && period === 'today' && progress?.quietSummary && !tracking.loading && !tracking.failed)
+  const checks = progress && (
+    <TodayTracking key={activeId} progress={progress} inline={inline} onOpen={openStory} onManage={() => go('stories')}
+      onRefresh={refresh} refreshing={refreshing || runStatus.running} onSources={() => go('sources')} />
+  )
+
   return (
     <div className="flex h-full overflow-hidden">
       {/* 没有它，隐藏标题栏的窗口无法拖动 */}
@@ -308,12 +315,9 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
           </header>
         )}
 
-        <div className="lumen-glow" />
+        {nav !== 'today' && <div className="lumen-glow" />}
         <div key={nav === 'today' ? activeId : undefined} className="relative min-h-0 flex-1 overflow-y-auto">
-          {progress && (
-            <TodayTracking key={activeId} progress={progress} onOpen={openStory} onManage={() => go('stories')} onRefresh={refresh}
-              refreshing={refreshing || runStatus.running} onSources={() => go('sources')} />
-          )}
+          {!inline && checks}
           {nav === 'today' && !viewDate && activeId && (
             <DeliveryNotice topicId={activeId} onOpen={() => go('settings', { section: 'delivery-settings' })} />
           )}
@@ -391,9 +395,10 @@ function Workspace({ topicState }: { topicState: ReturnType<typeof useTopics> })
             </div>
           )}
 
-          {!loading && brief && !emptyBrief && nav === 'today' && (
+          {showBrief && (
             <BriefView
               key={revision}
+              trackingStatus={inline && checks}
               {...reading}
               decisions={decisions}
               brief={brief}

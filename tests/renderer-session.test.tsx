@@ -446,42 +446,82 @@ describe('简报页头', () => {
     }
   }
 
-  it('当日主题旁只显示一次日期和时段，保留完整日期供查看', async () => {
+  it('当日仅显示一次日期，主题与时段可在简报详情中核对', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
     api.briefLatest.mockResolvedValue(shortBrief())
     await render()
     const header = host.querySelector('main header')!
-    const title = header.querySelector('h1')!.parentElement!
-    const time = title.querySelector('time')
-    expect(title.textContent).toContain('主题a')
+    const time = header.querySelector('time')
     expect(time?.dateTime).toBe('2026-12-17')
     expect(time?.title).toContain('2026年12月17日')
     expect(time?.querySelector('.sr-only')?.textContent).toBe('2026年')
     expect(header.querySelectorAll('time')).toHaveLength(1)
-    expect(title.textContent).toContain('近 48 小时')
+    await click('简报详情与操作')
+    expect(header.textContent).toContain('主题a')
     expect(header.textContent?.match(/近 48 小时/g)).toHaveLength(1)
   })
 
-  it('当日来源过长时换行，恢复空间后回到单行，已展开的引用保持打开', async () => {
+  it('调整窗口宽度时已展开的来源与引用保持打开', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
     api.briefLatest.mockResolvedValue(shortBrief())
     await render()
-    const heading = host.querySelector('.brief-heading')!
-    const source = heading.querySelector('.brief-source button')!
-    const label = source.querySelector('span')!
-    // jsdom has no layout engine. Simulate the measured widths of the same source label.
-    let available = 90
-    Object.defineProperties(label, {
-      scrollWidth: { value: 140 },
-      clientWidth: { get: () => available }
-    })
+    const source = host.querySelector('button[aria-label="仅来自 ROS Discourse，来源与引用"]')!
     await click('仅来自 ROS Discourse')
     window.dispatchEvent(new Event('resize'))
-    expect(heading.hasAttribute('data-wrap')).toBe(true)
-    available = 140
-    window.dispatchEvent(new Event('resize'))
-    expect(heading.hasAttribute('data-wrap')).toBe(false)
     expect(source.getAttribute('aria-expanded')).toBe('true')
+    expect(host.textContent).toContain('每句引用明细')
+  })
+
+  it('常规统计按需展开，采集缺口常驻且只有一个更新入口', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-17T08:00Z'))
+    const runNow = vi.fn(async () => ({ ok: true }))
+    Object.assign(api, { runNow })
+    const brief = shortBrief()
+    const first = brief.trace!.cited[0]!
+    const second = { ...first, itemId: 'other', sourceName: '开发日志', url: 'https://example.org/b', urls: [] }
+    api.briefLatest.mockResolvedValue({
+      ...brief, kind: 'model', model: 'test',
+      markdown: brief.markdown.replace('简讯 · 新增 1 条', '38 个信息源 · 精选 2 条') +
+        '\n\n- **第二条** 更新详情。[开发日志](' + second.url + ')',
+      trace: makeTrace({ kind: 'model', cited: [first, second], candidates: 2, sourceCount: 49, failedSources: 11,
+        notice: '覆盖不全，共 49 个源，11 个信息源抓取失败' })
+    })
+    await render()
+    const header = host.querySelector('main header')!
+    const more = header.querySelector<HTMLButtonElement>('button[aria-label="简报详情与操作"]')!
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    expect(header.textContent).toContain('11 个信息源抓取失败')
+    expect(header.textContent).not.toMatch(/精选|近 48 小时|来源与引用|手机阅读|重新检查/)
+    await click('简报详情与操作')
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(header.textContent).toContain('精选 2 条')
+    expect(header.textContent).not.toMatch(/模型整理|38 个信息源|引用 2 个来源/)
+    expect(header.querySelector('[role="status"]')?.textContent).toContain('49 个信息源中有 11 个抓取失败')
+    expect([...header.querySelectorAll('button')].map(b => b.textContent)).not.toContain('更新')
+    await click('来源与引用')
+    expect(header.textContent).toContain('模型整理')
+    expect(header.textContent).toContain('38 个信息源')
+    expect(header.textContent).toContain('引用 2 个来源')
+    expect(runNow).not.toHaveBeenCalled()
+    await click('重新检查')
+    expect(runNow.mock.calls).toEqual([['a']])
+    const source = header.querySelector<HTMLButtonElement>('button[aria-label="来源与引用"]')!
+    await act(async () => {
+      source.focus()
+      source.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(more.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(more)
+    expect(header.textContent).not.toContain('每句引用明细')
+    expect(header.textContent).toContain('11 个信息源抓取失败')
+  })
+
+  it('本地预览的拒稿原因和未发送状态不能被缺口摘要覆盖', async () => {
+    const notice = '覆盖不全，共 3 个源，2 个信息源抓取失败 · 引用校验未通过，仅供本地预览，未发送。'
+    api.briefLatest.mockResolvedValue({ ...shortBrief({ kind: 'preview', sourceCount: 3, failedSources: 2, notice }), kind: 'preview' })
+    await render()
+    expect(host.querySelector('main header')?.textContent).toContain('本地预览')
+    expect(host.textContent).toContain(notice)
   })
 
   it('来源提示与日期、时段和新增条数合并，引用与对比互斥且展开不触发模型', async () => {
@@ -492,6 +532,7 @@ describe('简报页头', () => {
     await render()
     const header = host.querySelector('main header')!
     expect(header.textContent).toContain('2026年12月17日')
+    await click('简报详情与操作')
     expect(header.textContent).toContain('近 48 小时')
     expect(header.textContent).toContain('简讯新增 1 条')
     expect(host.textContent).not.toContain('简讯 · 新增')
@@ -533,10 +574,10 @@ describe('简报页头', () => {
     expect(header.textContent).not.toContain('仅来自')
     expect(header.textContent).toContain('引用 3 个来源')
     await click('引用 3 个来源')
-    expect(header.textContent).toContain('来源 3 · ROS Discourse 100%')
+    expect(header.textContent).toContain('引用 3 个来源 · ROS Discourse 100%')
   })
 
-  it('完整简报同时显示采集源数、精选条数和缺少来源证据的条数', async () => {
+  it('精选条数和证据缺口保持可见，采集源数可展开核对', async () => {
     const { markdown, trace, ...brief } = shortBrief()
     api.briefLatest.mockResolvedValue({
       ...brief, kind: 'model', model: 'test',
@@ -546,9 +587,11 @@ describe('简报页头', () => {
     })
     await render()
     const header = host.querySelector('main header')!
-    expect(header.textContent).toContain('46 个信息源')
-    expect(header.textContent).toContain('精选 3 条')
+    expect(header.textContent).not.toContain('46 个信息源')
     expect(header.querySelector('button[aria-label="2 条缺少来源证据，来源与引用"]')?.textContent).toBe('2 条缺少来源证据')
+    await click('2 条缺少来源证据')
+    expect(header.textContent).toContain('精选 3 条')
+    expect(header.textContent).toContain('46 个信息源')
   })
 
   it('简讯部分抓取失败时保留独立提醒与重试入口，条数只显示一次', async () => {
@@ -558,6 +601,8 @@ describe('简报页头', () => {
     await render()
     expect(host.querySelector('main header')?.textContent).toContain('简讯新增 1 条')
     expect(host.textContent?.match(/新增 1 条/g)).toHaveLength(1)
+    expect(host.textContent).toContain('2 个信息源抓取失败')
+    await click('简报详情与操作')
     const warning = [...host.querySelectorAll('[role="status"]')].find(el => el.textContent?.includes('覆盖不全'))
     expect(warning?.textContent).toContain('2 个抓取失败')
     expect(warning?.textContent).toContain('重新检查')
@@ -658,6 +703,7 @@ describe('简报的阅读状态', () => {
       expect(host.querySelector('main header')?.textContent).toContain('2026年12月16日')
       expect(host.textContent).toContain('抓取不完整')
     }
+    if (host.querySelector('[aria-label="简报详情与操作"]')) await click('简报详情与操作')
     const buttons = Array.from(host.querySelectorAll('button'), (b) => b.textContent)
     expect(buttons).not.toContain('重新检查')
     expect(buttons).not.toContain('更新')
@@ -665,6 +711,7 @@ describe('简报的阅读状态', () => {
     await click('回到最新')
     expect(host.querySelector('h1')?.textContent).toBe('今日简报')
     expect(host.querySelector('main header h1')?.classList.contains('sr-only')).toBe(true)
+    await click('简报详情与操作')
     expect(host.querySelector('main header')?.textContent).toContain('主题a')
     await click('重新检查')
     expect(runNow.mock.calls).toEqual([['a']])
@@ -812,6 +859,7 @@ describe('简报的阅读状态', () => {
     const pending = Promise.withResolvers<{ ok: boolean; keptExisting: boolean; notice: string }>()
     Object.assign(api, { runNow: () => pending.promise })
     await render()
+    await click('简报详情与操作')
     await click('更新')
     await click('主题b')
     await act(async () => pending.resolve({ ok: true, keptExisting: true, notice: '保留主题甲的简报' }))
@@ -835,6 +883,7 @@ describe('简报的阅读状态', () => {
     vi.stubGlobal('navigator', { userAgent: navigator.userAgent, clipboard })
     api.share.start = () => share.promise
     await render()
+    await click('简报详情与操作')
     await click('手机阅读')
     const incoming = Promise.withResolvers<ReturnType<typeof edition>>()
     api.briefLatest.mockReturnValueOnce(incoming.promise)
@@ -853,6 +902,7 @@ describe('简报的阅读状态', () => {
   it('切换同日主题时先卸下旧稿，切回后只能给原条目保存草稿', async () => {
     await render()
     await draft()
+    await click('简报详情与操作')
     await click('手机阅读')
     expect(host.textContent).toContain('https://example.org/share')
     await click('主题b')
@@ -874,6 +924,7 @@ describe('简报的阅读状态', () => {
   it('相同主题重写后，复用同一位置的新条目不会拿到旧草稿、分享地址或核验结果', async () => {
     await render()
     await draft()
+    await click('简报详情与操作')
     await click('手机阅读')
     await click('旧简报无来源证据')
     await click('语义核对（模型）')
@@ -939,6 +990,7 @@ describe('桌面数据读取', () => {
     vi.stubGlobal('meerkat', undefined)
     await render()
     expect(host.textContent).toContain('预览样例')
+    await click('简报详情与操作')
     expect(host.textContent).toContain('手机阅读')
     await click('设置')
     await click('管理全部事实源')

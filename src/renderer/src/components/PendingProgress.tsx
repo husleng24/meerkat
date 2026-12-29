@@ -160,6 +160,7 @@ export function WatchCheck({ story }: { story: StoryPayload }) {
 
 interface TodayProps {
   progress: ReturnType<typeof topicProgress>
+  inline?: boolean
   onOpen: (id: string) => void
   onRefresh: () => void
   refreshing: boolean
@@ -167,32 +168,37 @@ interface TodayProps {
   onManage: () => void
 }
 
-export function TodayTracking({ progress, onOpen, onRefresh, refreshing, onSources, onManage }: TodayProps) {
+export function TodayTracking({ progress, inline, onOpen, onRefresh, refreshing, onSources, onManage }: TodayProps) {
   const { loading, failed, retry } = useStories()
   const [expanded, setExpanded] = useState(false)
   const [details, setDetails] = useState(false)
   const id = useId()
-  const frame = 'mx-auto max-w-[780px] px-9 pt-5 text-[12px] leading-5 max-[760px]:px-[22px]'
+  const frame = 'mx-auto max-w-[780px] px-9 pt-4 text-[12px] leading-5 max-[760px]:px-[22px]'
   if (loading) return <p className={frame} role="status">正在读取跟踪状态…</p>
   if (failed) return (
     <p role="alert" className={frame + ' text-alert'}>
       暂时无法确认待看进展和来源覆盖。<button className="text-accent" onClick={retry}>重试</button>
     </p>
   )
-  const { summary, pending, details: items, gaps, active } = progress
+  const { summary, quietSummary, pending, details: items, gaps, active } = progress
   const visible = expanded ? pending : pending.slice(0, 3)
   return (
-    <section aria-label="本主题跟踪" className={frame}>
-      <div className={'flex flex-wrap items-baseline gap-x-3 rounded-lg ' + (gaps.length ? 'bg-amber-50 px-3 py-2 text-amber-900' : 'text-ink-2')}>
-        <span className="mr-auto" role="status">{summary}</span>
+    <section aria-label="本主题跟踪" className={inline ? 'contents' : frame}>
+      <div className={gaps.length ? 'text-amber-800' : 'text-ink-2'}>
         {items.length ? (
-          <button aria-label="检查详情" aria-controls={id} aria-expanded={details} className="shrink-0 text-accent hover:underline"
-            onClick={() => setDetails(!details)}>{details ? '收起详情' : '检查详情'}</button>
+          <button aria-label="检查详情" title={details ? '收起详情' : '检查详情'} aria-controls={id}
+            aria-describedby={id + '-summary'} aria-expanded={details} className="brief-disclosure py-1"
+            onClick={() => setDetails(!details)}>
+            <span id={id + '-summary'} role="status">{inline && !details && quietSummary ? quietSummary : summary}</span>
+          </button>
         ) : (
-          <button className="text-accent hover:underline" onClick={onManage}>{active ? '管理跟踪' : '添加跟踪'}</button>
+          <>
+            <span role="status">{summary}</span>
+            <button className="ml-3 py-1 hover:text-accent hover:underline" onClick={onManage}>{active ? '管理跟踪' : '添加跟踪'}</button>
+          </>
         )}
       </div>
-      {items.length > 0 && <div id={id} hidden={!details} className="mt-2 divide-y divide-rule rounded-lg border border-rule bg-white px-3 text-ink-2">
+      {items.length > 0 && <div id={id} hidden={!details} className="order-last mt-2 min-w-0 basis-full divide-y divide-rule rounded-lg border border-rule bg-white px-3 text-ink-2">
         {items.map(s => <div key={s.id} className="py-2">
           <button className="max-w-full truncate text-left text-accent hover:underline" onClick={() => onOpen(s.id)}>{s.title}</button>
           <WatchCheck story={s} />

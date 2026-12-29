@@ -58,6 +58,8 @@ export function topicProgress(stories: StorySummary[], topicId: string) {
   const { incomplete: gaps, waiting, complete } = checks
   const summary: string[] = []
   const count = pending.reduce((sum, s) => sum + s.pendingCount, 0)
+  const quietSummary = complete.length > 0 && complete.length === immediate.length && !count
+    ? '暂无待看进展' : undefined
   if (count) summary.push(count + ' 条进展待看')
   if (complete.length) summary.push(complete.length + ' 项已检查')
   if (waiting.length) summary.push(waiting.length + ' 项尚未检查')
@@ -68,8 +70,8 @@ export function topicProgress(stories: StorySummary[], topicId: string) {
     if (active.length > weekly) summary.push((active.length - weekly) + ' 项关键词跟踪')
     if (topic.some(s => s.status === 'paused')) summary.push('有跟踪已暂停')
     if (!summary.length) summary.push('暂无跟踪')
-  } else if (!count && !waiting.length && !gaps.length) summary.push('暂无待看进展')
-  return { pending, gaps, details: [...gaps, ...waiting, ...complete], summary: summary.join(' · '), active: active.length }
+  } else if (quietSummary) summary.push(quietSummary)
+  return { pending, gaps, quietSummary, details: [...gaps, ...waiting, ...complete], summary: summary.join(' · '), active: active.length }
 }
 
 export const releaseChangeLabels = { withdrawn: '后已撤回', corrected: '后已更正', unknown: '现状待核' }

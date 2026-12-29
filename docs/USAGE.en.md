@@ -107,13 +107,15 @@ These changes are not in the v0.2.2 installers. See the [development build scree
 
 | Destination | What to do |
 | --- | --- |
-| Today (今日) | Start with pending updates and check status for the selected topic. If a check is pending (尚未检查) or incomplete (检查不完整), inspect coverage in 检查详情 and rerun the topic with 重新采集本主题 if needed. 查看依据 shows the evidence. 稍后再看 keeps the update pending. |
+| Today (今日) | Start with pending updates and check status for the selected topic. If a check is pending (尚未检查) or incomplete (检查不完整), click the tracking summary to inspect coverage and rerun the topic with 重新采集本主题 if needed. 查看依据 shows the evidence. 稍后再看 keeps the update pending. |
 | Tracking (跟踪) | Manage alerts for products and events. Open 复核与记录 on a tracked product to check release evidence. Expand 设置个人条件 to enter your environment and retest criteria. |
 | Weekly review (周回顾) | For outstanding checks (当前待核事项), click 回到复核. Below, review the last seven days of product decisions, notes and updates. Marking an update seen keeps it in this history. |
 | Library (资料库) | Switch between search (搜索), past briefs (历史简报), videos (视频解读) and entities (实体). Click 今日 to return to the latest edition. |
 | Settings (设置) | Under 常用, choose feeds for one topic in 本主题订阅. Add, troubleshoot or import shared sources in 管理全部事实源. Find selection and style under 更多设置 and diagnostics under 帮助. Narrow windows use a dropdown. |
 
-**Read a brief.** When a three-point overview is available, click an arrow to jump to an item or expand a group to choose one. Unmatched lines stay as plain text. Click a headline in the compact list for details and original links. Expanding an item leaves its read status unchanged. Wording can trigger speculation (含推测) or rumor (传闻) labels. Missing evidence gets a separate warning. Check the original even when no warning appears.
+**Brief controls.** Click … to the right of the date to inspect sources and citations (来源与引用), compare editions, read on your phone or refresh the brief. Click the failed source count to check coverage and try again.
+
+**Read a brief.** Hover over an overview line or focus it with Tab to see where it leads. Click the line to jump to an item or choose one from a group. Unmatched lines stay as plain text. Click a headline in the compact list for details and original links. Expanding an item leaves its read status unchanged. Wording can trigger speculation (含推测) or rumor (传闻) labels. Missing evidence gets a separate warning. Check the original even when no warning appears.
 
 **Track in one click.** Expand an item. If you see 关联报道, choose the report to track, annotate or comment on. Click 有实质进展再告诉我. If the topic is clear and covers all original sources for that report, Meerkat saves the alert and checks it on the next run. Otherwise, review the topic and coverage before clicking 开始跟踪. With no overlap, switch topics or choose 仅跟踪其他来源 to follow other sources only. The topic needs at least one enabled source. Use 管理跟踪 to adjust alerts. See the [tracking guide](WATCH.md).
 
